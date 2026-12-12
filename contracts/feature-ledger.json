@@ -1,0 +1,1418 @@
+{
+  "schema_version": 1,
+  "product": "Perglasses",
+  "baseline_version": "0.2.0",
+  "bundle_identifier": "com.perglasses.app.macOS",
+  "xpc_mach_service": "com.perglasses.app.control",
+  "surfaces": [
+    "spotlight_panel",
+    "main_window",
+    "settings_ui",
+    "cli",
+    "xpc_broker",
+    "mcp_server",
+    "xag_deep_search",
+    "packaging_dist"
+  ],
+  "swiftpm_targets": {
+    "source": [
+      "CLlama",
+      "PerglassesCore",
+      "PerglassesControl",
+      "PerglassesRuntime",
+      "PerglassesLauncher",
+      "PerglassesCLI",
+      "PerglassesControlBroker",
+      "PerglassesApp"
+    ],
+    "test": [
+      "PerglassesCoreTests",
+      "PerglassesLauncherTests",
+      "PerglassesControlTests",
+      "PerglassesRuntimeTests"
+    ]
+  },
+  "legacy_migration_allowlist": [
+    {
+      "file": "Sources/PerglassesCore/Platform/AppPaths.swift",
+      "max_matches": 2,
+      "reason": "Intentional one-time zero-reindex migration shim from legacy Application Support folder & UserDefaults suite"
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "FEAT-CORE-01",
+      "domain": "Core Indexing & Hybrid Search",
+      "milestone": "M0",
+      "name": "Local SQLite FTS5 + Multimodal Vector Index (EmbeddingGemma 2 / Metal)",
+      "cli_commands": [
+        "estimate",
+        "index",
+        "status",
+        "speed",
+        "eval",
+        "index-service",
+        "worker",
+        "download-model"
+      ],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesCoreTests/IndexStoreTests.swift", "symbol": "IndexStoreTests" },
+        { "file": "Tests/PerglassesCoreTests/CrawlerTests.swift", "symbol": "aChosenFolderIsReadWholeAndProjectsInsideItAreNot" },
+        { "file": "Tests/PerglassesCoreTests/SearchTextTests.swift", "symbol": "SearchTextTests" },
+        { "file": "Tests/PerglassesCoreTests/OfficeTests.swift", "symbol": "OfficeTests" },
+        { "file": "Tests/PerglassesCoreTests/ImageTests.swift", "symbol": "ImageTests" },
+        { "file": "Tests/PerglassesCoreTests/VideoTests.swift", "symbol": "VideoTests" },
+        { "file": "Tests/PerglassesCoreTests/PDFMetadataTests.swift", "symbol": "PDFMetadataTests" },
+        { "file": "Tests/PerglassesRuntimeTests/ReferenceVectorTests.swift", "symbol": "ReferenceVectorTests" },
+        { "file": "Tests/PerglassesRuntimeTests/ImageSizingTests.swift", "symbol": "ImageSizingTests" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Engine/Engine.swift", "symbol": "class Engine" }
+          ]
+        },
+        "main_window": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Storage/IndexStore.swift", "symbol": "IndexStore" },
+            { "file": "Sources/PerglassesCore/Storage/Database.swift", "symbol": "Database" }
+          ]
+        },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "StorageSettings" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "FolderSettings" }
+          ]
+        },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/main.swift", "symbol": "index-service" },
+            { "file": "Sources/PerglassesRuntime/LlamaEmbedder.swift", "symbol": "LlamaEmbedder" },
+            { "file": "Sources/PerglassesCore/Indexing/Indexer.swift", "symbol": "Indexer" }
+          ]
+        },
+        "xpc_broker": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "XPC broker is least-privilege Accessibility/window control only and intentionally has zero SQLite/vector index dependencies."
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "IndexStore" }
+          ]
+        },
+        "xag_deep_search": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Storage/Vectors.swift", "symbol": "VectorStorage" }
+          ]
+        },
+        "packaging_dist": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "scripts/build-llama.sh", "symbol": "llama.cpp" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "FEAT-CORE-02",
+      "domain": "Core Indexing & Hybrid Search",
+      "milestone": "M0",
+      "name": "Unified 6-Scope Hybrid Search (All, Images, Documents, Video, Audio, Code)",
+      "cli_commands": ["search", "search-service"],
+      "mcp_tools": ["perglasses_search"],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesCoreTests/ResultGroupKindTests.swift", "symbol": "ResultGroupKindTests" },
+        { "file": "Tests/PerglassesCoreTests/CodeTests.swift", "symbol": "CodeTests" },
+        { "file": "Tests/PerglassesCoreTests/RulesTests.swift", "symbol": "RulesTests" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "SearchPanelView" },
+            { "file": "Sources/PerglassesCore/Search/ResultGroupKind.swift", "symbol": "ResultGroupKind" }
+          ]
+        },
+        "main_window": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Search/SearchWindow.swift", "symbol": "activeFilterTitle" }
+          ]
+        },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "CodeSettings" }
+          ]
+        },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/Services/SearchService.swift", "symbol": "searchService" },
+            { "file": "Sources/PerglassesCore/Search/Searcher.swift", "symbol": "Searcher" },
+            { "file": "Sources/PerglassesCore/Extraction/CodeExtractor.swift", "symbol": "CodeExtractor" }
+          ]
+        },
+        "xpc_broker": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Search scopes belong to core search and CLI/UI, not the OS-Control XPC broker."
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "perglasses_search" }
+          ]
+        },
+        "xag_deep_search": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/Services/SearchService.swift", "symbol": "kinds" }
+          ]
+        },
+        "packaging_dist": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Runtime search scope classification requires no dedicated packaging artifact."
+        }
+      }
+    },
+    {
+      "id": "FEAT-CORE-03",
+      "domain": "Core Indexing & Hybrid Search",
+      "milestone": "M0",
+      "name": "Zero-Reindex Legacy Migration & Canonical App Paths",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesCoreTests/AppVersionInfoTests.swift", "symbol": "AppVersionInfoTests" },
+        { "file": "Tests/PerglassesCoreTests/AppMigrationTests.swift", "symbol": "migratesLegacySupportDirectoryWhenTargetMissing" },
+        { "file": "Tests/PerglassesCoreTests/AppMigrationTests.swift", "symbol": "preservesExistingPerglassesDirectoryWithoutClobbering" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Path and preference migration runs at app settings load time rather than in the Spotlight panel."
+        },
+        "main_window": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Path and preference migration is transparent to the main search window."
+        },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/App/AppSettings.swift", "symbol": "migrateLegacyDefaultsIfNeeded" }
+          ]
+        },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Platform/AppPaths.swift", "symbol": "migrateLegacySupportDirectoryIfNeeded" },
+            { "file": "Sources/PerglassesCore/Platform/AppPaths.swift", "symbol": "defaultIndex" }
+          ]
+        },
+        "xpc_broker": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "XPC broker uses its own dedicated control audit path and does not open index folders."
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "legacyDefaultsSuite" }
+          ]
+        },
+        "xag_deep_search": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Platform/AppPaths.swift", "symbol": "applicationSupport" }
+          ]
+        },
+        "packaging_dist": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Platform/AppPaths.swift", "symbol": "migrateLegacySupportDirectoryIfNeeded" },
+            { "file": "Tests/PerglassesCoreTests/AppMigrationTests.swift", "symbol": "AppMigrationTests" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "FEAT-CORE-04",
+      "domain": "Core Indexing & Hybrid Search",
+      "milestone": "M0",
+      "name": "Live FSEvents Watcher, Index Schedule & Thermal/Battery Policy",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesCoreTests/IndexHoursTests.swift", "symbol": "IndexHoursTests" },
+        { "file": "Tests/PerglassesCoreTests/MeasuredCostsTests.swift", "symbol": "MeasuredCostsTests" },
+        { "file": "Tests/PerglassesCoreTests/CrawlProgressTests.swift", "symbol": "CrawlProgressTests" },
+        { "file": "Tests/PerglassesCoreTests/LargeFileCrawlTests.swift", "symbol": "LargeFileCrawlTests" },
+        { "file": "Tests/PerglassesCoreTests/LongFilesTests.swift", "symbol": "LongFilesTests" },
+        { "file": "Tests/PerglassesCoreTests/FolderSelectionTests.swift", "symbol": "FolderSelectionTests" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Background watcher and power policy are managed by the app engine and CLI helper, not the quick panel."
+        },
+        "main_window": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Engine/FolderWatcher.swift", "symbol": "FolderWatcher" },
+            { "file": "Sources/PerglassesApp/Engine/IndexSchedule.swift", "symbol": "IndexSchedule" },
+            { "file": "Sources/PerglassesApp/Engine/PowerPolicy.swift", "symbol": "PowerPolicy" }
+          ]
+        },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "GeneralSettings" },
+            { "file": "Sources/PerglassesCore/Indexing/IndexHours.swift", "symbol": "IndexHours" },
+            { "file": "Sources/PerglassesCore/Indexing/FolderSelection.swift", "symbol": "FolderSelection" }
+          ]
+        },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/Runtime/Watchdog.swift", "symbol": "Watchdog" },
+            { "file": "Sources/PerglassesCLI/Runtime/SystemLoad.swift", "symbol": "SystemLoad" },
+            { "file": "Sources/PerglassesCore/Indexing/MeasuredCosts.swift", "symbol": "MeasuredCosts" }
+          ]
+        },
+        "xpc_broker": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Indexing schedules and thermal throttling are unrelated to OS-Control."
+        },
+        "mcp_server": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "MCP tools query the index read-only and do not control background indexing schedules."
+        },
+        "xag_deep_search": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "XAG Deep Search runs on-demand queries without owning background FSEvents schedules."
+        },
+        "packaging_dist": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Background scheduling requires no extra packaging manifest."
+        }
+      }
+    },
+    {
+      "id": "FEAT-LNCH-01",
+      "domain": "Spotlight + Alfred Replacement",
+      "milestone": "M1",
+      "name": "Sub-15ms Instant App Launcher & Exponential-Decay Frecency",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "appCatalogMatchesFuzzyAndAcronym" },
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "frecencyDecaysExponentiallyAndBoostsRecentUses" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/AppCatalog.swift", "symbol": "AppCatalog" },
+            { "file": "Sources/PerglassesLauncher/FrecencyStore.swift", "symbol": "FrecencyStore" },
+            { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "evaluateInstant" }
+          ]
+        },
+        "main_window": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Instant app launching is scoped exclusively to the sub-15ms Spotlight panel."
+        },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "LauncherSettings" }
+          ]
+        },
+        "cli": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Interactive app launching is a GUI hotkey feature."
+        },
+        "xpc_broker": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Human app launching does not require Accessibility XPC."
+        },
+        "mcp_server": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Agent app activation uses grant-gated app_control rather than the human frecency launcher."
+        },
+        "xag_deep_search": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Multi-hop research searches document passages rather than launching apps."
+        },
+        "packaging_dist": {
+          "status": "na",
+          "evidence": [],
+          "waiver_reason": "Pure Swift in-process module with no external packaging dependencies."
+        }
+      }
+    },
+    {
+      "id": "FEAT-LNCH-02",
+      "domain": "Spotlight + Alfred Replacement",
+      "milestone": "M1",
+      "name": "Pure-Swift Expression Calculator & Text Transforms",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "calculatorEvaluatesArithmeticRadicesAndPercentages" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/Calculator.swift", "symbol": "CalculationResult" },
+            { "file": "Sources/PerglassesLauncher/Calculator.swift", "symbol": "evaluate" },
+            { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "TextTransformResult" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Instant calculator and transforms are Spotlight panel utilities." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Deterministic calculator requires no user configuration." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Spotlight panel utility only." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Not part of the 7-tool MCP contract." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop passage retrieval." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Pure Swift module with no extra packaging artifacts." }
+      }
+    },
+    {
+      "id": "FEAT-LNCH-03",
+      "domain": "Spotlight + Alfred Replacement",
+      "milestone": "M1",
+      "name": "Conceal-Safe Clipboard History (⌥⌘V) & External Image Blobs",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "clipboardPrivacyFilterZeroClavigerAndConcealedLeaks" },
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "clipboardImageBlobLRUEvictionAndFileURLRefs" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/ClipboardStore.swift", "symbol": "ClipboardStore" },
+            { "file": "Sources/PerglassesLauncher/ClipboardStore.swift", "symbol": "recordImageBlob" },
+            { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "ClipboardMonitor" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "clipboardOnly: true" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Clipboard history opens in the dedicated ⌥⌘V Spotlight panel mode." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "LauncherSettings" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Clipboard history is strictly human-only local UI." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Clipboard history is intentionally isolated from the XPC broker." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Clipboard read/write is permanently excluded from MCP by Tier-0 exfiltration security invariant." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Clipboard history is never indexed into XAG research." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Stored locally in clipboard.noindex/ with no extra packaging requirements." }
+      }
+    },
+    {
+      "id": "FEAT-LNCH-04",
+      "domain": "Spotlight + Alfred Replacement",
+      "milestone": "M1",
+      "name": "Synced Snippets, IPA/Unicode Symbol Picker & Human Script Manifest",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "webSearchValidationAlfredNonSecretImportPathNavAndTransforms" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "LauncherDataStore" },
+            { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "SnippetItem" },
+            { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "SymbolItem" },
+            { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "ScriptManifestEntry" },
+            { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "runHumanScript" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Snippets, symbols, and human scripts are Spotlight panel instant providers." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "launcherSyncDirectory" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only Spotlight panel feature." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Human script manifest is never callable over XPC." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Human script manifest is strictly excluded from MCP by security invariant." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop document retrieval." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Static JSON files managed in user sync folder." }
+      }
+    },
+    {
+      "id": "FEAT-LNCH-05",
+      "domain": "Spotlight + Alfred Replacement",
+      "milestone": "M1",
+      "name": "Web Search Templates & Native macOS Dictionary Lookup",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "webSearchValidationAlfredNonSecretImportPathNavAndTransforms" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "WebSearchTemplate" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "WebSearchMatch" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "NativeDictionary" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Quick web templates and dictionary lookup belong to the Spotlight panel." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "LauncherSettings" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "GUI Spotlight panel feature." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Not part of the 7-tool MCP contract." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of local multi-hop research." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Uses native macOS CoreServices dictionary framework." }
+      }
+    },
+    {
+      "id": "FEAT-LNCH-06",
+      "domain": "Spotlight + Alfred Replacement",
+      "milestone": "M1",
+      "name": "System Commands with Two-Step Confirmation Guard",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "SystemCommandKind" },
+            { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "executeCommand" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "pendingConfirmCommand" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "System commands are invoked from the Spotlight panel." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Fixed native Swift command set requires no Settings UI." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only Spotlight panel feature." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "System commands are human-only and never exposed over XPC." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Arbitrary system commands and AppleScript are permanently excluded from MCP." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop research." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Uses built-in macOS frameworks only." }
+      }
+    },
+    {
+      "id": "FEAT-LNCH-07",
+      "domain": "Spotlight + Alfred Replacement",
+      "milestone": "M1",
+      "name": "Interactive Path Navigation (/ & ~) & ⌘K Action Palette",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "webSearchValidationAlfredNonSecretImportPathNavAndTransforms" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "PathEntry" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "PanelAction" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "40 where modifiers == .command" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "toggleActionPalette" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Path navigation and ⌘K action palette live in the Spotlight panel." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "No Settings configuration needed." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Interactive GUI Spotlight feature." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Not part of the 7-tool MCP contract." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop research." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "No extra packaging artifacts." }
+      }
+    },
+    {
+      "id": "FEAT-LNCH-08",
+      "domain": "Spotlight + Alfred Replacement",
+      "milestone": "M1",
+      "name": "Global Hotkey Center & ⌘Space Spotlight Handoff",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/App/Hotkey.swift", "symbol": "HotkeyCenter" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Global hotkey toggles the Spotlight panel and is configured in Settings." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "SpotlightHandoff" },
+            { "file": "Sources/PerglassesApp/DesignSystem/Components.swift", "symbol": "ShortcutRecorder" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "claimedByPerglasses" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "GUI hotkey registration only." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Hotkey registration runs in Perglasses.app UI." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Human desktop shortcut only." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of XAG research." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Uses Carbon HIToolbox APIs built into macOS." }
+      }
+    },
+    {
+      "id": "FEAT-UI-01",
+      "domain": "Main Window, Inspector & Settings",
+      "milestone": "M1",
+      "name": "macOS 27 Liquid Glass Spotlight Panel & Quick Look Moments",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "SearchPanelController" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "SearchPanelWindow" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "SearchPanelView" },
+            { "file": "Sources/PerglassesApp/DesignSystem/AdaptiveGlass.swift", "symbol": "glassEffect" },
+            { "file": "Sources/PerglassesApp/DesignSystem/PerglassesTokens.swift", "symbol": "PerglassesTokens" },
+            { "file": "Sources/PerglassesApp/Engine/Moments.swift", "symbol": "Moments" }
+          ]
+        },
+        "main_window": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Search/SearchWindowController.swift", "symbol": "QuickLookWindow" }
+          ]
+        },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Liquid Glass panel and Quick Look preview apply to search surfaces." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "GUI surface only." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "GUI surface only." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "GUI surface only." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "XAG renders inside the main window Deep Search view." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Linked via macOS SDK 27.2 flags in scripts/build.sh." }
+      }
+    },
+    {
+      "id": "FEAT-UI-02",
+      "domain": "Main Window, Inspector & Settings",
+      "milestone": "M1",
+      "name": "Main Search Window, Toolbar Scope Dropdown & Preview Inspector",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Main search window is a separate ⌘O desktop window." },
+        "main_window": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Search/SearchWindowController.swift", "symbol": "SearchWindowController" },
+            { "file": "Sources/PerglassesApp/Search/SearchWindow.swift", "symbol": "SearchWindowView" },
+            { "file": "Sources/PerglassesApp/Search/SearchWindow.swift", "symbol": "activeFilterTitle" },
+            { "file": "Sources/PerglassesApp/Search/SearchWindow.swift", "symbol": "activeFilterSymbol" },
+            { "file": "Sources/PerglassesApp/Engine/Previews.swift", "symbol": "Previews" },
+            { "file": "Sources/PerglassesApp/Engine/Thumbnails.swift", "symbol": "Thumbnails" }
+          ]
+        },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Main window UI only." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "GUI surface only." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "GUI surface only." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "GUI surface only." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Deep Search mode is tracked under FEAT-XAG-02." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "No extra packaging artifacts." }
+      }
+    },
+    {
+      "id": "FEAT-UI-03",
+      "domain": "Main Window, Inspector & Settings",
+      "milestone": "M1",
+      "name": "Grouped Settings Window (7 Tabs: General, Launcher, Control, Folders, Code, Storage, About)",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [
+        "general",
+        "launcher",
+        "control",
+        "folders",
+        "code",
+        "storage",
+        "about"
+      ],
+      "tests": [
+        { "file": "Tests/PerglassesCoreTests/AppVersionInfoTests.swift", "symbol": "AppVersionInfoTests" },
+        { "file": "Tests/PerglassesCoreTests/AppMigrationTests.swift", "symbol": "migratesLegacySupportDirectoryWhenTargetMissing" },
+        { "file": "Tests/PerglassesCoreTests/AppMigrationTests.swift", "symbol": "preservesExistingPerglassesDirectoryWithoutClobbering" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Settings live in the dedicated grouped Settings window." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Settings live in the dedicated grouped Settings window." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "enum SettingsTab" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "GeneralSettings" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "LauncherSettings" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "ControlSettings" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "FolderSettings" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "CodeSettings" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "StorageSettings" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "AboutSettings" },
+            { "file": "Sources/PerglassesApp/Settings/AddFolders.swift", "symbol": "AddFolders" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "GUI Settings window only." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "GUI Settings window only." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "GUI Settings window only." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "GUI Settings window only." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "No extra packaging artifacts." }
+      }
+    },
+    {
+      "id": "FEAT-UI-04",
+      "domain": "Main Window, Inspector & Settings",
+      "milestone": "M1",
+      "name": "Menu Bar Status Controller & First-Run Onboarding",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Menubar status and onboarding are standalone app controllers." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Menubar status and onboarding are standalone app controllers." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/MenuBar/StatusMenu.swift", "symbol": "StatusMenuController" },
+            { "file": "Sources/PerglassesApp/MenuBar/StatusMenu.swift", "symbol": "MenuStatusView" },
+            { "file": "Sources/PerglassesApp/Onboarding/Onboarding.swift", "symbol": "OnboardingController" },
+            { "file": "Sources/PerglassesApp/Onboarding/Onboarding.swift", "symbol": "OnboardingView" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "GUI surface only." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "GUI surface only." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "GUI surface only." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "GUI surface only." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Menubar tray icons bundled by scripts/build.sh." }
+      }
+    },
+    {
+      "id": "FEAT-XAG-01",
+      "domain": "XAG Multi-Hop Deep Search",
+      "milestone": "M1.5",
+      "name": "SearchService Passage Extensions (include_text, texts, per_segment)",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesCoreTests/SearchServiceExtensionTests.swift", "symbol": "perSegmentSearchReturnsMultiplePassagesFromSameFile" },
+        { "file": "Tests/PerglassesCoreTests/SearchServiceExtensionTests.swift", "symbol": "batchTextsFiltersOutSecretFiles" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Spotlight panel stays strictly single-hop and never calls batch passage ops." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Main window consumes XAG streaming events via FEAT-XAG-02." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Protocol-level CLI extension requiring no Settings UI." },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/Services/SearchService.swift", "symbol": "include_text" },
+            { "file": "Sources/PerglassesCLI/Services/SearchService.swift", "symbol": "per_segment" },
+            { "file": "Sources/PerglassesCLI/Services/SearchService.swift", "symbol": "case \"texts\":" },
+            { "file": "Sources/PerglassesCore/Search/Searcher.swift", "symbol": "func texts(ofSegments" }
+          ]
+        },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "include_text" },
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "per_segment" }
+          ]
+        },
+        "xag_deep_search": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/Services/SearchService.swift", "symbol": "include_text" }
+          ]
+        },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Compiled directly into Helpers/perglasses." }
+      }
+    },
+    {
+      "id": "FEAT-XAG-02",
+      "domain": "XAG Multi-Hop Deep Search",
+      "milestone": "M1.5",
+      "name": "Native ⌘O Deep Search UI, Evidence Chain & Confirmed/Unresolved Pills",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "func openInWindow" }
+          ]
+        },
+        "main_window": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/DeepSearch/DeepSearch.swift", "symbol": "DeepSearchRunner" },
+            { "file": "Sources/PerglassesApp/DeepSearch/DeepSearch.swift", "symbol": "DeepSearchContentView" },
+            { "file": "Sources/PerglassesApp/DeepSearch/DeepSearch.swift", "symbol": "DeepSearchFallbackView" },
+            { "file": "Sources/PerglassesApp/DeepSearch/DeepSearch.swift", "symbol": "DeepRelation" },
+            { "file": "Sources/PerglassesApp/Search/SearchWindow.swift", "symbol": "DeepSearchContentView" }
+          ]
+        },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Deep Search toggle lives natively in the main window toolbar (⌥⌘D)." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "GUI presentation layer only." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Headless MCP research is tracked under FEAT-XAG-03 / FEAT-MCP-01." },
+        "xag_deep_search": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/DeepSearch/DeepSearch.swift", "symbol": "DeepStreamEvent" }
+          ]
+        },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Compiled directly into PerglassesApp." }
+      }
+    },
+    {
+      "id": "FEAT-XAG-03",
+      "domain": "XAG Multi-Hop Deep Search",
+      "milestone": "M1.5",
+      "name": "XAG Multi-Hop Backend Coupling (ask_round4.py --backend perglasses)",
+      "cli_commands": [],
+      "mcp_tools": ["perglasses_research"],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Spotlight panel stays strictly single-hop." },
+        "main_window": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/DeepSearch/DeepSearch.swift", "symbol": "\"--backend\", \"perglasses\"" }
+          ]
+        },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Backend invocation uses automatic path resolution with env override." },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "runXAGResearch" }
+          ]
+        },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "perglasses_research" }
+          ]
+        },
+        "xag_deep_search": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/DeepSearch/DeepSearch.swift", "symbol": "\"--backend\", \"perglasses\"" },
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "resolveXAGScriptPath" }
+          ]
+        },
+        "packaging_dist": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "scripts/build.sh", "symbol": "Contents/Resources/xag" },
+            { "file": "Sources/PerglassesApp/DeepSearch/DeepSearch.swift", "symbol": "PERGLASSES_XAG_DIR" },
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "PERGLASSES_XAG_DIR" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "FEAT-CTRL-01",
+      "domain": "Safe Computer-Use & XPC Broker",
+      "milestone": "M2",
+      "name": "Code-Signed perglasses-control XPC Broker & Bidirectional Team Pin (G5AR6VCNMA)",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesControlTests/ControlPolicyTests.swift", "symbol": "ControlPolicyTests" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Spotlight panel is strictly isolated from the OS-Control XPC broker." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Main search window does not invoke XPC broker calls." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "ControlSettings" },
+            { "file": "Sources/PerglassesApp/Control/ControlClient.swift", "symbol": "ControlClient" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Only the MCP subcommand forwards control requests over XPC." },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControl/ControlProtocol.swift", "symbol": "ControlXPCConstants" },
+            { "file": "Sources/PerglassesControl/ControlProtocol.swift", "symbol": "PerglassesControlXPCProtocol" },
+            { "file": "Sources/PerglassesControlBroker/main.swift", "symbol": "ControlXPCDelegate" },
+            { "file": "Sources/PerglassesControlBroker/main.swift", "symbol": "ControlXPCPeer" }
+          ]
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "forwardToControlXPC" }
+          ]
+        },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "XAG Deep Search is read-only retrieval." },
+        "packaging_dist": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "scripts/build.sh", "symbol": "Helpers/perglasses-control" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "FEAT-CTRL-02",
+      "domain": "Safe Computer-Use & XPC Broker",
+      "milestone": "M2",
+      "name": "Human-Minted Per-App Grants, Fail-Closed Policy & Hard Denylist",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesControlTests/ControlPolicyTests.swift", "symbol": "denylistBlocksVaultsAndSelfTargeting" },
+        { "file": "Tests/PerglassesControlTests/ControlPolicyTests.swift", "symbol": "safeControlEnforcesGrantTTLModeAndFailClosedInvariants" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Grants are minted explicitly in Settings Control pane." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Grants are minted explicitly in Settings Control pane." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Control/ControlClient.swift", "symbol": "mintGrant" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "ControlSettings" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "CLI cannot mint grants; only human UI may mint grants." },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControl/ControlPolicy.swift", "symbol": "ControlSessionManager" },
+            { "file": "Sources/PerglassesControl/ControlPolicy.swift", "symbol": "ControlDenylist" },
+            { "file": "Sources/PerglassesControl/ControlPolicy.swift", "symbol": "ControlGrant" },
+            { "file": "Sources/PerglassesControl/ControlPolicy.swift", "symbol": "ControlErrorCode" }
+          ]
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "grant_id" }
+          ]
+        },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Read-only research uses folder roots rather than OS-Control grants." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Enforced in-process by PerglassesControl library." }
+      }
+    },
+    {
+      "id": "FEAT-CTRL-03",
+      "domain": "Safe Computer-Use & XPC Broker",
+      "milestone": "M2",
+      "name": "Carbon ⌃⌥⌘. Global Kill-Switch, Lock/Sleep/TCC Auto-Revoke & 0600 Audit Log",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesControlTests/ControlPolicyTests.swift", "symbol": "screenLockAndTCCLossFailClosedAndRevokeGrant" },
+        { "file": "Tests/PerglassesControlTests/ControlPolicyTests.swift", "symbol": "auditLogWritesMetadataOnlyWith0600Permissions" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Kill-switch is a global Carbon hotkey managed by ControlClient." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Audit log and revoke controls live in Settings and Menu Bar." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Control/ControlClient.swift", "symbol": "ctrl+opt+cmd+period" },
+            { "file": "Sources/PerglassesApp/MenuBar/StatusMenu.swift", "symbol": "menubar_revoke" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Kill-switch and revocation are human UI / broker invariants." },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControl/ControlAuditLog.swift", "symbol": "ControlAuditLog" },
+            { "file": "Sources/PerglassesControlBroker/AXBroker.swift", "symbol": "com.apple.screenIsLocked" }
+          ]
+        },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "MCP callers cannot suppress or bypass kill-switch revocation." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Uses macOS Carbon and Darwin POSIX 0600 permissions." }
+      }
+    },
+    {
+      "id": "FEAT-CTRL-04",
+      "domain": "Safe Computer-Use & XPC Broker",
+      "milestone": "M2",
+      "name": "SMAppService LaunchAgent Registration & Lifecycle",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "LaunchAgent registration occurs once at app startup." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "LaunchAgent lifecycle is transparent to the search window." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Control/ControlClient.swift", "symbol": "SMAppService.agent" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "SMAppService registration is performed by the signed GUI bundle." },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Resources/LaunchAgents/com.perglasses.app.control.plist", "symbol": "com.perglasses.app.control" }
+          ]
+        },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "MCP connects to the registered Mach service on demand." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },
+        "packaging_dist": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "scripts/build.sh", "symbol": "Contents/Library/LaunchAgents/com.perglasses.app.control.plist" },
+            { "file": "scripts/test-xpc-e2e.sh", "symbol": "com.perglasses.app.control" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "FEAT-CTRL-05",
+      "domain": "Safe Computer-Use & XPC Broker",
+      "milestone": "M2",
+      "name": "Safe Control AX Operations (os_overview, app_control, window_manage, ui_snapshot, ui_act Safe)",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [
+        "os_overview",
+        "app_control",
+        "window_manage",
+        "ui_snapshot",
+        "ui_act:focus",
+        "ui_act:scroll_to_visible"
+      ],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesControlTests/ControlPolicyTests.swift", "symbol": "safeControlEnforcesGrantTTLModeAndFailClosedInvariants" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Safe Control AX operations are invoked by MCP clients through the XPC broker." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Safe Control AX operations are invoked by MCP clients through the XPC broker." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Grant management UI is tracked under FEAT-CTRL-02." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Exposed via MCP tools rather than standalone CLI flags." },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControlBroker/AXBroker.swift", "symbol": "AXBroker" },
+            { "file": "Sources/PerglassesControl/ControlProtocol.swift", "symbol": "OSOverviewResponse" },
+            { "file": "Sources/PerglassesControl/ControlProtocol.swift", "symbol": "UISnapshotResponse" }
+          ]
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "scroll_to_visible" }
+          ]
+        },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Compiled into Helpers/perglasses-control." }
+      }
+    },
+    {
+      "id": "FEAT-ICTRL-01",
+      "domain": "Interactive Control",
+      "milestone": "M3",
+      "name": "Opt-In Interactive ui_act (press, set_value, menu_invoke), snapshot_id/generation Guard, Focus Barrier & Fuzzy Menu Match",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [
+        "ui_act:press",
+        "ui_act:set_value",
+        "ui_act:menu_invoke"
+      ],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesControlTests/ControlPolicyTests.swift", "symbol": "interactiveGrantModeAndShellDenial" },
+        { "file": "Tests/PerglassesControlTests/ControlPolicyTests.swift", "symbol": "fuzzyMenuMatcher" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Interactive Control is minted in Settings and executed by the XPC broker." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Interactive Control is minted in Settings and executed by the XPC broker." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "ControlGrantMode.interactive" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Exposed via MCP tools only." },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControlBroker/AXBroker.swift", "symbol": "uiActPress" },
+            { "file": "Sources/PerglassesControlBroker/AXBroker.swift", "symbol": "uiActSetValue" },
+            { "file": "Sources/PerglassesControlBroker/AXBroker.swift", "symbol": "uiActMenuInvoke" },
+            { "file": "Sources/PerglassesControl/ControlPolicy.swift", "symbol": "ControlMenuMatcher" }
+          ]
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "menu_invoke" }
+          ]
+        },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Compiled into Helpers/perglasses-control." }
+      }
+    },
+    {
+      "id": "FEAT-ICTRL-02",
+      "domain": "Interactive Control",
+      "milestone": "M3",
+      "name": "Physical-Takeover Pause Tap, Browser Origin Guard & Anti-Spoof Confirmation Sheet",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesControlTests/ControlPolicyTests.swift", "symbol": "browserOriginChangePause" },
+        { "file": "Tests/PerglassesControlTests/ControlPolicyTests.swift", "symbol": "modalLockoutAndPhysicalTakeover" },
+        { "file": "Tests/PerglassesControlTests/ControlPolicyTests.swift", "symbol": "singleUseApprovalToken" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Confirmation sheet is an independent modal NSPanel." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Confirmation sheet is an independent modal NSPanel." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Control/PhysicalTakeoverMonitor.swift", "symbol": "PhysicalTakeoverMonitor" },
+            { "file": "Sources/PerglassesApp/Control/ControlConfirmSheet.swift", "symbol": "ControlConfirmSheetView" },
+            { "file": "Sources/PerglassesApp/Control/ControlConfirmSheet.swift", "symbol": "ControlConfirmSheetController" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "Resume Grant" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Human confirmation and physical takeover tap live in the GUI app and XPC broker." },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControl/ControlPolicy.swift", "symbol": "ControlConfirmationPolicy" },
+            { "file": "Sources/PerglassesControlBroker/AXBroker.swift", "symbol": "confirmRequired" }
+          ]
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "confirmation_token" }
+          ]
+        },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Uses built-in macOS CoreGraphics/AppKit APIs." }
+      }
+    },
+    {
+      "id": "FEAT-MCP-01",
+      "domain": "Unified 7-Tool Swift MCP Server",
+      "milestone": "M2",
+      "name": "Root-Scoped Knowledge MCP Tools (perglasses_search, perglasses_research)",
+      "cli_commands": ["mcp"],
+      "mcp_tools": ["perglasses_search", "perglasses_research"],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Headless JSON-RPC stdio server for AI clients." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Headless JSON-RPC stdio server for AI clients." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Inherits approved folder scope from Settings automatically." },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/main.swift", "symbol": "case \"mcp\":" }
+          ]
+        },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Knowledge tools run in-process without Accessibility TCC or XPC." },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "perglasses_search" },
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "perglasses_research" }
+          ]
+        },
+        "xag_deep_search": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "runXAGResearch" }
+          ]
+        },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Shipped inside Helpers/perglasses." }
+      }
+    },
+    {
+      "id": "FEAT-MCP-02",
+      "domain": "Unified 7-Tool Swift MCP Server",
+      "milestone": "M2",
+      "name": "Code-Signed XPC OS-Control MCP Tools (os_overview, app_control, window_manage, ui_snapshot, ui_act)",
+      "cli_commands": [],
+      "mcp_tools": [
+        "os_overview",
+        "app_control",
+        "window_manage",
+        "ui_snapshot",
+        "ui_act"
+      ],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Headless JSON-RPC stdio server for AI clients." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Headless JSON-RPC stdio server for AI clients." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Grants are managed in Settings Control tab (FEAT-CTRL-02)." },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "PerglassesMCPServer" }
+          ]
+        },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "forwardToControlXPC" }
+          ]
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "os_overview" },
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "app_control" },
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "window_manage" },
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "ui_snapshot" },
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "ui_act" }
+          ]
+        },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No XAG involvement." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Shipped inside Helpers/perglasses." }
+      }
+    },
+    {
+      "id": "FEAT-DIST-01",
+      "domain": "Packaging, Distribution & Quality Gates",
+      "milestone": "M4",
+      "name": "Hardened-Runtime Signing, Notarized DMG & Sparkle Appcast Auto-Updates",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Signing and auto-updates are packaging and Settings/Menu Bar concerns." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Signing and auto-updates are packaging and Settings/Menu Bar concerns." },
+        "settings_ui": {
+          "status": "partial",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/App/Updates.swift", "symbol": "SPUStandardUpdaterController" }
+          ],
+          "waiver_reason": "Updates.swift is wired to Sparkle 2.10.0, waiting for live SUFeedURL and SUPublicEDKey deployment.",
+          "tracking_task": "DIST-SPARKLE-FEED"
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Sparkle auto-updates apply to the signed macOS app bundle." },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "scripts/build.sh", "symbol": "codesign" }
+          ]
+        },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "MCP server is updated as part of the signed app bundle." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No direct Sparkle/DMG coupling." },
+        "packaging_dist": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "scripts/build.sh", "symbol": "codesign" },
+            { "file": "Resources/Perglasses.entitlements", "symbol": "com.apple.security.automation.apple-events" },
+            { "file": "Resources/Info.plist", "symbol": "com.perglasses.app.macOS" },
+            { "file": "Resources/Info.plist", "symbol": "CFBundleLocalizations" },
+            { "file": "Package.swift", "symbol": "defaultLocalization: \"en\"" },
+            { "file": "scripts/release-macos-dmg.sh", "symbol": "notarytool" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "FEAT-DIST-02",
+      "domain": "Packaging, Distribution & Quality Gates",
+      "milestone": "M4",
+      "name": "Homebrew Cask & perglasses.com Public Distribution",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "External distribution channel." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "External distribution channel." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "AboutSettings already links to perglasses.com; public site deployment is tracked under packaging_dist." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "External distribution channel." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "External distribution channel." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "External distribution channel." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "External distribution channel." },
+        "packaging_dist": {
+          "status": "partial",
+          "evidence": [
+            { "file": "packaging/homebrew/Casks/perglasses.rb", "symbol": "cask \"perglasses\"" },
+            { "file": "scripts/render-homebrew-cask.mjs", "symbol": "renderPerglassesCask" },
+            { "file": "scripts/test-render-homebrew-cask.mjs", "symbol": "renderPerglassesCask" },
+            { "file": "packaging/homebrew/README.md", "symbol": "brew style" },
+            { "file": "site/index.html", "symbol": "brew install --cask perglasses/tap/perglasses" },
+            { "file": "site/styles.css", "symbol": "prefers-color-scheme: dark" },
+            { "file": "site/appcast.xml", "symbol": "https://perglasses.com/appcast.xml" }
+          ],
+          "waiver_reason": "Homebrew Cask (0 brew style offenses), release renderer + tests, and static perglasses.com site/appcast are committed locally; waiting on Caesar approval for live perglasses.com DNS/hosting deploy and public GitHub release tag.",
+          "tracking_task": "DIST-BREW-WEB"
+        }
+      }
+    },
+    {
+      "id": "FEAT-DIST-03",
+      "domain": "Packaging, Distribution & Quality Gates",
+      "milestone": "M4",
+      "name": "GitHub Repository, Remote CI & Machine-Enforced Feature Ledger Gate",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Repository CI and contract verification surface." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Repository CI and contract verification surface." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Repository CI and contract verification surface." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Repository CI and contract verification surface." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Repository CI and contract verification surface." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Repository CI and contract verification surface." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Repository CI and contract verification surface." },
+        "packaging_dist": {
+          "status": "shipped",
+          "evidence": [
+            { "file": ".github/workflows/ci.yml", "symbol": "verify-feature-ledger.py" },
+            { "file": "contracts/feature-ledger.json", "symbol": "FEAT-DIST-03" },
+            { "file": "scripts/verify-feature-ledger.py", "symbol": "verify_ledger" },
+            { "file": "docs/FEATURE_LEDGER.md", "symbol": "FEAT-DIST-03" },
+            { "file": "README.md", "symbol": "https://github.com/xiaolai/perglasses" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "FEAT-DIST-04",
+      "domain": "Packaging, Distribution & Quality Gates",
+      "milestone": "M4",
+      "name": "Remote macOS 27 E2E Visual Harness, --strict-tokens & Swift 6 Strict Concurrency",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Debug/DebugHooks.swift", "symbol": "DebugHooks" }
+          ]
+        },
+        "main_window": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Debug/Snapshot.swift", "symbol": "Snapshot" }
+          ]
+        },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/DesignSystem/PerglassesTokens.swift", "symbol": "PerglassesTokens" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Visual harness and design tokens govern GUI surfaces." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Visual harness governs GUI surfaces." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Visual harness governs GUI surfaces." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Visual harness governs GUI surfaces." },
+        "packaging_dist": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Package.swift", "symbol": ".defaultIsolation(MainActor.self)" },
+            { "file": "scripts/run-remote-e2e.sh", "symbol": "PERGLASSES_E2E_HOST" }
+          ]
+        }
+      }
+    }
+  ]
+}

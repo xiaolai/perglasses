@@ -1,0 +1,1125 @@
+import AppKit
+import PerglassesCore
+import PerglassesLauncher
+import Observation
+import Quartz
+import SwiftUI
+
+enum SearchPhase: Equatable {
+    case empty       // nothing typed (and not in clipboard mode)
+    case instant     // instant providers + FTS5 words ready (zero worker spawned)
+    case words       // keyword results, explicit semantic results on the way
+    case meaning     // words + meaning: final
+    case wordsOnly   // final, but there's no meaning search (the model is downloading, or the encoder failed)
+    case codeHint    // "code:" and nothing yet: what to type
+    case codeOff     // "code:" without code folders: how to turn code search on
+}
+
+enum PanelMode: Equatable {
+    case unified
+    case clipboard
+    case actions(PanelEntry)
+}
+
+struct PanelEntryGroup: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let entries: [PanelEntry]
+    let showAllKind: ResultGroupKind?
+    let showAllTotal: Int
+}
+
+/// Spotlight-style circular scope orbs on the hotkey quick-search panel.
+enum PanelScope: String, CaseIterable, Identifiable {
+    case images, documents, video, audio, code
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .images: "Images"
+        case .documents: "Documents"
+        case .video: "Video"
+        case .audio: "Audio"
+        case .code: "Code"
+        }
+    }
+
+    var accessibilityTitle: String { title }
+
+    var symbol: String {
+        switch self {
+        case .images: "photo"
+        case .documents: "doc.text"
+        case .video: "film"
+        case .audio: "waveform"
+        case .code: "chevron.left.forwardslash.chevron.right"
+        }
+    }
+
+    var shortcutLabel: String {
+        switch self {
+        case .images: "⌘2"
+        case .documents: "⌘3"
+        case .video: "⌘4"
+        case .audio: "⌘5"
+        case .code: "⌘6"
+        }
+    }
+
+    var kinds: Set<FileKind> {
+        switch self {
+        case .images: [.screenshot, .image]
+        case .documents: [.pdf, .doc]
+        case .video: [.video]
+        case .audio: [.audio]
+        case .code: [.code]
+        }
+    }
+
+    var windowKind: ResultGroupKind {
+        switch self {
+        case .images: .images
+        case .documents: .documents
+        case .video: .video
+        case .audio: .audio
+        case .code: .code
+        }
+    }
+}
+
+/// The sub-15ms Spotlight + Alfred replacement hotkey panel.
+///
+/// Phase 0+1 architecture:
+/// - `show()` NEVER calls `engine.prewarm()` (zero `perglasses worker` spawned on hotkey open, app launch, calc, or clipboard).
+/// - Lane 1: Synchronous in-memory `InstantProvider` bus (<15 ms).
+/// - Lane 2: Async cancellable FTS5 file search.
+/// - Semantic Search (`perglasses worker`) is triggered ONLY explicitly (`⌘2`–`⌘6`, `? `/`sem:`, `code:`, or `⇧↩`).
+@Observable
+final class SearchPanelController {
+    static let width: CGFloat = PerglassesTokens.panelWindowWidth
+    static let listWidth: CGFloat = PerglassesTokens.panelListWidth
+    static let fieldHeight: CGFloat = PerglassesTokens.panelEmptyWindowHeight
+    static let expandedHeight: CGFloat = PerglassesTokens.panelExpandedWindowHeight
+    static let rowsPerGroup = PerglassesTokens.panelRowsPerGroup
+    static let typingPause: Duration = .milliseconds(PerglassesTokens.panelTypingPauseMs)
+    static let fadeIn: TimeInterval = PerglassesTokens.panelFadeInDuration
+    static let fadeOut: TimeInterval = PerglassesTokens.panelFadeOutDuration
+    static let weakerToggle = "\u{0}weaker"
+
+    var query = "" {
+        didSet { if query != oldValue { queryChanged() } }
+    }
+    private(set) var mode: PanelMode = .unified
+    private(set) var scope: PanelScope?
+    private(set) var instantEntries: [PanelEntry] = []
+    private(set) var results = ResultSet.empty
+    private(set) var showWeaker = false
+    private(set) var selection: String?
+    private(set) var actionSelection: String?
+    private(set) var phase = SearchPhase.empty
+    private(set) var isCode = false
+    private(set) var note: String?
+    private(set) var pendingConfirmCommand: SystemCommandKind?
+    private(set) var pendingConfirmAction: PanelAction.Kind?
+    var encoder: EngineStatus.Encoder { model.status.encoder }
+
+    @ObservationIgnored let model: AppModel
+    @ObservationIgnored let launcher: LauncherServices
+    @ObservationIgnored private let engine: Engine
+    @ObservationIgnored private unowned let app: AppController
+    @ObservationIgnored private var window: SearchPanelWindow?
+    @ObservationIgnored weak var field: NSTextField?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var resultsGeneration = 0
+    @ObservationIgnored private var finalGeneration = -1
+    @ObservationIgnored private var ftsTask: Task<Void, Never>?
+    @ObservationIgnored private var meaningTask: Task<Void, Never>?
+    @ObservationIgnored private var keyMonitor: Any?
+    @ObservationIgnored private var mouseMonitor: Any?
+    @ObservationIgnored private var resignObserver: NSObjectProtocol?
+    @ObservationIgnored private var keyWindowObserver: NSObjectProtocol?
+    @ObservationIgnored private var shownAt = Date.distantPast
+    @ObservationIgnored private var fading = false
+    @ObservationIgnored private var withoutDockIcon = false
+    @ObservationIgnored private var activity: NSObjectProtocol?
+    @ObservationIgnored private var navigated = false
+    @ObservationIgnored private var typedAt = Date()
+    @ObservationIgnored private var noteTask: Task<Void, Never>?
+    @ObservationIgnored var onFinalResults: (() -> Void)?
+    @ObservationIgnored var pasteboard = NSPasteboard.general
+
+    init(app: AppController) {
+        self.app = app
+        model = app.model
+        engine = app.engine
+        launcher = app.launcher
+    }
+
+    var isVisible: Bool { window?.isVisible == true && !fading }
+    var windowNumber: Int { window?.windowNumber ?? 0 }
+    var liveWindow: NSWindow? { window }
+    var visibleScopes: [PanelScope] { PanelScope.allCases.filter { $0 != .code || model.hasCode } }
+    var activeScope: PanelScope? { isCode ? (model.hasCode ? .code : nil) : scope }
+    var hasCurrentResults: Bool { resultsGeneration == generation }
+    var isPreviewing: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
+    var isClipboardPaused: Bool { launcher.clipboard?.isPaused ?? false }
+
+    /// Grouped entries for unified rendering (Instant providers first, then file groups).
+    var entryGroups: [PanelEntryGroup] {
+        var groups: [PanelEntryGroup] = []
+        if !instantEntries.isEmpty {
+            var order: [String] = []
+            var bucket: [String: [PanelEntry]] = [:]
+            for entry in instantEntries {
+                let g = entry.groupTitle
+                if bucket[g] == nil { order.append(g) }
+                bucket[g, default: []].append(entry)
+            }
+            for title in order {
+                if let list = bucket[title] {
+                    groups.append(PanelEntryGroup(
+                        id: "instant:\(title)",
+                        title: title,
+                        entries: list,
+                        showAllKind: nil,
+                        showAllTotal: list.count
+                    ))
+                }
+            }
+        }
+        if mode == .unified {
+            for group in results.groups {
+                groups.append(PanelEntryGroup(
+                    id: "file:\(group.kind.rawValue)",
+                    title: group.kind.title,
+                    entries: group.rows.map { .file($0) },
+                    showAllKind: group.kind,
+                    showAllTotal: group.total
+                ))
+            }
+        }
+        return groups
+    }
+
+    var allEntries: [PanelEntry] {
+        entryGroups.flatMap(\.entries) + (mode == .unified && showWeaker ? results.weaker.map { .file($0) } : [])
+    }
+
+    var hasAnyEntries: Bool {
+        !entryGroups.isEmpty || (mode == .unified && !results.weaker.isEmpty)
+    }
+
+    var rowIDs: [String] {
+        if case let .actions(target) = mode {
+            return target.paletteActions.map(\.id)
+        }
+        return entryGroups.flatMap { $0.entries.map(\.id) }
+            + (mode == .unified && !results.weaker.isEmpty ? [Self.weakerToggle] : [])
+            + (mode == .unified && showWeaker ? results.weaker.map(\.id) : [])
+    }
+
+    var rows: [ResultRow] { results.groups.flatMap(\.rows) + (showWeaker ? results.weaker : []) }
+    var selectedRow: ResultRow? { selectedEntry?.resultRow }
+    var selectedEntry: PanelEntry? {
+        if case let .actions(target) = mode { return target }
+        return allEntries.first { $0.id == selection }
+    }
+
+    var selectedAction: PanelAction? {
+        guard case let .actions(target) = mode else { return nil }
+        return target.paletteActions.first { $0.id == actionSelection } ?? target.paletteActions.first
+    }
+
+    // MARK: Showing (ZERO engine.prewarm()!)
+
+    func toggle() {
+        isVisible ? hide() : show()
+    }
+
+    func toggleClipboard() {
+        if isVisible, mode == .clipboard {
+            hide()
+        } else {
+            showClipboard()
+        }
+    }
+
+    func showClipboard() {
+        mode = .clipboard
+        scope = nil
+        query = ""
+        show()
+        queryChanged()
+    }
+
+    func show() {
+        let started = Date()
+        shownAt = started
+        // Phase 0 invariant: NEVER call engine.prewarm() here — keep hotkey open <15 ms and idle RSS <80 MB!
+        let window = self.window ?? makeWindow()
+        placeWindow(window)
+        if AppController.offscreen { return }
+        if NSApp.activationPolicy() == .regular, !NSApp.isActive {
+            NSApp.setActivationPolicy(.accessory)
+            withoutDockIcon = true
+        }
+        bringAppToFront()
+        fading = false
+        window.ignoresMouseEvents = false
+        window.canHide = true
+        if !window.isVisible { window.alphaValue = 0 }
+        window.makeKeyAndOrderFront(nil)
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Self.fadeIn
+        if duration == 0 {
+            window.alphaValue = 1
+            window.invalidateShadow()
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration
+                window.animator().alphaValue = 1
+            } completionHandler: {
+                MainActor.assumeIsolated { window.invalidateShadow() }
+            }
+        }
+        if let field {
+            window.makeFirstResponder(field)
+            field.currentEditor()?.selectAll(nil)
+        }
+        installKeyMonitor()
+        if activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                             reason: "Search panel open")
+        }
+        let shown = Date()
+        DispatchQueue.main.async {
+            log("panel: shown in \(ms(since: started, until: shown)), drawn by \(ms(since: started))")
+        }
+    }
+
+    func hide() {
+        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
+            QLPreviewPanel.shared().orderOut(nil)
+        }
+        removeKeyMonitor()
+        PreviewPlayback.shared.stop()
+        pendingConfirmCommand = nil
+        pendingConfirmAction = nil
+        if case .actions = mode { mode = .unified }
+        if mode == .clipboard {
+            mode = .unified
+            instantEntries = []
+            selection = nil
+            phase = .empty
+        }
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+        Thumbnails.shared.clear()
+        Previews.shared.clear()
+        guard let window, window.isVisible, !fading else { return }
+        fading = true
+        window.ignoresMouseEvents = true
+        let finishHide: @MainActor () -> Void = { [weak self] in
+            guard let self, self.fading else { return }
+            self.fading = false
+            window.orderOut(nil)
+            window.canHide = true
+            if self.withoutDockIcon {
+                self.withoutDockIcon = false
+                if NSApp.windows.contains(where: {
+                    $0 !== window && $0.level == .normal && ($0.isVisible || $0.isMiniaturized)
+                }) {
+                    NSApp.setActivationPolicy(.regular)
+                }
+            }
+        }
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Self.fadeOut
+        if duration == 0 {
+            window.alphaValue = 0
+            finishHide()
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration
+                window.animator().alphaValue = 0
+            } completionHandler: {
+                MainActor.assumeIsolated { finishHide() }
+            }
+        }
+    }
+
+    // MARK: Searching (Two Deterministic Lanes + Explicit Semantic Trigger)
+
+    func toggleScope(_ target: PanelScope) {
+        if mode != .unified { mode = .unified }
+        setScope(activeScope == target ? nil : target)
+    }
+
+    func setScope(_ next: PanelScope?) {
+        let resolvedNext = (next == .code && !model.hasCode) ? nil : next
+        let changedScope = scope != resolvedNext
+        scope = resolvedNext
+        let previousQuery = query
+        if resolvedNext != .code, let stripped = CodeQuery.text(of: query) {
+            query = stripped
+        }
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            isCode = (resolvedNext == .code)
+        } else if changedScope, query == previousQuery {
+            results = .empty
+            selection = nil
+            queryChanged()
+        }
+    }
+
+    func toggleActionPalette() {
+        if case .actions = mode {
+            mode = .unified
+            pendingConfirmAction = nil
+            return
+        }
+        guard let target = selectedEntry, !target.paletteActions.isEmpty else {
+            flash("No actions for this item")
+            return
+        }
+        mode = .actions(target)
+        actionSelection = target.paletteActions.first?.id
+        pendingConfirmAction = nil
+    }
+
+    func toggleClipboardPause() {
+        let next = !isClipboardPaused
+        app.setClipboardPaused(next)
+        flash(next ? "Clipboard capture paused" : "Clipboard capture resumed")
+    }
+
+    func triggerSemanticSearch() {
+        let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty, mode == .unified else { return }
+        let code = isCode
+        let text = Self.stripSemanticPrefix(CodeQuery.text(of: typed) ?? typed)
+        let kinds: Set<FileKind>? = code ? nil : scope?.kinds
+        startSemanticLane(text: text, typed: typed, kinds: kinds, code: code, current: generation)
+    }
+
+    private static func isExplicitSemanticQuery(_ raw: String) -> Bool {
+        let lower = raw.lowercased()
+        return lower.hasPrefix("sem:") || raw.hasPrefix("? ")
+    }
+
+    private static func stripSemanticPrefix(_ raw: String) -> String {
+        if raw.lowercased().hasPrefix("sem:") {
+            return String(raw.dropFirst(4)).trimmingCharacters(in: .whitespaces)
+        }
+        if raw.hasPrefix("? ") {
+            return String(raw.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        }
+        return raw
+    }
+
+    private static func isDedicatedInstantPrefix(_ raw: String) -> Bool {
+        let lower = raw.lowercased()
+        return lower == "clip:" || lower.hasPrefix("clip:") || lower.hasPrefix("cb ")
+            || lower == "ipa" || lower.hasPrefix("ipa ") || lower.hasPrefix("ipa:")
+            || lower == "sym" || lower.hasPrefix("sym ") || lower.hasPrefix("sym:")
+            || lower == "snip" || lower.hasPrefix("snip ") || lower.hasPrefix("snip:")
+            || lower.hasPrefix("d ")
+            || PathNavigator.isPathQuery(raw)
+    }
+
+    private func queryChanged() {
+        generation += 1
+        let current = generation
+        typedAt = Date()
+        navigated = false
+        pendingConfirmCommand = nil
+        pendingConfirmAction = nil
+        ftsTask?.cancel()
+        meaningTask?.cancel()
+        if case .actions = mode { mode = .unified }
+        if scope == .code, !model.hasCode { scope = nil }
+
+        let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Dedicated Clipboard History mode (`⌥⌘V`)
+        if mode == .clipboard {
+            results = .empty
+            instantEntries = launcher.evaluateInstant(query: typed, clipboardOnly: true)
+            resultsGeneration = current
+            selection = rowIDs.first
+            phase = .instant
+            resizeWindow()
+            onFinalResults?()
+            return
+        }
+
+        let codeText = CodeQuery.text(of: typed)
+        isCode = (scope == .code) || (codeText != nil)
+        let code = isCode
+        let explicitSemantic = Self.isExplicitSemanticQuery(typed)
+        let text = Self.stripSemanticPrefix(codeText ?? typed)
+        let kinds: Set<FileKind>? = code ? nil : scope?.kinds
+
+        guard !typed.isEmpty else {
+            instantEntries = []
+            results = .empty
+            selection = nil
+            resultsGeneration = current
+            phase = .empty
+            resizeWindow()
+            return
+        }
+
+        if code, !model.hasCode || text.isEmpty {
+            instantEntries = []
+            results = .empty
+            selection = nil
+            resultsGeneration = current
+            phase = model.hasCode ? .codeHint : .codeOff
+            resizeWindow()
+            return
+        }
+
+        // LANE 1: Synchronous in-memory Instant Provider Bus (<15 ms, zero worker spawn!)
+        // Clear previous file results immediately so stale file rows are never actionable while async FTS5 runs.
+        results = .empty
+        if scope == nil && !code && !explicitSemantic {
+            instantEntries = launcher.evaluateInstant(query: typed, clipboardOnly: false)
+        } else {
+            instantEntries = []
+        }
+        resultsGeneration = current
+        if !instantEntries.isEmpty {
+            selection = instantEntries.first?.id
+            phase = .instant
+            resizeWindow()
+        } else {
+            selection = nil
+        }
+
+        // Dedicated instant prefixes (clip:, ipa, snip, path, dictionary) never touch FTS5 or worker.
+        if scope == nil && !code && Self.isDedicatedInstantPrefix(typed) {
+            results = .empty
+            selection = rowIDs.first
+            phase = .instant
+            resizeWindow()
+            onFinalResults?()
+            return
+        }
+
+        // LANE 2: Async cancellable FTS5 keyword search (fast, local SQLite, zero worker spawn!)
+        let shouldRunSemantic = (scope != nil) || code || explicitSemantic
+        ftsTask = Task {
+            let started = Date()
+            let hits = await engine.search(text, vector: nil, prefixLast: true, kinds: kinds, code: code)
+            guard !Task.isCancelled, current == generation, finalGeneration != current else { return }
+            show(hits, query: text, phase: shouldRunSemantic ? .words : .instant, forGeneration: current)
+            log("search \"\(typed)\": words \(hits.count) hits in \(ms(since: started))")
+            if !shouldRunSemantic {
+                onFinalResults?()
+            }
+        }
+
+        // LANE 3 (Explicit Semantic ONLY): prewarm + embed ONLY when explicitly requested via scope orb,
+        // `sem:` / `? ` prefix, or `code:`. Plain app launches & calculations NEVER spawn `perglasses worker`!
+        if shouldRunSemantic {
+            startSemanticLane(text: text, typed: typed, kinds: kinds, code: code, current: current)
+        }
+    }
+
+    private func startSemanticLane(text: String, typed: String, kinds: Set<FileKind>?, code: Bool, current: Int) {
+        meaningTask?.cancel()
+        engine.prewarm()
+        engine.embedAhead(text, code: code)
+        let showAt = ContinuousClock.now + Self.typingPause
+        meaningTask = Task {
+            let embedStarted = Date()
+            let vector = await engine.embedQuery(text, code: code)
+            guard !Task.isCancelled, current == generation else { return }
+            let searchStarted = Date()
+            let hits = await engine.search(text, vector: vector, prefixLast: false, kinds: kinds, code: code)
+            let searched = Date()
+            try? await Task.sleep(until: showAt, tolerance: .milliseconds(1), clock: .continuous)
+            guard !Task.isCancelled, current == generation else { return }
+            finalGeneration = current
+            show(hits, query: text, phase: vector == nil ? .wordsOnly : .meaning, forGeneration: current)
+            let shown = Date(), keystroke = typedAt
+            log("search \"\(typed)\": \(vector == nil ? "words only" : "meaning") \(hits.count) hits "
+                + "(\(results.strongRows.count) strong) · embed \(ms(since: embedStarted, until: searchStarted)) · "
+                + "search \(ms(since: searchStarted, until: searched)) · shown \(ms(since: keystroke, until: shown))")
+            onFinalResults?()
+        }
+    }
+
+    private func show(_ hits: [SearchHit], query: String, phase: SearchPhase, forGeneration: Int) {
+        resultsGeneration = forGeneration
+        results = ResultSet(hits, query: query, rowsPerGroup: isCode ? Self.rowsPerGroup * 3 : Self.rowsPerGroup)
+        if !navigated { showWeaker = false }
+        if !navigated || !rowIDs.contains(where: { $0 == selection }) {
+            selection = rowIDs.first
+        }
+        self.phase = phase
+        resizeWindow()
+        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible { updateQuickLook() }
+    }
+
+    func toggleWeaker() {
+        showWeaker.toggle()
+        selection = Self.weakerToggle
+    }
+
+    // MARK: Keys
+
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isVisible, self.owns(event) else { return event }
+            return self.handle(event) ? nil : event
+        }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, let field, event.window === field.window else { return event }
+            if field.bounds.contains(field.convert(event.locationInWindow, from: nil)) { navigated = false }
+            return event
+        }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hide() }
+        }
+        keyWindowObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let window = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let self, let window, window !== self.window, !(window is QLPreviewPanel) else { return }
+                if Date().timeIntervalSince(self.shownAt) < 0.5 {
+                    self.window?.makeKey()
+                } else {
+                    self.hide()
+                }
+            }
+        }
+    }
+
+    private func removeKeyMonitor() {
+        for monitor in [keyMonitor, mouseMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
+        keyMonitor = nil
+        mouseMonitor = nil
+        for observer in [resignObserver, keyWindowObserver].compactMap({ $0 }) {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        resignObserver = nil
+        keyWindowObserver = nil
+    }
+
+    private func owns(_ event: NSEvent) -> Bool {
+        if event.window === window { return true }
+        guard QLPreviewPanel.sharedPreviewPanelExists(), let preview = QLPreviewPanel.shared() else { return false }
+        return event.window === preview && preview.dataSource === window
+    }
+
+    private func handle(_ event: NSEvent) -> Bool {
+        if (field?.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
+        if [36, 76, 49, 123, 124, 125, 126].contains(event.keyCode),
+           let responder = window?.firstResponder,
+           isNonSearchInteractiveFocus(responder) {
+            return false
+        }
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            .subtracting([.capsLock, .numericPad, .function])
+        let previewing = QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible
+        switch event.keyCode {
+        case 53:  // Esc
+            if previewing {
+                QLPreviewPanel.shared().orderOut(nil)
+            } else if case .actions = mode {
+                mode = .unified
+                pendingConfirmAction = nil
+            } else if pendingConfirmCommand != nil {
+                pendingConfirmCommand = nil
+                flash("Cancelled")
+            } else {
+                dismiss()
+            }
+            return true
+        case 125, 126:  // ↓ ↑
+            guard modifiers.isEmpty else { return false }
+            moveSelection(by: event.keyCode == 125 ? 1 : -1)
+            navigated = true
+            return true
+        case 124:  // → drill into Path Nav directory
+            guard modifiers.isEmpty, case let .path(entry) = selectedEntry, entry.isDirectory else { return false }
+            let next = tildePath(entry.url.path)
+            query = next.hasSuffix("/") ? next : next + "/"
+            return true
+        case 36, 76:  // ↩, enter (ignore key-repeat so holding Return never bypasses double-confirm!)
+            if event.isARepeat { return true }
+            if case .actions = mode, modifiers.isEmpty {
+                performSelectedAction()
+            } else if selection == Self.weakerToggle, modifiers.isEmpty {
+                toggleWeaker()
+            } else if modifiers == .shift {
+                triggerSemanticSearch()
+            } else if modifiers == .command {
+                revealSelected()
+            } else if modifiers.isEmpty {
+                openSelected()
+            } else {
+                return false
+            }
+            return true
+        case 40 where modifiers == .command:  // ⌘K Action Palette
+            toggleActionPalette()
+            return true
+        case 12 where modifiers == .command:  // ⌘Q Quit selected running app
+            guard case let .app(item, true) = selectedEntry, let bundleID = item.bundleID else { return false }
+            quitApp(bundleID: bundleID, name: item.name)
+            return true
+        case 46 where modifiers == .command && mode == .clipboard:  // ⌘M fastAppend merge
+            mergeLatestClipboard()
+            return true
+        case 49 where modifiers.isEmpty && (navigated || previewing) && selection != nil:  // Space
+            if selection == Self.weakerToggle { toggleWeaker() } else { toggleQuickLook() }
+            return true
+        case 16 where modifiers == .command:  // ⌘Y
+            toggleQuickLook()
+            return true
+        case 18 where modifiers == .command:  // ⌘1: All
+            setScope(nil)
+            return true
+        case 19 where modifiers == .command:  // ⌘2: Images
+            toggleScope(.images)
+            return true
+        case 20 where modifiers == .command:  // ⌘3: Documents
+            toggleScope(.documents)
+            return true
+        case 21 where modifiers == .command:  // ⌘4: Video
+            toggleScope(.video)
+            return true
+        case 23 where modifiers == .command:  // ⌘5: Audio
+            toggleScope(.audio)
+            return true
+        case 22 where modifiers == .command && model.hasCode:  // ⌘6: Code
+            toggleScope(.code)
+            return true
+        case 31 where modifiers == .command:  // ⌘O
+            openInWindow()
+            return true
+        case 8 where modifiers == .command:
+            let textSelected = (field?.currentEditor()?.selectedRange.length ?? 0) > 0
+            if textSelected, !navigated { return false }
+            copySelected()
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func isNonSearchInteractiveFocus(_ responder: NSResponder) -> Bool {
+        if responder === window || responder === window?.contentView { return false }
+        if responder === field || responder === field?.currentEditor() { return false }
+        if let field, let view = responder as? NSView, view.isDescendant(of: field) { return false }
+        if responder is NSScrollView || responder is NSClipView || responder is NSTextView { return false }
+        return true
+    }
+
+    func moveSelection(by step: Int) {
+        let ids = rowIDs
+        guard !ids.isEmpty else { return }
+        if case .actions = mode {
+            let index = actionSelection.flatMap { ids.firstIndex(of: $0) } ?? -1
+            actionSelection = ids[max(0, min(ids.count - 1, index + step))]
+            pendingConfirmAction = nil
+            return
+        }
+        let index = selection.flatMap { ids.firstIndex(of: $0) } ?? -1
+        selection = ids[max(0, min(ids.count - 1, index + step))]
+        pendingConfirmCommand = nil
+        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible { updateQuickLook() }
+    }
+
+    func select(_ row: ResultRow) {
+        selection = row.id
+        navigated = true
+    }
+
+    func selectEntry(_ entry: PanelEntry) {
+        selection = entry.id
+        navigated = true
+        pendingConfirmCommand = nil
+    }
+
+    func selectAction(_ action: PanelAction) {
+        actionSelection = action.id
+        pendingConfirmAction = nil
+    }
+
+    // MARK: Actions
+
+    func openSelected() {
+        guard resultsGeneration == generation, let entry = selectedEntry else { return }
+        switch entry {
+        case let .app(item, _):
+            launcher.frecency?.recordUse(of: item.id)
+            if item.isSystemSetting {
+                NSWorkspace.shared.open(item.url)
+            } else {
+                NSWorkspace.shared.openApplication(at: item.url, configuration: NSWorkspace.OpenConfiguration())
+            }
+            hide()
+        case let .calculation(res):
+            writeTextToPasteboard(res.formattedValue)
+            flash("Copied \(res.formattedValue)")
+        case let .clipboard(item):
+            restoreClipboardItem(item)
+            hide()
+        case let .snippet(item):
+            launcher.frecency?.recordUse(of: "snip:\(item.id)")
+            writeTextToPasteboard(item.content)
+            flash("Copied snippet “\(item.name)”")
+            hide()
+        case let .symbol(item):
+            writeTextToPasteboard(item.glyph)
+            flash("Copied \(item.glyph)")
+            hide()
+        case let .command(cmd):
+            if cmd.requiresDoubleConfirm, pendingConfirmCommand != cmd {
+                pendingConfirmCommand = cmd
+                flash("Press Return again to confirm \(cmd.title)")
+                return
+            }
+            pendingConfirmCommand = nil
+            launcher.frecency?.recordUse(of: "cmd:\(cmd.rawValue)")
+            let msg = launcher.executeCommand(cmd)
+            flash(msg)
+            hide()
+        case let .webSearch(match):
+            NSWorkspace.shared.open(match.url)
+            hide()
+        case let .dictionary(dict):
+            writeTextToPasteboard(dict.definition)
+            flash("Copied definition of “\(dict.word)”")
+            hide()
+        case let .path(pathEntry):
+            if pathEntry.isDirectory {
+                let next = tildePath(pathEntry.url.path)
+                query = next.hasSuffix("/") ? next : next + "/"
+            } else {
+                NSWorkspace.shared.open(pathEntry.url)
+                hide()
+            }
+        case let .textTransform(res):
+            writeTextToPasteboard(res.output)
+            flash("Copied \(res.title)")
+            hide()
+        case let .scriptResult(script):
+            flash("Running \(script.manifest.title)…")
+            launcher.runHumanScript(script) { [weak self] output in
+                DispatchQueue.main.async {
+                    self?.writeTextToPasteboard(output)
+                    self?.flash(output)
+                }
+            }
+        case let .file(row):
+            engine.open(row)
+            hide()
+        }
+    }
+
+    func performSelectedAction() {
+        guard case let .actions(target) = mode, let action = selectedAction else { return }
+        if action.requiresConfirm, pendingConfirmAction != action.kind {
+            pendingConfirmAction = action.kind
+            flash("Press Return again to confirm \(action.title)")
+            return
+        }
+        pendingConfirmAction = nil
+        switch action.kind {
+        case .open:
+            mode = .unified
+            openSelected()
+        case .reveal:
+            if let url = target.fileURL {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                hide()
+            }
+        case .copyPath:
+            if let url = target.fileURL {
+                writeTextToPasteboard(url.path)
+                flash("Copied path")
+                mode = .unified
+            }
+        case .copyFile:
+            if let url = target.fileURL {
+                pasteboard.clearContents()
+                pasteboard.writeObjects([url as NSURL])
+                launcher.clipboardMonitor?.ignoreCurrentChange()
+                flash("Copied \(url.lastPathComponent)")
+                mode = .unified
+            }
+        case .openInTerminal:
+            if let url = target.fileURL {
+                launcher.openTerminal(at: url)
+                hide()
+            }
+        case .quickLook:
+            mode = .unified
+            toggleQuickLook()
+        case .moveToTrash:
+            if let url = target.fileURL {
+                try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                flash("Moved \(url.lastPathComponent) to Trash")
+                mode = .unified
+                queryChanged()
+            }
+        case .quitApp:
+            if case let .app(item, _) = target, let bid = item.bundleID {
+                quitApp(bundleID: bid, name: item.name)
+                mode = .unified
+            }
+        }
+    }
+
+    func revealSelected() {
+        guard resultsGeneration == generation, let url = selectedEntry?.fileURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        hide()
+    }
+
+    func copySelected() {
+        guard resultsGeneration == generation, let entry = selectedEntry else { return }
+        switch entry {
+        case let .file(row):
+            pasteboard.clearContents()
+            pasteboard.writeObjects([row.url as NSURL])
+            launcher.clipboardMonitor?.ignoreCurrentChange()
+            flash("Copied \(row.name)")
+        case let .calculation(res):
+            writeTextToPasteboard(res.formattedValue)
+            flash("Copied \(res.formattedValue)")
+        case let .clipboard(item):
+            restoreClipboardItem(item)
+            flash("Copied to clipboard")
+        case let .snippet(item):
+            writeTextToPasteboard(item.content)
+            flash("Copied \(item.name)")
+        case let .symbol(item):
+            writeTextToPasteboard(item.glyph)
+            flash("Copied \(item.glyph)")
+        case let .dictionary(dict):
+            writeTextToPasteboard(dict.definition)
+            flash("Copied definition")
+        case let .textTransform(res):
+            writeTextToPasteboard(res.output)
+            flash("Copied result")
+        case let .path(p):
+            writeTextToPasteboard(p.url.path)
+            flash("Copied path")
+        case let .app(item, _):
+            writeTextToPasteboard(item.url.path)
+            flash("Copied app path")
+        default:
+            break
+        }
+    }
+
+    private func writeTextToPasteboard(_ text: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        launcher.clipboardMonitor?.ignoreCurrentChange()
+    }
+
+    private func restoreClipboardItem(_ item: ClipboardItem) {
+        switch item.kind {
+        case .text:
+            guard let text = item.text else { return }
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            launcher.clipboardMonitor?.ignoreCurrentChange()
+        case .fileURL:
+            let urls = item.filePaths.map { URL(fileURLWithPath: $0) as NSURL }
+            guard !urls.isEmpty else { return }
+            pasteboard.clearContents()
+            pasteboard.writeObjects(urls)
+            launcher.clipboardMonitor?.ignoreCurrentChange()
+        case .image:
+            // Load image BEFORE clearing live clipboard so a missing/evicted blob never wipes user's clipboard!
+            guard let path = item.blobPath, let img = NSImage(contentsOfFile: path) else {
+                flash("Image is no longer available")
+                return
+            }
+            pasteboard.clearContents()
+            pasteboard.writeObjects([img])
+            launcher.clipboardMonitor?.ignoreCurrentChange()
+        }
+    }
+
+    private func mergeLatestClipboard() {
+        guard case let .clipboard(item) = selectedEntry, item.kind == .text, let text = item.text else { return }
+        if let merged = try? launcher.clipboard?.fastAppend(text, separator: "\n"), let body = merged.text {
+            writeTextToPasteboard(body)
+            flash("Merged into latest clipboard item")
+            queryChanged()
+        }
+    }
+
+    private func quitApp(bundleID: String, name: String) {
+        for running in NSWorkspace.shared.runningApplications where running.bundleIdentifier == bundleID {
+            running.terminate()
+        }
+        flash("Quitting \(name)…")
+    }
+
+    func openInWindow(_ kind: ResultGroupKind? = nil) {
+        let text = query
+        let resolvedKind = kind ?? scope?.windowKind
+        hide()
+        app.showSearchWindow(query: text, kind: resolvedKind)
+    }
+
+    func chooseFolders() {
+        hide()
+        app.chooseFolders()
+    }
+
+    func setUpCodeSearch() {
+        hide()
+        app.chooseCodeFolders()
+    }
+
+    func tryExample(_ text: String) {
+        query = text
+    }
+
+    private func dismiss() {
+        window?.canHide = false
+        let windows = NSApp.windows.filter { $0 !== window && $0.canHide && $0.isVisible }
+        windows.forEach { $0.canHide = false }
+        hide()
+        NSApp.hide(nil)
+        windows.forEach { $0.canHide = true }
+    }
+
+    private func flash(_ text: String) {
+        note = text
+        noteTask?.cancel()
+        noteTask = Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            guard !Task.isCancelled else { return }
+            note = nil
+        }
+    }
+
+    // MARK: Quick Look
+
+    func toggleQuickLook() {
+        let panel = QLPreviewPanel.shared()!
+        if QLPreviewPanel.sharedPreviewPanelExists(), panel.isVisible {
+            panel.orderOut(nil)
+        } else if hasCurrentResults, selectedEntry?.fileURL != nil {
+            updateQuickLook()
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func updateQuickLook() {
+        window?.previewURL = selectedEntry?.fileURL
+        QLPreviewPanel.shared().reloadData()
+        if let row = selectedRow {
+            QuickLookMoment.show(row, in: QLPreviewPanel.shared())
+        }
+    }
+
+    // MARK: Window
+
+    private func makeWindow() -> SearchPanelWindow {
+        let window = SearchPanelWindow()
+        let hosting = NSHostingView(rootView: SearchPanelView(controller: self))
+        hosting.sizingOptions = []
+        window.contentView = hosting
+        self.window = window
+        return window
+    }
+
+    private var desiredHeight: CGFloat {
+        if mode != .unified { return Self.expandedHeight }
+        return query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.fieldHeight : Self.expandedHeight
+    }
+
+    private func placeWindow(_ window: NSWindow) {
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        let area = screen?.visibleFrame ?? NSRect(
+            x: 0, y: 0, width: PerglassesTokens.fallbackScreenWidth, height: PerglassesTokens.fallbackScreenHeight
+        )
+        let top = area.maxY - area.height * PerglassesTokens.panelTopScreenFraction
+        let height = desiredHeight
+        let minY = area.minY - PerglassesTokens.panelShadowPadding
+        let y = max(minY, min(top - height, area.maxY - height + PerglassesTokens.panelShadowPadding))
+        window.setFrame(NSRect(x: area.midX - Self.width / 2, y: y, width: Self.width, height: height),
+                        display: true)
+    }
+
+    private func resizeWindow() {
+        guard let window else { return }
+        let height = desiredHeight
+        guard abs(window.frame.height - height) > PerglassesTokens.panelResizeEpsilon else { return }
+        DispatchQueue.main.async {
+            let screen = window.screen ?? NSScreen.main
+            let minY = (screen?.visibleFrame.minY ?? 0) - PerglassesTokens.panelShadowPadding
+            var frame = window.frame
+            frame.origin.y = max(minY, frame.origin.y + frame.height - height)
+            frame.size.height = height
+            window.setFrame(frame, display: true)
+            window.invalidateShadow()
+        }
+    }
+
+    func snapshot(to url: URL) throws {
+        try Snapshot.write(window, to: url, cornerRadius: PerglassesTokens.panelCornerRadius, transparent: true)
+    }
+}
+
+/// The floating panel. Unlike most floating panels it becomes key, because you type into it.
+final class SearchPanelWindow: NSPanel, QLPreviewPanelDataSource {
+    var previewURL: URL?
+
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: SearchPanelController.width,
+                                       height: SearchPanelController.fieldHeight),
+                   styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: true)
+        isFloatingPanel = true
+        level = .floating
+        hidesOnDeactivate = false
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        isReleasedWhenClosed = false
+        animationBehavior = .none
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            panel.dataSource = self
+            panel.level = NSWindow.Level(rawValue: level.rawValue + 1)
+        }
+    }
+
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            panel.dataSource = nil
+        }
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        previewURL == nil ? 0 : 1
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        previewURL as NSURL?
+    }
+}

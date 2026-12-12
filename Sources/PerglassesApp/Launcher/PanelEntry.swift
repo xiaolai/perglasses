@@ -1,0 +1,304 @@
+import AppKit
+import CoreServices
+import PerglassesCore
+import PerglassesLauncher
+import Foundation
+
+/// Fixed native Swift system commands for human launcher use only (NEVER callable by MCP).
+enum SystemCommandKind: String, CaseIterable, Identifiable, Sendable {
+    case lockScreen
+    case sleep
+    case toggleDarkMode
+    case emptyTrash
+    case trashDownloads
+    case openInTerminal
+    case characterViewer
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .lockScreen: "Lock Screen"
+        case .sleep: "Sleep Mac"
+        case .toggleDarkMode: "Toggle Dark Mode"
+        case .emptyTrash: "Empty Trash"
+        case .trashDownloads: "Move Downloads to Trash"
+        case .openInTerminal: "Open in Terminal"
+        case .characterViewer: "Emoji & Symbols Viewer"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .lockScreen: "Lock this Mac immediately"
+        case .sleep: "Put this Mac to sleep"
+        case .toggleDarkMode: "Switch between Light and Dark appearance"
+        case .emptyTrash: "Permanently delete items in Trash (requires confirmation)"
+        case .trashDownloads: "Move files in ~/Downloads to Trash"
+        case .openInTerminal: "Open a new Terminal window"
+        case .characterViewer: "Open macOS Character Viewer"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .lockScreen: "lock.fill"
+        case .sleep: "moon.zzz.fill"
+        case .toggleDarkMode: "circle.lefthalf.filled"
+        case .emptyTrash: "trash.fill"
+        case .trashDownloads: "arrow.down.circle"
+        case .openInTerminal: "terminal.fill"
+        case .characterViewer: "face.smiling"
+        }
+    }
+
+    var keywords: [String] {
+        switch self {
+        case .lockScreen: ["lock", "screen", "suoping"]
+        case .sleep: ["sleep", "suspend"]
+        case .toggleDarkMode: ["dark", "light", "appearance", "theme", "mode"]
+        case .emptyTrash: ["empty", "trash", "bin", "delete"]
+        case .trashDownloads: ["downloads", "clean", "trash"]
+        case .openInTerminal: ["terminal", "shell", "cli"]
+        case .characterViewer: ["emoji", "character", "symbols", "viewer"]
+        }
+    }
+
+    var requiresDoubleConfirm: Bool {
+        self == .emptyTrash || self == .trashDownloads
+    }
+}
+
+struct DictionaryEntry: Equatable, Sendable {
+    let word: String
+    let definition: String
+}
+
+struct WebSearchMatch: Equatable, Sendable {
+    let template: WebSearchTemplate
+    let argument: String
+    let url: URL
+}
+
+struct ScriptExecutionEntry: Equatable, Sendable {
+    let manifest: ScriptManifestEntry
+    let argument: String
+}
+
+/// An action inside the `⌘K` Action Palette for a selected file, folder, or app.
+struct PanelAction: Identifiable, Equatable, Sendable {
+    enum Kind: String, Sendable {
+        case open
+        case reveal
+        case copyPath
+        case copyFile
+        case openInTerminal
+        case quickLook
+        case moveToTrash
+        case quitApp
+    }
+
+    let kind: Kind
+    let title: String
+    let subtitle: String
+    let symbol: String
+    let shortcutHint: String?
+    let requiresConfirm: Bool
+
+    var id: String { "action:\(kind.rawValue)" }
+}
+
+/// Unified entry model for the sub-15ms Spotlight + Alfred panel.
+enum PanelEntry: Identifiable, Equatable {
+    case app(AppItem, isRunning: Bool)
+    case calculation(CalculationResult)
+    case clipboard(ClipboardItem)
+    case snippet(SnippetItem)
+    case symbol(SymbolItem)
+    case command(SystemCommandKind)
+    case webSearch(WebSearchMatch)
+    case dictionary(DictionaryEntry)
+    case path(PathEntry)
+    case textTransform(TextTransformResult)
+    case scriptResult(ScriptExecutionEntry)
+    case file(ResultRow)
+
+    var id: String {
+        switch self {
+        case let .app(item, _): return "app:\(item.id)"
+        case let .calculation(res): return "calc:\(res.expression)"
+        case let .clipboard(item): return "clip:\(item.id)"
+        case let .snippet(item): return "snip:\(item.id)"
+        case let .symbol(item): return "sym:\(item.id)"
+        case let .command(cmd): return "cmd:\(cmd.rawValue)"
+        case let .webSearch(match): return "web:\(match.template.id):\(match.argument)"
+        case let .dictionary(entry): return "dict:\(entry.word)"
+        case let .path(entry): return "path:\(entry.id)"
+        case let .textTransform(res): return "xform:\(res.title):\(res.input)"
+        case let .scriptResult(entry): return "script:\(entry.manifest.id):\(entry.argument)"
+        case let .file(row): return row.id
+        }
+    }
+
+    var groupTitle: String {
+        switch self {
+        case .calculation: "Calculator"
+        case .app: "Applications"
+        case .clipboard: "Clipboard History"
+        case .snippet: "Snippets"
+        case .symbol: "Symbols & IPA"
+        case .command: "Commands"
+        case .webSearch: "Web Search"
+        case .dictionary: "Dictionary"
+        case .path: "Path"
+        case .textTransform: "Transform"
+        case .scriptResult: "Scripts"
+        case let .file(row): ResultGroupKind(row.kind).title
+        }
+    }
+
+    var title: String {
+        switch self {
+        case let .app(item, _): item.name
+        case let .calculation(res): res.formattedValue
+        case let .clipboard(item): item.previewTitle
+        case let .snippet(item): item.name
+        case let .symbol(item): "\(item.glyph)  \(item.name)"
+        case let .command(cmd): cmd.title
+        case let .webSearch(match): "Search \(match.template.name) for “\(match.argument)”"
+        case let .dictionary(entry): entry.word
+        case let .path(entry): entry.name
+        case let .textTransform(res): res.output
+        case let .scriptResult(entry): entry.argument.isEmpty ? entry.manifest.title : "\(entry.manifest.title): \(entry.argument)"
+        case let .file(row): row.title
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case let .app(item, running):
+            if item.isSystemSetting { return "System Settings" }
+            return running ? "Running · \(tildePath(item.url.deletingLastPathComponent().path))"
+                : tildePath(item.url.deletingLastPathComponent().path)
+        case let .calculation(res): return res.expression
+        case let .clipboard(item):
+            let app = item.sourceApp ?? "Clipboard"
+            let date = Date(timeIntervalSince1970: item.createdAt)
+            return "\(app) · \(date.formatted(date: .omitted, time: .shortened))"
+        case let .snippet(item): return item.keyword.isEmpty ? item.category : "\(item.keyword) · \(item.category)"
+        case let .symbol(item): return "\(item.category) · \(item.keywords.prefix(3).joined(separator: ", "))"
+        case let .command(cmd): return cmd.subtitle
+        case let .webSearch(match): return match.url.host ?? match.url.absoluteString
+        case let .dictionary(entry): return String(entry.definition.prefix(100))
+        case let .path(entry): return tildePath(entry.url.deletingLastPathComponent().path)
+        case let .textTransform(res): return res.title
+        case let .scriptResult(entry): return "Human script · \(entry.manifest.keyword)"
+        case let .file(row): return row.folder
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case let .app(item, _): item.isSystemSetting ? "gearshape.fill" : "app.fill"
+        case .calculation: "equal.circle.fill"
+        case let .clipboard(item):
+            switch item.kind {
+            case .text: "doc.on.clipboard"
+            case .fileURL: "doc.on.doc"
+            case .image: "photo.on.rectangle"
+            }
+        case .snippet: "text.badge.plus"
+        case .symbol: "character.book.closed"
+        case let .command(cmd): cmd.symbol
+        case .webSearch: "globe"
+        case .dictionary: "book.closed.fill"
+        case let .path(entry): entry.isDirectory ? "folder.fill" : "doc.fill"
+        case .textTransform: "wand.and.stars"
+        case .scriptResult: "terminal"
+        case let .file(row): row.kind.symbol
+        }
+    }
+
+    var fileURL: URL? {
+        switch self {
+        case let .app(item, _): item.isSystemSetting ? nil : item.url
+        case let .path(entry): entry.url
+        case let .file(row): row.url
+        case let .clipboard(item): item.filePaths.first.map { URL(fileURLWithPath: $0) }
+        default: nil
+        }
+    }
+
+    var resultRow: ResultRow? {
+        if case let .file(row) = self { return row }
+        return nil
+    }
+
+    /// Context actions shown when pressing `⌘K`.
+    var paletteActions: [PanelAction] {
+        switch self {
+        case let .app(item, isRunning):
+            var actions = [
+                PanelAction(kind: .open, title: "Open \(item.name)", subtitle: "Launch or bring to front",
+                            symbol: "arrow.up.forward.app", shortcutHint: "↩", requiresConfirm: false),
+            ]
+            if !item.isSystemSetting {
+                actions.append(PanelAction(kind: .reveal, title: "Show in Finder", subtitle: tildePath(item.url.path),
+                                           symbol: "folder", shortcutHint: "⌘↩", requiresConfirm: false))
+                actions.append(PanelAction(kind: .copyPath, title: "Copy Path", subtitle: item.url.path,
+                                           symbol: "doc.on.doc", shortcutHint: "⌘C", requiresConfirm: false))
+            }
+            if isRunning {
+                actions.append(PanelAction(kind: .quitApp, title: "Quit \(item.name)", subtitle: "Terminate running application",
+                                           symbol: "power", shortcutHint: "⌘Q", requiresConfirm: false))
+            }
+            return actions
+        case let .file(row):
+            return [
+                PanelAction(kind: .open, title: row.openTitle, subtitle: row.name,
+                            symbol: "arrow.up.forward.square", shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .reveal, title: "Show in Finder", subtitle: row.folder,
+                            symbol: "folder", shortcutHint: "⌘↩", requiresConfirm: false),
+                PanelAction(kind: .copyFile, title: "Copy File", subtitle: "Copy file reference to clipboard",
+                            symbol: "doc.on.clipboard", shortcutHint: "⌘C", requiresConfirm: false),
+                PanelAction(kind: .copyPath, title: "Copy Path", subtitle: row.url.path,
+                            symbol: "link", shortcutHint: nil, requiresConfirm: false),
+                PanelAction(kind: .openInTerminal, title: "Open Folder in Terminal", subtitle: row.folder,
+                            symbol: "terminal", shortcutHint: nil, requiresConfirm: false),
+                PanelAction(kind: .quickLook, title: "Quick Look", subtitle: "Preview without opening",
+                            symbol: "eye", shortcutHint: "␣", requiresConfirm: false),
+                PanelAction(kind: .moveToTrash, title: "Move to Trash", subtitle: "Requires confirmation",
+                            symbol: "trash", shortcutHint: nil, requiresConfirm: true),
+            ]
+        case let .path(entry):
+            return [
+                PanelAction(kind: .open, title: "Open \(entry.name)", subtitle: tildePath(entry.url.path),
+                            symbol: "arrow.up.forward.square", shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .reveal, title: "Show in Finder", subtitle: tildePath(entry.url.deletingLastPathComponent().path),
+                            symbol: "folder", shortcutHint: "⌘↩", requiresConfirm: false),
+                PanelAction(kind: .copyPath, title: "Copy Path", subtitle: entry.url.path,
+                            symbol: "link", shortcutHint: "⌘C", requiresConfirm: false),
+                PanelAction(kind: .openInTerminal, title: "Open in Terminal", subtitle: tildePath(entry.url.path),
+                            symbol: "terminal", shortcutHint: nil, requiresConfirm: false),
+                PanelAction(kind: .moveToTrash, title: "Move to Trash", subtitle: "Requires confirmation",
+                            symbol: "trash", shortcutHint: nil, requiresConfirm: true),
+            ]
+        default:
+            return []
+        }
+    }
+}
+
+/// Native macOS Dictionary lookup via `DCSCopyTextDefinition`.
+nonisolated enum NativeDictionary {
+    static func lookup(_ word: String) -> DictionaryEntry? {
+        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 64 else { return nil }
+        let range = CFRange(location: 0, length: (trimmed as NSString).length)
+        guard let raw = DCSCopyTextDefinition(nil, trimmed as CFString, range)?.takeRetainedValue() as String?,
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return DictionaryEntry(word: trimmed, definition: raw)
+    }
+}

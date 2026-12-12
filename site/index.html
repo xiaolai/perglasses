@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Perglasses — Local-First Multimodal Search &amp; Launcher for macOS</title>
+  <meta name="description" content="Perglasses combines a sub-15ms Spotlight launcher, on-device multimodal vector search, multi-hop XAG deep research, and a code-signed safe MCP control broker for macOS.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#">Perglasses</a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="#security">Security</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <p class="eyebrow">macOS 14+ &middot; Apple Silicon &middot; On-Device Indexing &amp; Search</p>
+      <h1>Every file, frame, and command.<br>Found in milliseconds.</h1>
+      <p class="lede">
+        Perglasses replaces Spotlight and Alfred with a Liquid Glass macOS launcher, local FTS5 + EmbeddingGemma 2 multimodal search, multi-hop deep research, and a human-gated MCP control broker.
+      </p>
+      <div class="cta-row" id="install">
+        <a class="btn btn-primary" href="https://github.com/xiaolai/perglasses/releases/latest">Download macOS DMG (v0.2.0)</a>
+        <div class="brew-box" role="region" aria-label="Homebrew install command">
+          <code id="brew-cmd">brew install --cask perglasses/tap/perglasses</code>
+          <button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(document.getElementById('brew-cmd').textContent); this.textContent='Copied'; setTimeout(() => this.textContent='Copy', 1400);">Copy</button>
+        </div>
+      </div>
+      <p class="meta">Hardened runtime &middot; Developer ID signed &middot; Sparkle auto-updates &middot; Zero analytics</p>
+    </section>
+
+    <section class="grid wrap" id="features">
+      <article class="card">
+        <h2>Sub-15ms Spotlight &amp; Alfred Replacement</h2>
+        <p>Fuzzy app launcher with exponential-decay frecency, pure-Swift expression calculator, conceal-safe clipboard history (&#x2325;&#x2318;V), synced snippets, interactive path navigation, and &#x2318;K action palette.</p>
+      </article>
+      <article class="card">
+        <h2>6-Scope Local Multimodal Search</h2>
+        <p>Indexes PDFs, Office documents, images, screenshots, video frames, audio transcripts, and code locally in SQLite FTS5 + Metal-accelerated EmbeddingGemma 2 vectors.</p>
+      </article>
+      <article class="card">
+        <h2>Multi-Hop XAG Deep Search</h2>
+        <p>Press &#x2318;O for structured multi-hop evidence chains across your approved local folders, surfacing confirmed and unresolved relations with exact citations (uses your configured planner when enabled, with offline single-hop fallback).</p>
+      </article>
+      <article class="card" id="security">
+        <h2>Code-Signed Safe MCP &amp; XPC Broker</h2>
+        <p>Exposes 7 scoped MCP tools over stdio. OS-Control runs in a least-privilege XPC helper pinned to Team ID, guarded by human-minted per-app grants, physical-takeover pause, and global &#x2303;&#x2325;&#x2318;. kill-switch.</p>
+      </article>
+    </section>
+  </main>
+
+  <footer class="footer wrap">
+    <p>&copy; Perglasses. Built for macOS. Local-first indexing, zero trackers. <a href="appcast.xml">Sparkle Appcast</a></p>
+  </footer>
+</body>
+</html>
