@@ -34,14 +34,13 @@ final class ControlClient {
 
     func start() {
         refresh()
-        killSwitch.onPress = { [weak self] in
-            self?.revokeAll(reason: "kill_switch_hotkey")
-        }
         takeoverMonitor.onTakeover = { [weak self] in
             DispatchQueue.main.async { self?.pauseForPhysicalTakeover() }
         }
         if let combo = KeyCombo("ctrl+opt+cmd+period") {
-            let ok = killSwitch.register(combo)
+            let ok = killSwitch.register(id: "control.killSwitch", combo: combo) { [weak self] in
+                self?.revokeAll(reason: "kill_switch_hotkey")
+            }
             killSwitchRegistered = ok
             log(ok ? "control: kill-switch ⌃⌥⌘. registered" : "control: kill-switch ⌃⌥⌘. unavailable")
         }

@@ -17,7 +17,6 @@ final class AppController {
     let launcher: LauncherServices
     let control = ControlClient()
     let hotkeys = HotkeyCenter()
-    let clipboardHotkeys = HotkeyCenter()
     let updates: Updates
     private let power: PowerPolicy
     private let schedule: IndexSchedule
@@ -77,23 +76,27 @@ final class AppController {
         }
         updates.onSessionEnded = { [weak self] in self?.windowClosed() }
 
-        hotkeys.onPress = { [weak self] in
-            guard let self else { return }
-            if let hotkeyTester { hotkeyTester() } else { panel.toggle() }
-        }
         if let combo = KeyCombo(model.settings.hotkey) {
-            model.hotkey = hotkeys.register(combo) ? combo : nil
+            let ok = hotkeys.register(id: "app.search", combo: combo) { [weak self] in
+                guard let self else { return }
+                if let hotkeyTester { hotkeyTester() } else { panel.toggle() }
+            }
+            model.hotkey = ok ? combo : nil
             log(model.hotkey == nil ? "hotkey \(combo.display) is taken by another app" : "hotkey \(combo.display)")
         } else {
             log("hotkey: can't read \"\(model.settings.hotkey)\" (try cmd+shift+space)")
         }
 
-        clipboardHotkeys.onPress = { [weak self] in
-            self?.panel.toggleClipboard()
-        }
         if let clipCombo = KeyCombo(model.settings.clipboardHotkey) {
-            _ = clipboardHotkeys.register(clipCombo)
+            let ok = hotkeys.register(id: "app.clipboard", combo: clipCombo) { [weak self] in
+                self?.panel.toggleClipboard()
+            }
+            model.clipboardHotkey = ok ? clipCombo : nil
+            log(model.clipboardHotkey == nil
+                ? "clipboard hotkey \(clipCombo.display) is taken by another app"
+                : "clipboard hotkey \(clipCombo.display)")
         }
+        reloadDynamicHotkeys()
         launcher.start()
         control.start()
 
@@ -255,12 +258,101 @@ final class AppController {
     /// Nil when `combo` is now the hotkey, else why it can't be.
     func setHotkey(_ combo: KeyCombo) -> String? {
         if let conflict = combo.systemConflict { return conflict }
-        guard hotkeys.register(combo) else { return "Another app is using \(combo.display)" }
+        if let owner = hotkeys.ownerID(of: combo, excluding: "app.search") {
+            return "\(combo.display) is already assigned to \(owner)"
+        }
+        let ok = hotkeys.register(id: "app.search", combo: combo) { [weak self] in
+            guard let self else { return }
+            if let hotkeyTester { hotkeyTester() } else { panel.toggle() }
+        }
+        guard ok else { return "Another app is using \(combo.display)" }
         AppSettings.save(hotkey: combo.spec)
         model.settings.hotkey = combo.spec
         model.hotkey = combo
         log("hotkey: \(combo.display)")
         return nil
+    }
+
+    /// Nil when `combo` is now the Unified Clipboard & Snippets hotkey, else why it can't be.
+    func setClipboardHotkey(_ combo: KeyCombo) -> String? {
+        if combo.spec == "cmd+space", let conflict = combo.systemConflict { return conflict }
+        if let owner = hotkeys.ownerID(of: combo, excluding: "app.clipboard") {
+            return "\(combo.display) is already assigned to \(owner)"
+        }
+        let ok = hotkeys.register(id: "app.clipboard", combo: combo) { [weak self] in
+            self?.panel.toggleClipboard()
+        }
+        guard ok else { return "Another app is using \(combo.display)" }
+        AppSettings.save(clipboardHotkey: combo.spec)
+        model.settings.clipboardHotkey = combo.spec
+        model.clipboardHotkey = combo
+        log("clipboard hotkey: \(combo.display)")
+        return nil
+    }
+
+    /// Re-registers all dynamic global hotkeys for Snippets, declarative Actions, and Window Management.
+    func reloadDynamicHotkeys() {
+        // 1. Hotkey Snippets (`snippets.json`)
+        var snippetBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
+        for snippet in launcher.dataStore.snippets {
+            guard let spec = snippet.hotkey, let combo = KeyCombo(spec) else { continue }
+            snippetBindings.append((id: snippet.id, combo: combo, action: { [weak self] in
+                guard let self else { return }
+                self.launcher.autoPaste.pasteText(
+                    snippet.content,
+                    autoPaste: snippet.autoPaste,
+                    clipboardMonitor: self.launcher.clipboardMonitor,
+                    hidePanel: nil
+                ) { outcome in
+                    if outcome == .copiedOnlyNoAccessibility {
+                        log("snippet \(snippet.name): copied (Accessibility not granted for Auto-Paste)")
+                    }
+                }
+            }))
+        }
+        _ = hotkeys.replaceAll(prefix: "snippet:", bindings: snippetBindings)
+
+        // 2. Declarative Actions (`actions.json`)
+        var actionBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
+        for item in launcher.dataStore.actions where item.enabled {
+            guard let spec = item.hotkey, let combo = KeyCombo(spec) else { continue }
+            actionBindings.append((id: item.id, combo: combo, action: { [weak self] in
+                guard let self else { return }
+                self.launcher.executeAction(
+                    item,
+                    openPicker: { [weak self] picker in self?.openPicker(named: picker) },
+                    feedback: { msg in log("action \(item.title): \(msg)") }
+                )
+            }))
+        }
+        _ = hotkeys.replaceAll(prefix: "action:", bindings: actionBindings)
+
+        // 3. Native Window Management (`window_shortcuts.json`)
+        var windowBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
+        for winAction in WindowAction.allCases {
+            guard let spec = launcher.windowManager.config.shortcutSpec(for: winAction),
+                  let combo = KeyCombo(spec) else { continue }
+            windowBindings.append((id: winAction.rawValue, combo: combo, action: { [weak self] in
+                guard let self else { return }
+                let msg = self.launcher.windowManager.perform(winAction)
+                log("window \(winAction.rawValue): \(msg)")
+            }))
+        }
+        _ = hotkeys.replaceAll(prefix: "window:", bindings: windowBindings)
+    }
+
+    func openPicker(named name: String) {
+        switch name.lowercased() {
+        case "clipboard", "clip":
+            panel.showClipboard()
+        case "snippets", "snip":
+            panel.showSnippets()
+        case "symbols", "ipa":
+            panel.show()
+            panel.query = "ipa "
+        default:
+            panel.show()
+        }
     }
 
     func setClipboardPaused(_ paused: Bool) {
@@ -274,6 +366,7 @@ final class AppController {
         AppSettings.save(launcherSyncDirectory: resolved)
         model.settings.launcherSyncDirectory = resolved
         launcher.updateSyncDirectory(resolved)
+        reloadDynamicHotkeys()
     }
 
     /// The shortcut recorder is listening (the hotkey steps aside so pressing it reaches the recorder).

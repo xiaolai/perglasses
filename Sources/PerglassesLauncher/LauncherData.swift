@@ -8,13 +8,147 @@ public struct SnippetItem: Identifiable, Codable, Equatable, Sendable {
     public let keyword: String
     public let content: String
     public let category: String
+    public let hotkey: String?
+    public let autoPaste: Bool
 
-    public init(id: String = UUID().uuidString, name: String, keyword: String, content: String, category: String = "General") {
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        keyword: String,
+        content: String,
+        category: String = "General",
+        hotkey: String? = nil,
+        autoPaste: Bool = true
+    ) {
         self.id = id
         self.name = name
         self.keyword = keyword
         self.content = content
         self.category = category
+        let trimmedHotkey = hotkey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.hotkey = (trimmedHotkey?.isEmpty == false) ? trimmedHotkey : nil
+        self.autoPaste = autoPaste
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, keyword, content, category, hotkey, autoPaste
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        keyword = try c.decodeIfPresent(String.self, forKey: .keyword) ?? ""
+        content = try c.decode(String.self, forKey: .content)
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "General"
+        let rawHotkey = try c.decodeIfPresent(String.self, forKey: .hotkey)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        hotkey = (rawHotkey?.isEmpty == false) ? rawHotkey : nil
+        autoPaste = try c.decodeIfPresent(Bool.self, forKey: .autoPaste) ?? true
+    }
+}
+
+/// Input source for declarative human-only hotkey/keyword actions (`actions.json`).
+public enum ActionInputKind: String, Codable, CaseIterable, Equatable, Sendable {
+    case none
+    case query
+    case selection
+    case clipboard
+
+    public var title: String {
+        switch self {
+        case .none: "None"
+        case .query: "Query"
+        case .selection: "Selection"
+        case .clipboard: "Clipboard"
+        }
+    }
+}
+
+/// Declarative action kind for `actions.json` (strictly human-only — NEVER exposed to MCP).
+public enum ActionKind: String, Codable, CaseIterable, Equatable, Sendable {
+    case pasteSnippet
+    case openPathOrApp
+    case openURL
+    case runScript
+    case dictionaryLookup
+    case openPicker
+
+    public var title: String {
+        switch self {
+        case .pasteSnippet: "Paste Snippet"
+        case .openPathOrApp: "Open Path / App"
+        case .openURL: "Open URL"
+        case .runScript: "Run Script"
+        case .dictionaryLookup: "Dictionary Lookup"
+        case .openPicker: "Open Picker"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .pasteSnippet: "doc.on.clipboard"
+        case .openPathOrApp: "arrow.up.forward.app"
+        case .openURL: "globe"
+        case .runScript: "terminal"
+        case .dictionaryLookup: "book.closed.fill"
+        case .openPicker: "square.grid.2x2"
+        }
+    }
+}
+
+/// Synced declarative hotkey/keyword action stored in `actions.json` (human-only, NEVER exposed to MCP).
+public struct LauncherAction: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let enabled: Bool
+    public let hotkey: String?
+    public let keyword: String?
+    public let input: ActionInputKind
+    public let action: ActionKind
+    public let target: String
+    public let autoPaste: Bool
+
+    public init(
+        id: String = UUID().uuidString,
+        title: String,
+        enabled: Bool = true,
+        hotkey: String? = nil,
+        keyword: String? = nil,
+        input: ActionInputKind = .none,
+        action: ActionKind,
+        target: String,
+        autoPaste: Bool = true
+    ) {
+        self.id = id
+        self.title = title
+        self.enabled = enabled
+        let trimmedHotkey = hotkey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.hotkey = (trimmedHotkey?.isEmpty == false) ? trimmedHotkey : nil
+        let trimmedKeyword = keyword?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.keyword = (trimmedKeyword?.isEmpty == false) ? trimmedKeyword : nil
+        self.input = input
+        self.action = action
+        self.target = target
+        self.autoPaste = autoPaste
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, enabled, hotkey, keyword, input, action, target, autoPaste
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        let rawHotkey = try c.decodeIfPresent(String.self, forKey: .hotkey)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        hotkey = (rawHotkey?.isEmpty == false) ? rawHotkey : nil
+        let rawKeyword = try c.decodeIfPresent(String.self, forKey: .keyword)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        keyword = (rawKeyword?.isEmpty == false) ? rawKeyword : nil
+        input = try c.decodeIfPresent(ActionInputKind.self, forKey: .input) ?? .none
+        action = try c.decode(ActionKind.self, forKey: .action)
+        target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
+        autoPaste = try c.decodeIfPresent(Bool.self, forKey: .autoPaste) ?? true
     }
 }
 
@@ -93,11 +227,12 @@ public struct ScriptManifestEntry: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-/// Manages synced JSON files in a selectable sync folder (`snippets.json`, `symbols.json`, `websearches.json`, `manifest.json`).
+/// Manages synced JSON files in a selectable sync folder (`snippets.json`, `actions.json`, `symbols.json`, `websearches.json`, `manifest.json`).
 public final class LauncherDataStore: @unchecked Sendable {
     public let syncDirectory: URL
     private let lock = NSLock()
     private(set) public var snippets: [SnippetItem] = []
+    private(set) public var actions: [LauncherAction] = []
     private(set) public var symbols: [SymbolItem] = []
     private(set) public var webSearches: [WebSearchTemplate] = []
     private(set) public var scripts: [ScriptManifestEntry] = []
@@ -111,6 +246,8 @@ public final class LauncherDataStore: @unchecked Sendable {
     public func reload() {
         let loadedSnippets = Self.loadJSON([SnippetItem].self, at: syncDirectory.appendingPathComponent("snippets.json"))
             ?? Self.defaultSnippets
+        let loadedActions = Self.loadJSON([LauncherAction].self, at: syncDirectory.appendingPathComponent("actions.json"))
+            ?? []
         let loadedSymbols = Self.loadJSON([SymbolItem].self, at: syncDirectory.appendingPathComponent("symbols.json"))
             ?? Self.defaultSymbols
         let rawWeb = Self.loadJSON([WebSearchTemplate].self, at: syncDirectory.appendingPathComponent("websearches.json"))
@@ -121,6 +258,7 @@ public final class LauncherDataStore: @unchecked Sendable {
 
         lock.withLock {
             snippets = loadedSnippets
+            actions = loadedActions
             symbols = loadedSymbols
             webSearches = validWeb
             scripts = loadedScripts
@@ -130,6 +268,34 @@ public final class LauncherDataStore: @unchecked Sendable {
     public func saveSnippets(_ items: [SnippetItem]) throws {
         try Self.writeJSON(items, to: syncDirectory.appendingPathComponent("snippets.json"))
         lock.withLock { snippets = items }
+    }
+
+    public func saveActions(_ items: [LauncherAction]) throws {
+        try Self.writeJSON(items, to: syncDirectory.appendingPathComponent("actions.json"))
+        lock.withLock { actions = items }
+    }
+
+    public func matchActions(_ rawQuery: String, limit: Int = 8) -> [(action: LauncherAction, argument: String)] {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let parts = trimmed.split(separator: " ", maxSplits: 1).map(String.init)
+        let firstWord = parts[0].lowercased()
+        let arg = parts.count > 1 ? parts[1] : ""
+        let lower = trimmed.lowercased()
+        let list = lock.withLock { actions }
+        var matched: [(LauncherAction, String)] = []
+        for item in list where item.enabled {
+            if let kw = item.keyword?.lowercased(), !kw.isEmpty {
+                if kw == firstWord || kw.hasPrefix(firstWord) {
+                    matched.append((item, arg))
+                    continue
+                }
+            }
+            if item.title.lowercased().contains(lower) {
+                matched.append((item, ""))
+            }
+        }
+        return Array(matched.prefix(limit))
     }
 
     public func saveWebSearches(_ items: [WebSearchTemplate]) throws {
@@ -299,6 +465,152 @@ public nonisolated enum AlfredImporter {
         }
         return (out, skipped)
     }
+
+    /// Imports safe, non-secret Alfred workflows from `Alfred.alfredpreferences/workflows/*/info.plist`.
+    /// Supports hotkey/keyword triggers wired to clipboard copy/paste, open file/app, open URL, or shell scripts.
+    /// Strictly skips any workflow whose title, keyword, or payload matches `isSecretLike`.
+    public static func importWorkflows(
+        from alfredPreferencesURL: URL
+    ) -> (actions: [LauncherAction], skippedSecrets: Int, skippedUnsupported: Int) {
+        let workflowsDir = alfredPreferencesURL.appendingPathComponent("workflows")
+        guard let children = try? FileManager.default.contentsOfDirectory(
+            at: workflowsDir,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return ([], 0, 0)
+        }
+
+        var actions: [LauncherAction] = []
+        var skippedSecrets = 0
+        var skippedUnsupported = 0
+
+        for dir in children {
+            let plistURL = dir.appendingPathComponent("info.plist")
+            guard let data = try? Data(contentsOf: plistURL),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+                continue
+            }
+            let workflowName = (plist["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? dir.lastPathComponent
+            let disabled = (plist["disabled"] as? Bool) ?? false
+            guard let objects = plist["objects"] as? [[String: Any]] else {
+                skippedUnsupported += 1
+                continue
+            }
+            let connections = plist["connections"] as? [String: [[String: Any]]] ?? [:]
+            var objectsByUID: [String: [String: Any]] = [:]
+            for obj in objects {
+                if let uid = obj["uid"] as? String { objectsByUID[uid] = obj }
+            }
+
+            var foundInWorkflow = false
+            for obj in objects {
+                guard let type = obj["type"] as? String,
+                      let uid = obj["uid"] as? String,
+                      let config = obj["config"] as? [String: Any] else { continue }
+
+                let hotkeySpec: String?
+                let keyword: String?
+                let inputKind: ActionInputKind
+
+                if type == "alfred.workflow.trigger.hotkey" {
+                    let code = config["hotkey"] as? Int ?? -1
+                    let mod = config["hotmod"] as? Int ?? 0
+                    hotkeySpec = keySpec(keyCode: code, cocoaModifiers: mod)
+                    keyword = nil
+                    let argumentMode = config["argument"] as? Int ?? 0
+                    inputKind = argumentMode == 1 ? .selection : (argumentMode == 2 ? .clipboard : .none)
+                } else if type == "alfred.workflow.input.keyword" {
+                    hotkeySpec = nil
+                    keyword = (config["keyword"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let argType = config["argumenttype"] as? Int ?? 2
+                    inputKind = argType == 2 ? .none : .query
+                } else {
+                    continue
+                }
+
+                let downstreamEdges = connections[uid] ?? []
+                for edge in downstreamEdges {
+                    guard let destUID = edge["destinationuid"] as? String,
+                          let dest = objectsByUID[destUID],
+                          let destType = dest["type"] as? String,
+                          let destConfig = dest["config"] as? [String: Any] else { continue }
+
+                    let mapped: (kind: ActionKind, target: String, autoPaste: Bool)?
+                    switch destType {
+                    case "alfred.workflow.output.clipboard":
+                        let text = destConfig["clipboardtext"] as? String ?? ""
+                        let autopaste = destConfig["autopaste"] as? Bool ?? true
+                        mapped = text.isEmpty ? nil : (.pasteSnippet, text, autopaste)
+                    case "alfred.workflow.action.launchfiles", "alfred.workflow.action.openfile":
+                        let paths = (destConfig["paths"] as? [String])?.first
+                            ?? (destConfig["sourcefile"] as? String) ?? ""
+                        mapped = paths.isEmpty ? nil : (.openPathOrApp, paths, false)
+                    case "alfred.workflow.action.openurl":
+                        let urlStr = destConfig["url"] as? String ?? ""
+                        mapped = WebSearchTemplate.isValidURLTemplate(urlStr) ? (.openURL, urlStr, false) : nil
+                    case "alfred.workflow.action.script":
+                        let script = (destConfig["script"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        mapped = script.isEmpty ? nil : (.runScript, script, false)
+                    default:
+                        mapped = nil
+                    }
+
+                    guard let mapped else { continue }
+                    if isSecretLike(name: workflowName, keyword: keyword ?? "", content: mapped.target) {
+                        skippedSecrets += 1
+                        foundInWorkflow = true
+                        continue
+                    }
+                    let actionID = "alfred-\(uid)-\(destUID)"
+                    actions.append(LauncherAction(
+                        id: actionID,
+                        title: workflowName,
+                        enabled: !disabled,
+                        hotkey: hotkeySpec,
+                        keyword: keyword,
+                        input: inputKind,
+                        action: mapped.kind,
+                        target: mapped.target,
+                        autoPaste: mapped.autoPaste
+                    ))
+                    foundInWorkflow = true
+                }
+            }
+            if !foundInWorkflow {
+                skippedUnsupported += 1
+            }
+        }
+
+        return (actions, skippedSecrets, skippedUnsupported)
+    }
+
+    /// Maps an Apple virtual keyCode + Cocoa modifier mask (as used by Alfred & Rectangle plists) to a canonical KeyCombo spec.
+    public static func keySpec(keyCode: Int, cocoaModifiers: Int) -> String? {
+        guard let keyName = virtualKeyNames[keyCode] else { return nil }
+        var parts: [String] = []
+        if cocoaModifiers & (1 << 18) != 0 { parts.append("ctrl") }
+        if cocoaModifiers & (1 << 19) != 0 { parts.append("opt") }
+        if cocoaModifiers & (1 << 17) != 0 { parts.append("shift") }
+        if cocoaModifiers & (1 << 20) != 0 { parts.append("cmd") }
+        let isFunctionKey = keyName.hasPrefix("f") && keyName.count >= 2 && Int(keyName.dropFirst()) != nil
+        guard !parts.isEmpty || isFunctionKey else { return nil }
+        parts.append(keyName)
+        return parts.joined(separator: "+")
+    }
+
+    private static let virtualKeyNames: [Int: String] = [
+        0: "a", 1: "s", 2: "d", 3: "f", 4: "h", 5: "g", 6: "z", 7: "x", 8: "c", 9: "v",
+        11: "b", 12: "q", 13: "w", 14: "e", 15: "r", 16: "y", 17: "t", 18: "1", 19: "2",
+        20: "3", 21: "4", 22: "6", 23: "5", 24: "equal", 25: "9", 26: "7", 27: "minus",
+        28: "8", 29: "0", 30: "bracketright", 31: "o", 32: "u", 33: "bracketleft", 34: "i",
+        35: "p", 36: "return", 37: "l", 38: "j", 39: "quote", 40: "k", 41: "semicolon",
+        42: "backslash", 43: "comma", 44: "slash", 45: "n", 46: "m", 47: "period", 48: "tab",
+        49: "space", 50: "grave", 51: "delete", 53: "escape", 76: "return",
+        96: "f5", 97: "f6", 98: "f7", 99: "f3", 100: "f8", 101: "f9", 103: "f11",
+        109: "f10", 111: "f12", 117: "forwarddelete", 118: "f4", 120: "f2", 122: "f1",
+        123: "left", 124: "right", 125: "down", 126: "up",
+    ]
 }
 
 // MARK: - Path Navigator (`~/` or `/`)

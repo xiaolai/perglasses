@@ -112,9 +112,12 @@ struct PanelAction: Identifiable, Equatable, Sendable {
 enum PanelEntry: Identifiable, Equatable {
     case app(AppItem, isRunning: Bool)
     case calculation(CalculationResult)
+    case allSnippets(count: Int)
     case clipboard(ClipboardItem)
     case snippet(SnippetItem)
     case symbol(SymbolItem)
+    case action(LauncherAction, argument: String)
+    case windowAction(WindowAction)
     case command(SystemCommandKind)
     case webSearch(WebSearchMatch)
     case dictionary(DictionaryEntry)
@@ -127,9 +130,12 @@ enum PanelEntry: Identifiable, Equatable {
         switch self {
         case let .app(item, _): return "app:\(item.id)"
         case let .calculation(res): return "calc:\(res.expression)"
+        case .allSnippets: return "all-snippets"
         case let .clipboard(item): return "clip:\(item.id)"
         case let .snippet(item): return "snip:\(item.id)"
         case let .symbol(item): return "sym:\(item.id)"
+        case let .action(item, arg): return "act:\(item.id):\(arg)"
+        case let .windowAction(act): return "win:\(act.rawValue)"
         case let .command(cmd): return "cmd:\(cmd.rawValue)"
         case let .webSearch(match): return "web:\(match.template.id):\(match.argument)"
         case let .dictionary(entry): return "dict:\(entry.word)"
@@ -144,9 +150,12 @@ enum PanelEntry: Identifiable, Equatable {
         switch self {
         case .calculation: "Calculator"
         case .app: "Applications"
+        case .allSnippets: "Clipboard & Snippets"
         case .clipboard: "Clipboard History"
         case .snippet: "Snippets"
         case .symbol: "Symbols & IPA"
+        case .action: "Actions"
+        case .windowAction: "Window Management"
         case .command: "Commands"
         case .webSearch: "Web Search"
         case .dictionary: "Dictionary"
@@ -161,9 +170,12 @@ enum PanelEntry: Identifiable, Equatable {
         switch self {
         case let .app(item, _): item.name
         case let .calculation(res): res.formattedValue
+        case .allSnippets: "All Snippets"
         case let .clipboard(item): item.previewTitle
         case let .snippet(item): item.name
         case let .symbol(item): "\(item.glyph)  \(item.name)"
+        case let .action(item, arg): arg.isEmpty ? item.title : "\(item.title): \(arg)"
+        case let .windowAction(act): act.title
         case let .command(cmd): cmd.title
         case let .webSearch(match): "Search \(match.template.name) for “\(match.argument)”"
         case let .dictionary(entry): entry.word
@@ -181,12 +193,25 @@ enum PanelEntry: Identifiable, Equatable {
             return running ? "Running · \(tildePath(item.url.deletingLastPathComponent().path))"
                 : tildePath(item.url.deletingLastPathComponent().path)
         case let .calculation(res): return res.expression
+        case let .allSnippets(count):
+            return count == 1 ? "Browse 1 saved snippet ↩" : "Browse \(count) saved snippets ↩"
         case let .clipboard(item):
             let app = item.sourceApp ?? "Clipboard"
             let date = Date(timeIntervalSince1970: item.createdAt)
             return "\(app) · \(date.formatted(date: .omitted, time: .shortened))"
-        case let .snippet(item): return item.keyword.isEmpty ? item.category : "\(item.keyword) · \(item.category)"
+        case let .snippet(item):
+            let base = item.keyword.isEmpty ? item.category : "\(item.keyword) · \(item.category)"
+            if let hk = item.hotkey, let combo = KeyCombo(hk) {
+                return "\(base) · \(combo.display)"
+            }
+            return base
         case let .symbol(item): return "\(item.category) · \(item.keywords.prefix(3).joined(separator: ", "))"
+        case let .action(item, _):
+            var parts = [item.action.title]
+            if let kw = item.keyword, !kw.isEmpty { parts.append(kw) }
+            if let hk = item.hotkey, let combo = KeyCombo(hk) { parts.append(combo.display) }
+            return parts.joined(separator: " · ")
+        case let .windowAction(act): return "Window · \(act.title)"
         case let .command(cmd): return cmd.subtitle
         case let .webSearch(match): return match.url.host ?? match.url.absoluteString
         case let .dictionary(entry): return String(entry.definition.prefix(100))
@@ -201,6 +226,7 @@ enum PanelEntry: Identifiable, Equatable {
         switch self {
         case let .app(item, _): item.isSystemSetting ? "gearshape.fill" : "app.fill"
         case .calculation: "equal.circle.fill"
+        case .allSnippets: "text.badge.plus"
         case let .clipboard(item):
             switch item.kind {
             case .text: "doc.on.clipboard"
@@ -209,6 +235,8 @@ enum PanelEntry: Identifiable, Equatable {
             }
         case .snippet: "text.badge.plus"
         case .symbol: "character.book.closed"
+        case let .action(item, _): item.action.symbol
+        case let .windowAction(act): act.symbol
         case let .command(cmd): cmd.symbol
         case .webSearch: "globe"
         case .dictionary: "book.closed.fill"

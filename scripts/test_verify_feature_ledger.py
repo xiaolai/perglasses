@@ -44,7 +44,7 @@ class FeatureLedgerVerifierTests(unittest.TestCase):
             sync_doc=False,
         )
         self.assertTrue(ok, f"Expected pass, got errors: {errors}")
-        self.assertEqual(stats["capabilities"], 32)
+        self.assertEqual(stats["capabilities"], 34)
         self.assertEqual(stats["cli_count"], 11)
         self.assertEqual(stats["mcp_count"], 7)
         self.assertEqual(stats["xpc_count"], 9)

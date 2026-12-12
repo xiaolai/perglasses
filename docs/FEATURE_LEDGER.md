@@ -7,10 +7,10 @@ Machine-checked single source of truth generated deterministically from [`contra
 
 - **Product / Version:** `Perglasses` `0.2.0` (`com.perglasses.app.macOS`)
 - **XPC Control Mach Service:** `com.perglasses.app.control`
-- **Capabilities Tracked:** `32` (`FEAT-*` across `8` surfaces)
+- **Capabilities Tracked:** `34` (`FEAT-*` across `8` surfaces)
 - **SwiftPM Targets:** `8` source + `4` test
 - **Bidirectional Surface Parity:** CLI `11/11` · MCP `7/7` · XPC ops `9/9` · Settings tabs `7/7`
-- **Surface Cells:** `83` Shipped · `2` Partial · `0` Missing · `171` N/A
+- **Surface Cells:** `87` Shipped · `2` Partial · `0` Missing · `183` N/A
 - **Legacy Guard:** `0` forbidden leaks · `1` allowlisted migration shim
 
 ## Domain 1 — Core Indexing & Hybrid Search
@@ -28,12 +28,14 @@ Machine-checked single source of truth generated deterministically from [`contra
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `FEAT-LNCH-01` | `M1` | Sub-15ms Instant App Launcher & Exponential-Decay Frecency | **Shipped** — `AppCatalog.swift` (`AppCatalog`) (+2) | N/A | **Shipped** — `SettingsWindow.swift` (`LauncherSettings`) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-02` | `M1` | Pure-Swift Expression Calculator & Text Transforms | **Shipped** — `Calculator.swift` (`CalculationResult`) (+2) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `FEAT-LNCH-03` | `M1` | Conceal-Safe Clipboard History (⌥⌘V) & External Image Blobs | **Shipped** — `ClipboardStore.swift` (`ClipboardStore`) (+3) | N/A | **Shipped** — `SettingsWindow.swift` (`LauncherSettings`) | N/A | N/A | N/A | N/A | N/A |
-| `FEAT-LNCH-04` | `M1` | Synced Snippets, IPA/Unicode Symbol Picker & Human Script Manifest | **Shipped** — `LauncherData.swift` (`LauncherDataStore`) (+4) | N/A | **Shipped** — `SettingsWindow.swift` (`launcherSyncDirectory`) | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-LNCH-03` | `M1` | Unified Clipboard & Snippets Viewer, App Icons & Auto-Paste | **Shipped** — `ClipboardStore.swift` (`ClipboardStore`) (+4) | N/A | **Shipped** — `SettingsWindow.swift` (`LauncherSettings`) (+1) | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-LNCH-04` | `M1` | Hotkey Snippets, IPA/Unicode Symbol Picker & Human Script Manifest | **Shipped** — `LauncherData.swift` (`LauncherDataStore`) (+4) | N/A | **Shipped** — `SettingsWindow.swift` (`launcherSyncDirectory`) (+1) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-05` | `M1` | Web Search Templates & Native macOS Dictionary Lookup | **Shipped** — `LauncherData.swift` (`WebSearchTemplate`) (+2) | N/A | **Shipped** — `SettingsWindow.swift` (`LauncherSettings`) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-06` | `M1` | System Commands with Two-Step Confirmation Guard | **Shipped** — `PanelEntry.swift` (`SystemCommandKind`) (+2) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-07` | `M1` | Interactive Path Navigation (/ & ~) & ⌘K Action Palette | **Shipped** — `LauncherData.swift` (`PathEntry`) (+3) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-08` | `M1` | Global Hotkey Center & ⌘Space Spotlight Handoff | **Shipped** — `Hotkey.swift` (`HotkeyCenter`) | N/A | **Shipped** — `LauncherServices.swift` (`SpotlightHandoff`) (+2) | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-LNCH-09` | `M2` | Declarative Hotkey Actions (actions.json) & Alfred Workflow Importer | **Shipped** — `LauncherData.swift` (`LauncherAction`) (+2) | N/A | **Shipped** — `LauncherEditors.swift` (`ActionEditorSheet`) (+1) | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-LNCH-10` | `M2` | Native Window Management (Rectangle Replacement) | **Shipped** — `WindowLayoutEngine.swift` (`WindowLayoutEngine`) (+3) | N/A | **Shipped** — `SettingsWindow.swift` (`Import Rectangle Shortcuts`) (+1) | N/A | N/A | N/A | N/A | N/A |
 
 ## Domain 3 — Main Window, Inspector & Settings
 

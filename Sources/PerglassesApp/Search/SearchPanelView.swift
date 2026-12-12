@@ -100,7 +100,7 @@ struct SearchPanelView: View {
     private var searchPlaceholder: String {
         switch controller.mode {
         case .clipboard:
-            return "Filter clipboard history…"
+            return controller.snippetsDrillDown ? "Filter snippets…" : "Filter clipboard & snippets…"
         case let .actions(target):
             return "Actions for \(target.title)…"
         case .unified:
@@ -213,10 +213,18 @@ struct SearchPanelView: View {
                 : "↩ Launch   ⌘↩ Reveal   ⌘K Actions"
         case .calculation:
             return "↩ Copy Result   ⌘C Copy"
+        case .allSnippets:
+            return "↩ Browse Snippets   ⎋ Close"
         case .clipboard:
-            return "↩ Copy & Paste   ⌘M Merge Append   ⎋ Close"
-        case .snippet, .symbol, .textTransform:
-            return "↩ Copy   ⎋ Close"
+            return "↩ Paste   ⌘2–⌘9 Quick Paste   ⌘M Merge   ⎋ Close"
+        case .snippet:
+            return controller.snippetsDrillDown ? "↩ Paste Snippet   ⎋ Back" : "↩ Paste Snippet   ⎋ Close"
+        case .symbol, .textTransform:
+            return "↩ Paste   ⎋ Close"
+        case .action:
+            return "↩ Run Action   ⎋ Close"
+        case .windowAction:
+            return "↩ Resize Window   ⎋ Close"
         case .command:
             return "↩ Run Command   ⎋ Close"
         case .webSearch:
@@ -242,8 +250,15 @@ struct SearchPanelView: View {
         if let note = controller.note { return note }
         if case .actions = controller.mode { return "Action Palette" }
         if controller.mode == .clipboard {
-            let count = controller.instantEntries.count
-            return count == 1 ? "1 clipboard item" : "\(count) clipboard items"
+            if controller.snippetsDrillDown {
+                let count = controller.instantEntries.count
+                return count == 1 ? "All Snippets · 1 snippet" : "All Snippets · \(count) snippets"
+            }
+            let clipCount = controller.instantEntries.filter {
+                if case .clipboard = $0 { return true }
+                return false
+            }.count
+            return clipCount == 1 ? "1 clipboard item · Snippets pinned" : "\(clipCount) clipboard items · Snippets pinned"
         }
         switch controller.phase {
         case .instant:
@@ -338,7 +353,11 @@ private struct UnifiedResultList: View {
                 }
             ))
         } else {
-            InstantEntryRow(entry: entry, selected: entry.id == controller.selection)
+            InstantEntryRow(
+                entry: entry,
+                selected: entry.id == controller.selection,
+                shortcutBadge: controller.shortcutBadge(for: entry)
+            )
                 .id(entry.id)
                 .onTapGesture(count: 2) {
                     controller.selectEntry(entry)
@@ -351,9 +370,23 @@ private struct UnifiedResultList: View {
     }
 }
 
+private enum BundleIconCache {
+    @MainActor private static var cache: [String: NSImage] = [:]
+
+    @MainActor static func icon(for bundleID: String?) -> NSImage? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        if let cached = cache[bundleID] { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        cache[bundleID] = icon
+        return icon
+    }
+}
+
 private struct InstantEntryRow: View {
     let entry: PanelEntry
     let selected: Bool
+    let shortcutBadge: String?
 
     var body: some View {
         HStack(spacing: PerglassesTokens.panelRowSpacing) {
@@ -373,6 +406,21 @@ private struct InstantEntryRow: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 0)
+            if let shortcutBadge {
+                Text(shortcutBadge)
+                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(selected
+                        ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor))
+                        : AnyShapeStyle(.secondary))
+                    .padding(.horizontal, PerglassesTokens.clipboardShortcutBadgeHorizontalPadding)
+                    .padding(.vertical, PerglassesTokens.clipboardShortcutBadgeVerticalPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.clipboardShortcutBadgeCornerRadius, style: .continuous)
+                            .fill(selected
+                                  ? Color.white.opacity(PerglassesTokens.clipboardShortcutBadgeSelectedOpacity)
+                                  : Color.primary.opacity(PerglassesTokens.clipboardShortcutBadgeFillOpacity))
+                    )
+            }
         }
         .padding(.horizontal, PerglassesTokens.panelRowHorizontalPadding)
         .padding(.vertical, PerglassesTokens.panelRowVerticalPadding)
@@ -397,6 +445,15 @@ private struct InstantEntryRow: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(width: PerglassesTokens.launcherRowIconBoxSide, height: PerglassesTokens.launcherRowIconBoxSide)
+            }
+        case let .clipboard(item):
+            if let appIcon = BundleIconCache.icon(for: item.sourceBundleID) {
+                Image(nsImage: appIcon)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: PerglassesTokens.launcherRowIconBoxSide, height: PerglassesTokens.launcherRowIconBoxSide)
+            } else {
+                symbolBox(entry.symbolName)
             }
         case let .symbol(sym):
             Text(sym.glyph)
@@ -572,13 +629,33 @@ private struct EntryPreviewPane: View {
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                    Button("Copy (↩)") { controller.openSelected() }
+                    Button(controller.launcher.autoPaste.isAccessibilityTrusted ? "Paste (↩)" : "Copy (↩)") {
+                        controller.openSelected()
+                    }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
                     Text(ClipboardItem.formatBytes(item.byteSize))
                         .font(.system(size: PerglassesTokens.fontCaption).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .allSnippets(count):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Image(systemName: "text.badge.plus")
+                    .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text("All Snippets")
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                Text(count == 1
+                     ? "1 synced snippet ready to search or auto-paste. Press Return to browse, or type to filter clipboard items and snippets together."
+                     : "\(count) synced snippets ready to search or auto-paste. Press Return to browse, or type to filter clipboard items and snippets together.")
+                    .font(.system(size: PerglassesTokens.fontBody))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("Browse Snippets (↩)") { controller.openSelected() }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .snippet(item):
@@ -598,7 +675,58 @@ private struct EntryPreviewPane: View {
                         .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Copy Snippet (↩)") { controller.openSelected() }
+                Button(item.autoPaste && controller.launcher.autoPaste.isAccessibilityTrusted
+                       ? "Paste Snippet (↩)"
+                       : "Copy Snippet (↩)") {
+                    controller.openSelected()
+                }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .action(act, arg):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Image(systemName: act.action.symbol)
+                    .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text(act.title)
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                Text(act.action.title)
+                    .font(.system(size: PerglassesTokens.fontSubhead))
+                    .foregroundStyle(.secondary)
+                if !act.target.isEmpty {
+                    Text(act.target)
+                        .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(4)
+                }
+                if !arg.isEmpty {
+                    Text("Input: \(arg)")
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button("Run Action (↩)") { controller.openSelected() }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .windowAction(winAct):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Image(systemName: winAct.symbol)
+                    .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text(winAct.title)
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                Text("Tiles or moves the previously active window using native macOS Accessibility.")
+                    .font(.system(size: PerglassesTokens.fontBody))
+                    .foregroundStyle(.secondary)
+                if let spec = controller.launcher.windowManager.config.shortcutSpec(for: winAct),
+                   let combo = KeyCombo(spec) {
+                    Keycaps(caps: combo.caps)
+                }
+                Spacer(minLength: 0)
+                Button("Apply Layout (↩)") { controller.openSelected() }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
             }

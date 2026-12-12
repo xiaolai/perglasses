@@ -142,6 +142,10 @@ final class SettingsState {
     private(set) var handoffStatus: SpotlightHandoff.Status = .available
     var handoffMessage: String?
     var importSummary: String?
+    var snippets: [SnippetItem] = []
+    var actions: [LauncherAction] = []
+    var windowConfig = WindowShortcutsConfig()
+    var rectangleImportSummary: String?
     @ObservationIgnored let app: AppController
     @ObservationIgnored var selectTab: (SettingsTab) -> Void = { _ in }
     @ObservationIgnored var addFolders: () -> Void = {}
@@ -165,6 +169,9 @@ final class SettingsState {
         clipboardCount = clipStats.count
         clipboardBlobBytes = clipStats.blobBytes
         handoffStatus = SpotlightHandoff.status(currentHotkey: app.model.hotkey)
+        snippets = app.launcher.dataStore.snippets
+        actions = app.launcher.dataStore.actions
+        windowConfig = app.launcher.windowManager.config
         app.control.refresh()
         indexSize = app.engine.indexSize
         codeIndexSize = app.engine.codeIndexSize
@@ -197,21 +204,31 @@ private struct SettingsPane: View {
     @State private var height: CGFloat?
 
     var body: some View {
-        ScrollView(.vertical) {
-            Group {
-                switch tab {
-                case .general: GeneralSettings(state: state)
-                case .launcher: LauncherSettings(state: state)
-                case .control: ControlSettings(state: state)
-                case .folders: FolderSettings(state: state)
-                case .code: CodeSettings(state: state)
-                case .storage: StorageSettings(state: state)
-                case .about: AboutSettings()
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                Group {
+                    switch tab {
+                    case .general: GeneralSettings(state: state)
+                    case .launcher: LauncherSettings(state: state)
+                    case .control: ControlSettings(state: state)
+                    case .folders: FolderSettings(state: state)
+                    case .code: CodeSettings(state: state)
+                    case .storage: StorageSettings(state: state)
+                    case .about: AboutSettings()
+                    }
+                }
+                .frame(width: PerglassesTokens.settingsPaneWidth)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                Color.clear.frame(height: 1).id("settings-pane-bottom")
+            }
+            .onAppear {
+                if UserDefaults.standard.bool(forKey: "debugScrollBottom") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        proxy.scrollTo("settings-pane-bottom", anchor: .bottom)
+                    }
                 }
             }
-            .frame(width: PerglassesTokens.settingsPaneWidth)
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: PerglassesTokens.settingsPaneWidth, height: height.map { min($0, Self.tallest) })
@@ -367,6 +384,16 @@ private struct ControlSettings: View {
 
 private struct LauncherSettings: View {
     @Bindable var state: SettingsState
+    @AppStorage(AutoPasteService.restoreClipboardDefaultsKey, store: AppSettings.defaults)
+    private var restoreClipboardAfterPaste = false
+    @AppStorage(WindowManager.dragSnapDefaultsKey, store: AppSettings.defaults)
+    private var dragSnapEnabled = false
+
+    @State private var showingNewSnippet = false
+    @State private var editingSnippet: SnippetItem?
+    @State private var showingNewAction = false
+    @State private var editingAction: LauncherAction?
+    @State private var newIgnoredBundleID = ""
 
     private var handoffTitle: String {
         switch state.handoffStatus {
@@ -446,7 +473,27 @@ private struct LauncherSettings: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Section("Clipboard History (⌥⌘V)") {
+            Section("Unified Clipboard & Snippets Viewer") {
+                HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                        Text("Clipboard & Snippets shortcut")
+                        Text("Opens unified clipboard history and snippets (supports ⌘\\ or any custom shortcut).")
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+                    ShortcutRecorder(
+                        combo: state.model.clipboardHotkey ?? KeyCombo(state.model.settings.clipboardHotkey),
+                        apply: { state.app.setClipboardHotkey($0) },
+                        listening: { state.app.hotkeyRecording($0) },
+                        alignment: .trailing
+                    )
+                }
+                SettingsToggleRow(
+                    title: "Restore clipboard after auto-paste",
+                    subtitle: "When pasting a snippet or history item with Accessibility enabled, restores your previous clipboard text afterward.",
+                    isOn: $restoreClipboardAfterPaste
+                )
                 SettingsToggleRow(
                     title: "Pause clipboard capture",
                     subtitle: "Local human-only history (30-day TTL, 1,000 items, 150 MB image LRU). Never exposed to MCP.",
@@ -473,7 +520,7 @@ private struct LauncherSettings: View {
                 }
             }
 
-            Section("Snippets, IPA & Web Searches Sync Folder") {
+            Section {
                 LabeledContent("Sync folder") {
                     HStack(spacing: PerglassesTokens.previewActionsSpacing) {
                         Text(tildePath(state.model.settings.launcherSyncDirectory.path))
@@ -493,19 +540,124 @@ private struct LauncherSettings: View {
                         }
                     }
                 }
-                LabeledContent("Alfred migration") {
-                    Button("Import Non-Secret Snippets…") {
-                        let panel = NSOpenPanel()
-                        panel.canChooseDirectories = true
-                        panel.canChooseFiles = true
-                        panel.message = "Select Alfred.alfredpreferences (passwords & clipboard DB are never imported)."
-                        if panel.runModal() == .OK, let url = panel.url {
-                            let res = AlfredImporter.importSnippets(from: url)
-                            let existing = state.app.launcher.dataStore.snippets
-                            let merged = existing + res.imported.filter { imp in !existing.contains(where: { $0.id == imp.id }) }
-                            try? state.app.launcher.dataStore.saveSnippets(merged)
-                            state.importSummary = "Imported \(res.imported.count) snippet(s); skipped \(res.skippedSecrets) secret-like item(s)."
+
+                if state.snippets.isEmpty {
+                    Text("No snippets yet. Add one or import from Alfred.")
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(state.snippets) { snippet in
+                        HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                                Text(snippet.name)
+                                    .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                                Text(snippet.keyword.isEmpty ? snippet.category : "\(snippet.keyword) · \(snippet.category)")
+                                    .font(.system(size: PerglassesTokens.fontCaption))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+                            if let hk = snippet.hotkey, let combo = KeyCombo(hk) {
+                                Text(combo.display)
+                                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold).monospacedDigit())
+                                    .padding(.horizontal, PerglassesTokens.launcherSettingsBadgePaddingH)
+                                    .padding(.vertical, PerglassesTokens.launcherSettingsBadgePaddingV)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherSettingsBadgeCornerRadius, style: .continuous)
+                                            .fill(Color.accentColor.opacity(PerglassesTokens.launcherSettingsBadgeOpacity))
+                                    )
+                            }
+                            Button("Edit") { editingSnippet = snippet }
+                                .controlSize(.small)
+                            Button {
+                                deleteSnippet(snippet)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("Delete snippet")
+                            .accessibilityLabel("Delete \(snippet.name)")
                         }
+                    }
+                }
+
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button {
+                        showingNewSnippet = true
+                    } label: {
+                        Label("Add Snippet…", systemImage: "plus")
+                    }
+                    Spacer()
+                    Button("Import Alfred Snippets…") {
+                        importAlfredSnippets()
+                    }
+                }
+            } header: {
+                Text("Snippets (snippets.json)")
+            }
+
+            Section {
+                if state.actions.isEmpty {
+                    Text("No hotkey actions yet. Create declarative actions or import safe Alfred workflows.")
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(state.actions) { action in
+                        HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                            Toggle("", isOn: Binding(
+                                get: { action.enabled },
+                                set: { enabled in toggleAction(action, enabled: enabled) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.checkbox)
+                            Image(systemName: action.action.symbol)
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
+                            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                                Text(action.title)
+                                    .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                                Text(actionSubtitle(action))
+                                    .font(.system(size: PerglassesTokens.fontCaption))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+                            if let hk = action.hotkey, let combo = KeyCombo(hk) {
+                                Text(combo.display)
+                                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold).monospacedDigit())
+                                    .padding(.horizontal, PerglassesTokens.launcherSettingsBadgePaddingH)
+                                    .padding(.vertical, PerglassesTokens.launcherSettingsBadgePaddingV)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherSettingsBadgeCornerRadius, style: .continuous)
+                                            .fill(Color.accentColor.opacity(PerglassesTokens.launcherSettingsBadgeOpacity))
+                                    )
+                            }
+                            Button("Edit") { editingAction = action }
+                                .controlSize(.small)
+                            Button {
+                                deleteAction(action)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("Delete action")
+                            .accessibilityLabel("Delete \(action.title)")
+                        }
+                    }
+                }
+
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button {
+                        showingNewAction = true
+                    } label: {
+                        Label("Add Action…", systemImage: "plus")
+                    }
+                    Spacer()
+                    Button("Import Alfred Workflows…") {
+                        importAlfredWorkflows()
                     }
                 }
                 if let summary = state.importSummary {
@@ -513,10 +665,259 @@ private struct LauncherSettings: View {
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 }
+            } header: {
+                Text("Hotkey Actions (actions.json)")
+            }
+
+            Section("Window Management (Rectangle Replacement)") {
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button("Import Rectangle Shortcuts") {
+                        state.rectangleImportSummary = state.app.launcher.windowManager.importRectangleShortcuts()
+                        state.app.reloadDynamicHotkeys()
+                        state.windowConfig = state.app.launcher.windowManager.config
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Reset Defaults") {
+                        state.app.launcher.windowManager.resetToDefaults()
+                        state.app.reloadDynamicHotkeys()
+                        state.windowConfig = state.app.launcher.windowManager.config
+                        state.rectangleImportSummary = "Restored default window shortcuts."
+                    }
+                }
+                if let msg = state.rectangleImportSummary {
+                    Text(msg)
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                }
+
+                LabeledContent("Window gap") {
+                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                        Stepper(
+                            value: Binding(
+                                get: { state.windowConfig.windowGap },
+                                set: { next in
+                                    state.app.launcher.windowManager.setWindowGap(next)
+                                    state.windowConfig = state.app.launcher.windowManager.config
+                                }
+                            ),
+                            in: 0...PerglassesTokens.windowGapMax,
+                            step: PerglassesTokens.windowGapStep
+                        ) {
+                            Text("\(Int(state.windowConfig.windowGap)) pt")
+                                .font(.system(size: PerglassesTokens.fontCaption).monospacedDigit())
+                        }
+                    }
+                }
+
+                SettingsToggleRow(
+                    title: "Cycle halves and thirds on repeated press",
+                    subtitle: "Pressing Left Half or Right Half again cycles between 1/2, 2/3, and 1/3 width.",
+                    isOn: Binding(
+                        get: { state.windowConfig.cycleOnRepeat },
+                        set: { on in
+                            state.app.launcher.windowManager.setCycleOnRepeat(on)
+                            state.windowConfig = state.app.launcher.windowManager.config
+                        }
+                    )
+                )
+
+                SettingsToggleRow(
+                    title: "Drag windows to screen edges to snap",
+                    subtitle: "Opt-in translucent preview overlay when dragging a window to the left, right, top, or corner edges.",
+                    isOn: Binding(
+                        get: { dragSnapEnabled },
+                        set: { on in
+                            dragSnapEnabled = on
+                            state.app.launcher.windowManager.dragSnapEnabled = on
+                        }
+                    )
+                )
+
+                ForEach(WindowAction.allCases) { action in
+                    HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                        Image(systemName: action.symbol)
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
+                        Text(action.title)
+                            .font(.system(size: PerglassesTokens.fontBody))
+                        Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+                        ShortcutRecorder(
+                            combo: state.windowConfig.shortcutSpec(for: action).flatMap(KeyCombo.init),
+                            apply: { combo in
+                                if combo.spec == "cmd+space", let conflict = combo.systemConflict { return conflict }
+                                state.app.launcher.windowManager.setShortcut(combo.spec, for: action)
+                                state.app.reloadDynamicHotkeys()
+                                state.windowConfig = state.app.launcher.windowManager.config
+                                return nil
+                            },
+                            listening: { state.app.hotkeyRecording($0) },
+                            onClear: {
+                                state.app.launcher.windowManager.setShortcut(nil, for: action)
+                                state.app.reloadDynamicHotkeys()
+                                state.windowConfig = state.app.launcher.windowManager.config
+                            },
+                            alignment: .trailing
+                        )
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                    Text("Ignored apps (bundle IDs)")
+                        .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                        TextField("Bundle ID", text: $newIgnoredBundleID, prompt: Text("e.g. com.apple.Terminal"))
+                            .labelsHidden()
+                        Button("Ignore") {
+                            state.app.launcher.windowManager.addIgnoredBundleID(newIgnoredBundleID)
+                            state.windowConfig = state.app.launcher.windowManager.config
+                            newIgnoredBundleID = ""
+                        }
+                        .disabled(newIgnoredBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    ForEach(state.windowConfig.ignoredBundleIDs, id: \.self) { bid in
+                        HStack {
+                            Text(bid)
+                                .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                state.app.launcher.windowManager.removeIgnoredBundleID(bid)
+                                state.windowConfig = state.app.launcher.windowManager.config
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Remove \(bid) from ignore list")
+                        }
+                    }
+                }
             }
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
+        .sheet(isPresented: $showingNewSnippet) {
+            SnippetEditorSheet(
+                existing: nil,
+                onListening: { state.app.hotkeyRecording($0) },
+                onSave: { saveSnippet($0) }
+            )
+        }
+        .sheet(item: $editingSnippet) { item in
+            SnippetEditorSheet(
+                existing: item,
+                onListening: { state.app.hotkeyRecording($0) },
+                onSave: { saveSnippet($0) }
+            )
+        }
+        .sheet(isPresented: $showingNewAction) {
+            ActionEditorSheet(
+                existing: nil,
+                onListening: { state.app.hotkeyRecording($0) },
+                onSave: { saveAction($0) }
+            )
+        }
+        .sheet(item: $editingAction) { item in
+            ActionEditorSheet(
+                existing: item,
+                onListening: { state.app.hotkeyRecording($0) },
+                onSave: { saveAction($0) }
+            )
+        }
+    }
+
+    private func actionSubtitle(_ action: LauncherAction) -> String {
+        var parts = [action.action.title]
+        if let kw = action.keyword, !kw.isEmpty { parts.append(kw) }
+        if !action.target.isEmpty { parts.append(action.target) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func saveSnippet(_ item: SnippetItem) {
+        var list = state.app.launcher.dataStore.snippets
+        if let idx = list.firstIndex(where: { $0.id == item.id }) {
+            list[idx] = item
+        } else {
+            list.append(item)
+        }
+        try? state.app.launcher.dataStore.saveSnippets(list)
+        state.snippets = list
+        state.app.reloadDynamicHotkeys()
+    }
+
+    private func deleteSnippet(_ item: SnippetItem) {
+        let list = state.app.launcher.dataStore.snippets.filter { $0.id != item.id }
+        try? state.app.launcher.dataStore.saveSnippets(list)
+        state.snippets = list
+        state.app.reloadDynamicHotkeys()
+    }
+
+    private func saveAction(_ item: LauncherAction) {
+        var list = state.app.launcher.dataStore.actions
+        if let idx = list.firstIndex(where: { $0.id == item.id }) {
+            list[idx] = item
+        } else {
+            list.append(item)
+        }
+        try? state.app.launcher.dataStore.saveActions(list)
+        state.actions = list
+        state.app.reloadDynamicHotkeys()
+    }
+
+    private func toggleAction(_ item: LauncherAction, enabled: Bool) {
+        let updated = LauncherAction(
+            id: item.id,
+            title: item.title,
+            enabled: enabled,
+            hotkey: item.hotkey,
+            keyword: item.keyword,
+            input: item.input,
+            action: item.action,
+            target: item.target,
+            autoPaste: item.autoPaste
+        )
+        saveAction(updated)
+    }
+
+    private func deleteAction(_ item: LauncherAction) {
+        let list = state.app.launcher.dataStore.actions.filter { $0.id != item.id }
+        try? state.app.launcher.dataStore.saveActions(list)
+        state.actions = list
+        state.app.reloadDynamicHotkeys()
+    }
+
+    private func importAlfredSnippets() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.message = "Select Alfred.alfredpreferences (passwords & clipboard DB are never imported)."
+        if panel.runModal() == .OK, let url = panel.url {
+            let res = AlfredImporter.importSnippets(from: url)
+            let existing = state.app.launcher.dataStore.snippets
+            let merged = existing + res.imported.filter { imp in !existing.contains(where: { $0.id == imp.id }) }
+            try? state.app.launcher.dataStore.saveSnippets(merged)
+            state.snippets = merged
+            state.app.reloadDynamicHotkeys()
+            state.importSummary = "Imported \(res.imported.count) snippet(s); skipped \(res.skippedSecrets) secret-like item(s)."
+        }
+    }
+
+    private func importAlfredWorkflows() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.message = "Select Alfred.alfredpreferences to import safe hotkey/keyword workflows."
+        if panel.runModal() == .OK, let url = panel.url {
+            let res = AlfredImporter.importWorkflows(from: url)
+            let existing = state.app.launcher.dataStore.actions
+            let merged = existing + res.actions.filter { imp in !existing.contains(where: { $0.id == imp.id }) }
+            try? state.app.launcher.dataStore.saveActions(merged)
+            state.actions = merged
+            state.app.reloadDynamicHotkeys()
+            state.importSummary = "Imported \(res.actions.count) workflow action(s); skipped \(res.skippedSecrets) secret-like and \(res.skippedUnsupported) unsupported."
+        }
     }
 }
 

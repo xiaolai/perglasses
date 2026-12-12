@@ -178,4 +178,207 @@ import PerglassesCore
         #expect(TextTransformer.evaluate("urld hello%20world")?.output == "hello world")
         #expect(TextTransformer.evaluate("json {\"b\":1,\"a\":2}")?.output.contains("\"a\"") == true)
     }
+
+    @Test func clipboardSourceBundleIDMigrationAndRoundTrip() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PerglassesClipBundle-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Create legacy clipboard.sqlite WITHOUT source_bundle_id column
+        let legacyDB = try Database(path: dir.appendingPathComponent("clipboard.sqlite").path)
+        try legacyDB.execute("""
+            CREATE TABLE items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                text_body TEXT,
+                file_paths_json TEXT,
+                blob_name TEXT,
+                byte_size INTEGER NOT NULL DEFAULT 0,
+                source_app TEXT,
+                created_at REAL NOT NULL
+            );
+            INSERT INTO items (kind, content_hash, text_body, byte_size, source_app, created_at)
+            VALUES ('text', 'legacyhash', 'Legacy entry', 12, 'Notes', \(Date().timeIntervalSince1970));
+            """)
+
+        // Opening ClipboardStore runs additive ALTER TABLE migration safely
+        let store = try ClipboardStore(directory: dir)
+        let before = store.search()
+        #expect(before.count == 1)
+        #expect(before.first?.sourceBundleID == nil)
+
+        _ = try store.recordText(
+            "New entry with bundle ID",
+            frontmostBundleID: "com.apple.Terminal",
+            frontmostAppName: "Terminal"
+        )
+        let after = store.search()
+        #expect(after.count == 2)
+        #expect(after.first?.sourceBundleID == "com.apple.Terminal")
+        #expect(after.first?.sourceApp == "Terminal")
+    }
+
+    @Test func hotkeySnippetsActionsAndAlfredWorkflowImporter() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PerglassesActions-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Backward-compatible decoding of legacy snippets.json without hotkey/autoPaste
+        let legacySnippetsJSON = #"[{"id":"s1","name":"Legacy","keyword":";lg","content":"hello","category":"General"}]"#
+        try Data(legacySnippetsJSON.utf8).write(to: dir.appendingPathComponent("snippets.json"))
+
+        let store = LauncherDataStore(syncDirectory: dir)
+        #expect(store.snippets.count == 1)
+        #expect(store.snippets.first?.hotkey == nil)
+        #expect(store.snippets.first?.autoPaste == true)
+
+        // Save hotkey snippet + actions.json and verify reload + keyword match
+        let hkSnippet = SnippetItem(id: "s2", name: "Quick", keyword: ";q", content: "world", category: "General", hotkey: "opt+cmd+7", autoPaste: true)
+        try store.saveSnippets([hkSnippet])
+        let act = LauncherAction(
+            id: "a1",
+            title: "Open Notes",
+            enabled: true,
+            hotkey: "opt+cmd+n",
+            keyword: "notes",
+            input: .none,
+            action: .openPathOrApp,
+            target: "/System/Applications/Notes.app"
+        )
+        try store.saveActions([act])
+
+        let reloaded = LauncherDataStore(syncDirectory: dir)
+        #expect(reloaded.snippets.first?.hotkey == "opt+cmd+7")
+        #expect(reloaded.actions.count == 1)
+        #expect(reloaded.matchActions("notes").first?.action.id == "a1")
+
+        // Alfred workflow importer: safe hotkey->clipboard + secret workflow skipped
+        let alfredDir = FileManager.default.temporaryDirectory.appendingPathComponent("AlfredWF-\(UUID().uuidString)")
+        let safeWF = alfredDir.appendingPathComponent("workflows/user.workflow.safe")
+        let secretWF = alfredDir.appendingPathComponent("workflows/user.workflow.secret")
+        try FileManager.default.createDirectory(at: safeWF, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: secretWF, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: alfredDir) }
+
+        let safePlist: [String: Any] = [
+            "name": "Paste Greeting",
+            "disabled": false,
+            "objects": [
+                [
+                    "uid": "TRIG1",
+                    "type": "alfred.workflow.trigger.hotkey",
+                    "config": ["hotkey": 26, "hotmod": (1 << 19) | (1 << 20), "argument": 0],
+                ],
+                [
+                    "uid": "OUT1",
+                    "type": "alfred.workflow.output.clipboard",
+                    "config": ["clipboardtext": "Hello from workflow!", "autopaste": true],
+                ],
+            ],
+            "connections": [
+                "TRIG1": [["destinationuid": "OUT1"]],
+            ],
+        ]
+        let secretPlist: [String: Any] = [
+            "name": "SUDO_PASSWORD Paste",
+            "disabled": false,
+            "objects": [
+                [
+                    "uid": "TRIG2",
+                    "type": "alfred.workflow.trigger.hotkey",
+                    "config": ["hotkey": 28, "hotmod": (1 << 19) | (1 << 20), "argument": 0],
+                ],
+                [
+                    "uid": "OUT2",
+                    "type": "alfred.workflow.output.clipboard",
+                    "config": ["clipboardtext": "hunter2", "autopaste": true],
+                ],
+            ],
+            "connections": [
+                "TRIG2": [["destinationuid": "OUT2"]],
+            ],
+        ]
+        try PropertyListSerialization.data(fromPropertyList: safePlist, format: .xml, options: 0)
+            .write(to: safeWF.appendingPathComponent("info.plist"))
+        try PropertyListSerialization.data(fromPropertyList: secretPlist, format: .xml, options: 0)
+            .write(to: secretWF.appendingPathComponent("info.plist"))
+
+        let imported = AlfredImporter.importWorkflows(from: alfredDir)
+        #expect(imported.actions.count == 1)
+        #expect(imported.actions.first?.title == "Paste Greeting")
+        #expect(imported.actions.first?.hotkey == "opt+cmd+7")
+        #expect(imported.actions.first?.action == .pasteSnippet)
+        #expect(imported.skippedSecrets == 1)
+    }
+
+    @Test func windowLayoutEngineGeometryGapsCyclingAndMultiDisplay() {
+        let primary = WindowScreen(
+            id: "main",
+            fullFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875)
+        )
+        let secondary = WindowScreen(
+            id: "ext",
+            fullFrame: CGRect(x: 1440, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 1440, y: 0, width: 1920, height: 1055)
+        )
+        let screens = [primary, secondary]
+        let start = CGRect(x: 100, y: 100, width: 800, height: 600)
+
+        // Halves without gap
+        let left = WindowLayoutEngine.targetFrame(for: .leftHalf, currentFrame: start, on: primary, allScreens: screens)
+        let right = WindowLayoutEngine.targetFrame(for: .rightHalf, currentFrame: start, on: primary, allScreens: screens)
+        #expect(left == CGRect(x: 0, y: 0, width: 720, height: 875))
+        #expect(right == CGRect(x: 720, y: 0, width: 720, height: 875))
+
+        // Halves with 10pt gap do not overlap and keep exact 10pt separation
+        let leftGap = WindowLayoutEngine.targetFrame(for: .leftHalf, currentFrame: start, on: primary, allScreens: screens, gap: 10)!
+        let rightGap = WindowLayoutEngine.targetFrame(for: .rightHalf, currentFrame: start, on: primary, allScreens: screens, gap: 10)!
+        #expect(leftGap.minX == 10)
+        #expect(rightGap.minX - leftGap.maxX == 10)
+        #expect(rightGap.maxX == 1430)
+
+        // Repeat cycling: leftHalf -> firstTwoThirds -> firstThird -> leftHalf
+        let twoThirds = WindowLayoutEngine.targetFrame(for: .leftHalf, currentFrame: left!, on: primary, allScreens: screens, cycleOnRepeat: true)!
+        #expect(twoThirds.width == 960)
+        let oneThird = WindowLayoutEngine.targetFrame(for: .leftHalf, currentFrame: twoThirds, on: primary, allScreens: screens, cycleOnRepeat: true)!
+        #expect(oneThird.width == 480)
+        let backToHalf = WindowLayoutEngine.targetFrame(for: .leftHalf, currentFrame: oneThird, on: primary, allScreens: screens, cycleOnRepeat: true)!
+        #expect(backToHalf.width == 720)
+
+        // Quartz Y-flip round-trip
+        let quartz = WindowLayoutEngine.appKitToQuartz(left!, primaryScreenHeight: 900)
+        #expect(quartz == CGRect(x: 0, y: 25, width: 720, height: 875))
+        #expect(WindowLayoutEngine.quartzToAppKit(quartz, primaryScreenHeight: 900) == left!)
+
+        // Multi-display nextDisplay moves into secondary visibleFrame
+        let moved = WindowLayoutEngine.targetFrame(for: .nextDisplay, currentFrame: left!, on: primary, allScreens: screens)!
+        #expect(moved.minX >= secondary.visibleFrame.minX)
+        #expect(moved.maxX <= secondary.visibleFrame.maxX)
+
+        // Snap zone edge/corner detection
+        #expect(WindowLayoutEngine.snapZoneAction(for: CGPoint(x: 4, y: 400), on: primary) == .leftHalf)
+        #expect(WindowLayoutEngine.snapZoneAction(for: CGPoint(x: 1436, y: 400), on: primary) == .rightHalf)
+        #expect(WindowLayoutEngine.snapZoneAction(for: CGPoint(x: 720, y: 870), on: primary) == .maximize)
+        #expect(WindowLayoutEngine.snapZoneAction(for: CGPoint(x: 5, y: 870), on: primary) == .topLeft)
+        #expect(WindowLayoutEngine.snapZoneAction(for: CGPoint(x: 720, y: 400), on: primary) == nil)
+    }
+
+    @Test func rectangleDefaultsImporterMapsAlternateCustomAndClearedShortcuts() {
+        let dict: [String: Any] = [
+            "alternateDefaultShortcuts": true,
+            "firstThird": ["keyCode": 2, "modifierFlags": (1 << 18) | (1 << 19)],   // ctrl+opt+d
+            "centerThird": ["keyCode": 3, "modifierFlags": (1 << 18) | (1 << 19)],  // ctrl+opt+f
+            "lastThird": ["keyCode": 5, "modifierFlags": (1 << 18) | (1 << 19)],    // ctrl+opt+g
+            "bottomHalf": [:] as [String: Any],                                     // explicitly cleared
+        ]
+        let parsed = RectangleDefaultsImporter.parse(dictionary: dict)
+        #expect(parsed[WindowAction.leftHalf.rawValue] == "opt+cmd+left")
+        #expect(parsed[WindowAction.maximize.rawValue] == "opt+cmd+f")
+        #expect(parsed[WindowAction.firstThird.rawValue] == "ctrl+opt+d")
+        #expect(parsed[WindowAction.centerThird.rawValue] == "ctrl+opt+f")
+        #expect(parsed[WindowAction.lastThird.rawValue] == "ctrl+opt+g")
+        #expect(parsed[WindowAction.bottomHalf.rawValue] == nil)
+    }
 }

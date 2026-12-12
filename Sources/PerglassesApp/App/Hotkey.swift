@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 /// A key combination like "cmd+shift+space", as written in defaults (`hotkey`) or on the command line.
-nonisolated struct KeyCombo: Equatable, Sendable {
+nonisolated struct KeyCombo: Equatable, Hashable, Sendable {
     let keyCode: UInt32
     let carbonModifiers: UInt32
     let display: String   // "⇧⌘Space"
@@ -11,13 +11,30 @@ nonisolated struct KeyCombo: Equatable, Sendable {
     /// The keycaps, in order: ["⇧", "⌘", "Space"].
     let caps: [String]
 
+    /// Canonical spec → (Carbon keyCode, display symbol).
     private static let keys: [String: (code: Int, name: String)] = {
         var keys: [String: (Int, String)] = [
-            "space": (kVK_Space, "Space"), "return": (kVK_Return, "↩"), "tab": (kVK_Tab, "⇥"),
-            "escape": (kVK_Escape, "⎋"), "esc": (kVK_Escape, "⎋"), "slash": (kVK_ANSI_Slash, "/"),
-            "period": (kVK_ANSI_Period, "."), "comma": (kVK_ANSI_Comma, ","), "semicolon": (kVK_ANSI_Semicolon, ";"),
-            "quote": (kVK_ANSI_Quote, "'"), "backslash": (kVK_ANSI_Backslash, "\\"), "grave": (kVK_ANSI_Grave, "`"),
-            "minus": (kVK_ANSI_Minus, "-"), "equal": (kVK_ANSI_Equal, "="),
+            "space": (kVK_Space, "Space"),
+            "return": (kVK_Return, "↩"),
+            "tab": (kVK_Tab, "⇥"),
+            "delete": (kVK_Delete, "⌫"),
+            "forwarddelete": (kVK_ForwardDelete, "⌦"),
+            "escape": (kVK_Escape, "⎋"),
+            "left": (kVK_LeftArrow, "←"),
+            "right": (kVK_RightArrow, "→"),
+            "down": (kVK_DownArrow, "↓"),
+            "up": (kVK_UpArrow, "↑"),
+            "slash": (kVK_ANSI_Slash, "/"),
+            "period": (kVK_ANSI_Period, "."),
+            "comma": (kVK_ANSI_Comma, ","),
+            "semicolon": (kVK_ANSI_Semicolon, ";"),
+            "quote": (kVK_ANSI_Quote, "'"),
+            "backslash": (kVK_ANSI_Backslash, "\\"),
+            "grave": (kVK_ANSI_Grave, "`"),
+            "minus": (kVK_ANSI_Minus, "-"),
+            "equal": (kVK_ANSI_Equal, "="),
+            "bracketleft": (kVK_ANSI_LeftBracket, "["),
+            "bracketright": (kVK_ANSI_RightBracket, "]"),
         ]
         let letters: [(String, Int)] = [
             ("a", kVK_ANSI_A), ("b", kVK_ANSI_B), ("c", kVK_ANSI_C), ("d", kVK_ANSI_D), ("e", kVK_ANSI_E),
@@ -36,18 +53,51 @@ nonisolated struct KeyCombo: Equatable, Sendable {
         return keys
     }()
 
-    /// Parses "cmd+shift+space", "opt+space", "ctrl+opt+f"… Modifier names: cmd, shift, opt (alt), ctrl.
+    /// Accepted input aliases that normalize to a canonical `keys` entry.
+    private static let aliases: [String: String] = [
+        "esc": "escape",
+        "enter": "return",
+        "kp_enter": "return",
+        "backspace": "delete",
+        "bksp": "delete",
+        "del": "delete",
+        "leftarrow": "left",
+        "rightarrow": "right",
+        "uparrow": "up",
+        "downarrow": "down",
+        "←": "left",
+        "→": "right",
+        "↑": "up",
+        "↓": "down",
+        "⌫": "delete",
+        "↩": "return",
+        "\\": "backslash",
+        "/": "slash",
+        ".": "period",
+        ",": "comma",
+        ";": "semicolon",
+        "'": "quote",
+        "`": "grave",
+        "-": "minus",
+        "=": "equal",
+        "[": "bracketleft",
+        "]": "bracketright",
+    ]
+
+    /// Parses "cmd+shift+space", "opt+cmd+left", "cmd+backslash"… Modifier names: cmd, shift, opt (alt), ctrl.
     init?(_ text: String) {
         var modifiers: UInt32 = 0
         var key: (code: Int, name: String)?
-        for part in text.lowercased().split(whereSeparator: { $0 == "+" || $0 == "-" || $0 == " " }) {
+        for rawPart in text.lowercased().split(whereSeparator: { $0 == "+" || $0 == " " }) {
+            let part = String(rawPart)
             switch part {
             case "cmd", "command", "⌘": modifiers |= UInt32(cmdKey)
             case "shift", "⇧": modifiers |= UInt32(shiftKey)
             case "opt", "option", "alt", "⌥": modifiers |= UInt32(optionKey)
             case "ctrl", "control", "⌃": modifiers |= UInt32(controlKey)
             default:
-                guard key == nil, let found = Self.keys[String(part)] else { return nil }
+                let canonical = Self.aliases[part] ?? part
+                guard key == nil, let found = Self.keys[canonical] else { return nil }
                 key = found
             }
         }
@@ -55,15 +105,23 @@ nonisolated struct KeyCombo: Equatable, Sendable {
         self.init(code: key.code, modifiers: modifiers)
     }
 
-    /// From a key press (the shortcut recorder). Nil for keys it can't name, or without ⌘, ⌥ or ⌃ (only F-keys may go
-    /// without; ⇧ alone would take a letter away from typing everywhere).
+    /// From a key press (the shortcut recorder or Cocoa modifier flags such as Rectangle UserDefaults).
+    /// Nil for keys it can't name, or without ⌘, ⌥ or ⌃ (only F-keys may go without; ⇧ alone would hijack typing).
     init?(keyCode: UInt16, flags: NSEvent.ModifierFlags) {
         var modifiers: UInt32 = 0
         if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
         if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
         if flags.contains(.option) { modifiers |= UInt32(optionKey) }
         if flags.contains(.control) { modifiers |= UInt32(controlKey) }
-        self.init(code: Int(keyCode), modifiers: modifiers)
+        let normalizedCode = Int(keyCode) == kVK_ANSI_KeypadEnter ? kVK_Return : Int(keyCode)
+        self.init(code: normalizedCode, modifiers: modifiers)
+    }
+
+    /// From raw Carbon keyCode + Carbon modifier mask (e.g. Alfred workflow plist `hotmod`).
+    init?(carbonKeyCode: UInt32, carbonModifiers: UInt32) {
+        let masked = carbonModifiers & UInt32(cmdKey | shiftKey | optionKey | controlKey)
+        let normalizedCode = Int(carbonKeyCode) == kVK_ANSI_KeypadEnter ? kVK_Return : Int(carbonKeyCode)
+        self.init(code: normalizedCode, modifiers: masked)
     }
 
     private init?(code: Int, modifiers: UInt32) {
@@ -83,11 +141,11 @@ nonisolated struct KeyCombo: Equatable, Sendable {
         spec = (parts + [name.spec]).joined(separator: "+")
     }
 
-    /// Key code → its name in a spec ("space") and on a keycap ("Space").
+    /// Key code → its canonical spec ("left", "backslash") and keycap display ("←", "\\").
     private static let names: [Int: (spec: String, display: String)] = {
         var names: [Int: (String, String)] = [:]
-        for (spec, key) in keys.sorted(by: { $0.key.count > $1.key.count }) {   // "escape" wins over "esc"
-            if names[key.code] == nil { names[key.code] = (spec, key.name) }
+        for (spec, key) in keys {
+            names[key.code] = (spec, key.name)
         }
         return names
     }()
@@ -133,45 +191,105 @@ extension KeyCombo {
     }
 }
 
-/// The app's one hotkey: registers it, swaps it for a new one (keeping the old one if the new one is taken), and
-/// steps aside while the shortcut recorder listens, so pressing the current combination reaches the recorder.
+/// Keyed multi-hotkey registry backed by Carbon `RegisterEventHotKey`.
+/// Supports registering, replacing, unregistering by ID or prefix, and suspending all registrations while a
+/// `ShortcutRecorder` listens so pressing any existing shortcut reaches the recorder cleanly.
 final class HotkeyCenter {
-    private var hotkey: GlobalHotkey?
-    private(set) var combo: KeyCombo?
-    /// The recorder is listening: nothing is registered, and `resume()` brings `combo` back.
-    private var isSuspended = false
-    var onPress: () -> Void = {}
+    private struct Registration {
+        let combo: KeyCombo
+        let action: () -> Void
+        var handle: GlobalHotkey?
+    }
 
-    /// Registers `combo` in place of the current one. On failure (another app has it) the current one stays.
+    private var registrations: [String: Registration] = [:]
+    private var isSuspended = false
+
+    /// Registers `combo` under `id`. If `id` already exists, swaps atomically (restoring previous on failure).
     @discardableResult
-    func register(_ combo: KeyCombo) -> Bool {
-        if combo == self.combo, hotkey != nil { return true }
-        let previous = hotkey
-        hotkey = nil   // the old registration goes first, in case the new one is the same keys
-        guard let new = make(combo) else {
-            hotkey = previous
+    func register(id: String, combo: KeyCombo, action: @escaping () -> Void) -> Bool {
+        if let existing = registrations[id], existing.combo == combo, existing.handle != nil || isSuspended {
+            registrations[id] = Registration(combo: combo, action: action, handle: existing.handle)
+            if !isSuspended {
+                // Re-bind action closure cleanly
+                registrations[id]?.handle = nil
+                guard let fresh = GlobalHotkey(combo, action: action) else {
+                    registrations[id] = existing
+                    return false
+                }
+                registrations[id] = Registration(combo: combo, action: action, handle: fresh)
+            }
+            return true
+        }
+
+        if isSuspended {
+            registrations[id] = Registration(combo: combo, action: action, handle: nil)
+            return true
+        }
+
+        let previous = registrations[id]
+        registrations[id] = nil   // release old handle first so re-binding the same combo succeeds
+        guard let handle = GlobalHotkey(combo, action: action) else {
+            if let previous { registrations[id] = previous }
             return false
         }
-        hotkey = new
-        self.combo = combo
-        isSuspended = false
+        registrations[id] = Registration(combo: combo, action: action, handle: handle)
         return true
     }
 
+    func unregister(id: String) {
+        registrations.removeValue(forKey: id)
+    }
+
+    func unregisterAll(withPrefix prefix: String) {
+        for key in Array(registrations.keys) where key.hasPrefix(prefix) {
+            registrations.removeValue(forKey: key)
+        }
+    }
+
+    /// Atomically replaces all hotkeys sharing `prefix`. Returns IDs that failed to register.
+    @discardableResult
+    func replaceAll(
+        prefix: String,
+        bindings: [(id: String, combo: KeyCombo, action: () -> Void)]
+    ) -> [String] {
+        unregisterAll(withPrefix: prefix)
+        var failed: [String] = []
+        for binding in bindings {
+            let fullID = binding.id.hasPrefix(prefix) ? binding.id : "\(prefix)\(binding.id)"
+            if !register(id: fullID, combo: binding.combo, action: binding.action) {
+                failed.append(fullID)
+            }
+        }
+        return failed
+    }
+
+    func combo(for id: String) -> KeyCombo? {
+        registrations[id]?.combo
+    }
+
+    func ownerID(of combo: KeyCombo, excluding excludedID: String? = nil) -> String? {
+        for (id, reg) in registrations where id != excludedID && reg.combo == combo {
+            return id
+        }
+        return nil
+    }
+
     func suspend() {
-        guard hotkey != nil else { return }
+        guard !isSuspended else { return }
         isSuspended = true
-        hotkey = nil
+        for id in Array(registrations.keys) {
+            registrations[id]?.handle = nil
+        }
     }
 
     func resume() {
-        guard isSuspended, let combo else { return }
+        guard isSuspended else { return }
         isSuspended = false
-        hotkey = make(combo)
-    }
-
-    private func make(_ combo: KeyCombo) -> GlobalHotkey? {
-        GlobalHotkey(combo, action: { [weak self] in self?.onPress() })
+        for id in Array(registrations.keys) {
+            guard let reg = registrations[id] else { continue }
+            let handle = GlobalHotkey(reg.combo, action: reg.action)
+            registrations[id] = Registration(combo: reg.combo, action: reg.action, handle: handle)
+        }
     }
 }
 

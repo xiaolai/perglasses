@@ -7,6 +7,7 @@ final class AppModel {
     var status = EngineStatus()
     var settings: AppSettings
     var hotkey: KeyCombo?
+    var clipboardHotkey: KeyCombo?
     let download: ModelDownload
     /// A newer Perglasses the daily check found ("0.6.1"), until you open it (`Updates`).
     var updateAvailable: String?

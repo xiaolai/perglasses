@@ -173,12 +173,14 @@ final class ClipboardMonitor {
     }
 }
 
-/// Owns all Phase 0+1 launcher subsystems (AppCatalog, Frecency, Clipboard, Snippets/IPA/Web/Scripts, Instant Bus).
+/// Owns all Phase 0+1+2 launcher subsystems (AppCatalog, Frecency, Clipboard, Snippets/Actions/IPA/Web/Scripts, AutoPaste, WindowManager, Instant Bus).
 final class LauncherServices {
     let appCatalog: AppCatalog
     let frecency: FrecencyStore?
     let clipboard: ClipboardStore?
     let clipboardMonitor: ClipboardMonitor?
+    let autoPaste = AutoPasteService()
+    let windowManager: WindowManager
     private(set) var dataStore: LauncherDataStore
     private var appWatcher: FolderWatcher?
     private var appReloadWork: DispatchWorkItem?
@@ -198,10 +200,12 @@ final class LauncherServices {
             clipboardMonitor = nil
         }
         dataStore = LauncherDataStore(syncDirectory: settings.launcherSyncDirectory)
+        windowManager = WindowManager(syncDirectory: settings.launcherSyncDirectory)
     }
 
     func start() {
         clipboardMonitor?.start()
+        windowManager.start()
         let watchPaths = ["/Applications", FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
             .filter { FileManager.default.fileExists(atPath: $0) }
         if !watchPaths.isEmpty {
@@ -214,11 +218,13 @@ final class LauncherServices {
 
     func stop() {
         clipboardMonitor?.stop()
+        windowManager.stop()
         appWatcher = nil
     }
 
     func updateSyncDirectory(_ url: URL) {
         dataStore = LauncherDataStore(syncDirectory: url)
+        windowManager.updateSyncDirectory(url)
     }
 
     func setClipboardPaused(_ paused: Bool) {
@@ -228,13 +234,27 @@ final class LauncherServices {
     // MARK: - Synchronous <15 ms Instant Provider Bus
 
     /// Evaluates all synchronous in-memory providers in <15 ms without touching `perglasses worker` or Float16 vectors.
-    func evaluateInstant(query rawQuery: String, clipboardOnly: Bool) -> [PanelEntry] {
+    func evaluateInstant(query rawQuery: String, clipboardOnly: Bool, snippetsDrillDown: Bool = false) -> [PanelEntry] {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Dedicated Clipboard History mode (`⌥⌘V` or `clip:` prefix)
+        // Dedicated Unified Clipboard & Snippets mode (`⌘\` / `⌥⌘V` or `clip:` prefix)
         if clipboardOnly {
-            let items = clipboard?.search(trimmed, limit: 60) ?? []
-            return items.map { .clipboard($0) }
+            if snippetsDrillDown {
+                return dataStore.matchSnippets(trimmed, limit: 80).map { .snippet($0) }
+            }
+            if trimmed.isEmpty {
+                var out: [PanelEntry] = [.allSnippets(count: dataStore.snippets.count)]
+                let items = clipboard?.search("", limit: 60) ?? []
+                out.append(contentsOf: items.map { .clipboard($0) })
+                return out
+            }
+            // Joint filter: clipboard history + snippets together
+            var out: [PanelEntry] = []
+            let clipMatches = clipboard?.search(trimmed, limit: 40) ?? []
+            out.append(contentsOf: clipMatches.map { .clipboard($0) })
+            let snipMatches = dataStore.matchSnippets(trimmed, limit: 20)
+            out.append(contentsOf: snipMatches.map { .snippet($0) })
+            return out
         }
         guard !trimmed.isEmpty else { return [] }
 
@@ -308,7 +328,23 @@ final class LauncherServices {
             }
         }
 
-        // 6. Native System Commands
+        // 6. Declarative Hotkey/Keyword Actions (`actions.json`)
+        for (action, arg) in dataStore.matchActions(trimmed, limit: 6) {
+            entries.append(.action(action, argument: arg))
+        }
+
+        // 7. Native Window Management commands (Rectangle replacement)
+        if trimmed.count >= 2 {
+            let matchedWindows = WindowAction.allCases.filter { win in
+                win.title.lowercased().contains(lower)
+                    || win.keywords.contains(where: { $0.contains(lower) || lower.hasPrefix($0) })
+            }
+            for win in matchedWindows.prefix(4) {
+                entries.append(.windowAction(win))
+            }
+        }
+
+        // 8. Native System Commands
         if trimmed.count >= 2 {
             let matchedCommands = SystemCommandKind.allCases.filter { cmd in
                 cmd.title.lowercased().contains(lower)
@@ -319,12 +355,95 @@ final class LauncherServices {
             }
         }
 
-        // 7. Human-Only Script Manifest (`manifest.json`)
+        // 9. Human-Only Script Manifest (`manifest.json`)
         for (manifest, arg) in dataStore.matchScripts(trimmed).prefix(3) {
             entries.append(.scriptResult(ScriptExecutionEntry(manifest: manifest, argument: arg)))
         }
 
         return entries
+    }
+
+    /// Executes a declarative human-only `LauncherAction` (from global hotkey or SearchPanel).
+    func executeAction(
+        _ action: LauncherAction,
+        argument: String = "",
+        hidePanel: (() -> Void)? = nil,
+        openPicker: ((String) -> Void)? = nil,
+        feedback: @escaping @MainActor (String) -> Void
+    ) {
+        let inputText: String
+        switch action.input {
+        case .none:
+            inputText = ""
+        case .query:
+            inputText = argument
+        case .clipboard, .selection:
+            inputText = NSPasteboard.general.string(forType: .string) ?? argument
+        }
+        let resolvedTarget = action.target.replacingOccurrences(of: "{query}", with: inputText)
+
+        switch action.action {
+        case .pasteSnippet:
+            autoPaste.pasteText(
+                resolvedTarget,
+                autoPaste: action.autoPaste,
+                clipboardMonitor: clipboardMonitor,
+                hidePanel: hidePanel
+            ) { outcome in
+                switch outcome {
+                case .pasted: feedback("Pasted “\(action.title)”")
+                case .copiedOnlyNoAccessibility: feedback("Copied “\(action.title)” (grant Accessibility for Auto-Paste)")
+                case let .failed(msg): feedback(msg)
+                }
+            }
+        case .openPathOrApp:
+            hidePanel?()
+            let expanded = (resolvedTarget as NSString).expandingTildeInPath
+            let url = URL(fileURLWithPath: expanded)
+            if expanded.lowercased().hasSuffix(".app") {
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            } else {
+                NSWorkspace.shared.open(url)
+            }
+            feedback("Opened \(url.lastPathComponent)")
+        case .openURL:
+            hidePanel?()
+            let encoded = inputText.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? inputText
+            let raw = action.target.replacingOccurrences(of: "{query}", with: encoded)
+            if let url = URL(string: raw),
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                NSWorkspace.shared.open(url)
+                feedback("Opened \(url.host ?? action.title)")
+            } else {
+                feedback("Invalid http/https URL in action “\(action.title)”")
+            }
+        case .runScript:
+            let manifest = ScriptManifestEntry(
+                id: action.id,
+                keyword: action.keyword ?? action.id,
+                title: action.title,
+                argv: ["/bin/zsh", "-lc", resolvedTarget],
+                timeout_ms: 8000
+            )
+            hidePanel?()
+            runHumanScript(ScriptExecutionEntry(manifest: manifest, argument: inputText)) { output in
+                DispatchQueue.main.async {
+                    feedback(output)
+                }
+            }
+        case .dictionaryLookup:
+            let word = (inputText.isEmpty ? resolvedTarget : inputText).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let entry = NativeDictionary.lookup(word) {
+                autoPaste.pasteText(entry.definition, autoPaste: false, clipboardMonitor: clipboardMonitor, hidePanel: hidePanel) { _ in
+                    feedback("Copied definition of “\(entry.word)”")
+                }
+            } else {
+                feedback("No dictionary entry for “\(word)”")
+            }
+        case .openPicker:
+            openPicker?(resolvedTarget.lowercased())
+        }
     }
 
     // MARK: - Execution Helpers (Human-Only)

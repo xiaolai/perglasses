@@ -111,6 +111,7 @@ final class SearchPanelController {
         didSet { if query != oldValue { queryChanged() } }
     }
     private(set) var mode: PanelMode = .unified
+    private(set) var snippetsDrillDown = false
     private(set) var scope: PanelScope?
     private(set) var instantEntries: [PanelEntry] = []
     private(set) var results = ResultSet.empty
@@ -246,16 +247,42 @@ final class SearchPanelController {
     }
 
     func showClipboard() {
+        launcher.autoPaste.captureFrontmostApplication()
         mode = .clipboard
+        snippetsDrillDown = false
         scope = nil
         query = ""
         show()
         queryChanged()
     }
 
+    func showSnippets() {
+        launcher.autoPaste.captureFrontmostApplication()
+        mode = .clipboard
+        snippetsDrillDown = true
+        scope = nil
+        query = ""
+        show()
+        queryChanged()
+    }
+
+    func exitSnippetsDrillDown() {
+        snippetsDrillDown = false
+        query = ""
+        queryChanged()
+    }
+
+    func shortcutBadge(for entry: PanelEntry) -> String? {
+        guard mode == .clipboard else { return nil }
+        if case .allSnippets = entry { return "↩" }
+        guard let idx = allEntries.firstIndex(where: { $0.id == entry.id }), idx < 9 else { return nil }
+        return "⌘\(idx + 1)"
+    }
+
     func show() {
         let started = Date()
         shownAt = started
+        launcher.autoPaste.captureFrontmostApplication()
         // Phase 0 invariant: NEVER call engine.prewarm() here — keep hotkey open <15 ms and idle RSS <80 MB!
         let window = self.window ?? makeWindow()
         placeWindow(window)
@@ -308,6 +335,7 @@ final class SearchPanelController {
         if case .actions = mode { mode = .unified }
         if mode == .clipboard {
             mode = .unified
+            snippetsDrillDown = false
             instantEntries = []
             selection = nil
             phase = .empty
@@ -440,10 +468,14 @@ final class SearchPanelController {
 
         let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Dedicated Clipboard History mode (`⌥⌘V`)
+        // Dedicated Unified Clipboard & Snippets mode (`⌘\` / `⌥⌘V`)
         if mode == .clipboard {
             results = .empty
-            instantEntries = launcher.evaluateInstant(query: typed, clipboardOnly: true)
+            instantEntries = launcher.evaluateInstant(
+                query: typed,
+                clipboardOnly: true,
+                snippetsDrillDown: snippetsDrillDown
+            )
             resultsGeneration = current
             selection = rowIDs.first
             phase = .instant
@@ -634,6 +666,8 @@ final class SearchPanelController {
             } else if case .actions = mode {
                 mode = .unified
                 pendingConfirmAction = nil
+            } else if mode == .clipboard && snippetsDrillDown {
+                exitSnippetsDrillDown()
             } else if pendingConfirmCommand != nil {
                 pendingConfirmCommand = nil
                 flash("Cancelled")
@@ -683,23 +717,37 @@ final class SearchPanelController {
         case 16 where modifiers == .command:  // ⌘Y
             toggleQuickLook()
             return true
-        case 18 where modifiers == .command:  // ⌘1: All
-            setScope(nil)
+        case 18 where modifiers == .command:  // ⌘1: All (or row 1 in clipboard mode)
+            if mode == .clipboard { activateClipboardIndex(0) } else { setScope(nil) }
             return true
-        case 19 where modifiers == .command:  // ⌘2: Images
-            toggleScope(.images)
+        case 19 where modifiers == .command:  // ⌘2: Images (or row 2 in clipboard mode)
+            if mode == .clipboard { activateClipboardIndex(1) } else { toggleScope(.images) }
             return true
-        case 20 where modifiers == .command:  // ⌘3: Documents
-            toggleScope(.documents)
+        case 20 where modifiers == .command:  // ⌘3: Documents (or row 3 in clipboard mode)
+            if mode == .clipboard { activateClipboardIndex(2) } else { toggleScope(.documents) }
             return true
-        case 21 where modifiers == .command:  // ⌘4: Video
-            toggleScope(.video)
+        case 21 where modifiers == .command:  // ⌘4: Video (or row 4 in clipboard mode)
+            if mode == .clipboard { activateClipboardIndex(3) } else { toggleScope(.video) }
             return true
-        case 23 where modifiers == .command:  // ⌘5: Audio
-            toggleScope(.audio)
+        case 23 where modifiers == .command:  // ⌘5: Audio (or row 5 in clipboard mode)
+            if mode == .clipboard { activateClipboardIndex(4) } else { toggleScope(.audio) }
             return true
-        case 22 where modifiers == .command && model.hasCode:  // ⌘6: Code
+        case 22 where modifiers == .command:  // ⌘6: Code (or row 6 in clipboard mode)
+            if mode == .clipboard {
+                activateClipboardIndex(5)
+                return true
+            }
+            guard model.hasCode else { return false }
             toggleScope(.code)
+            return true
+        case 26 where modifiers == .command && mode == .clipboard:  // ⌘7: row 7 in clipboard mode
+            activateClipboardIndex(6)
+            return true
+        case 28 where modifiers == .command && mode == .clipboard:  // ⌘8: row 8 in clipboard mode
+            activateClipboardIndex(7)
+            return true
+        case 25 where modifiers == .command && mode == .clipboard:  // ⌘9: row 9 in clipboard mode
+            activateClipboardIndex(8)
             return true
         case 31 where modifiers == .command:  // ⌘O
             openInWindow()
@@ -769,18 +817,42 @@ final class SearchPanelController {
         case let .calculation(res):
             writeTextToPasteboard(res.formattedValue)
             flash("Copied \(res.formattedValue)")
+        case .allSnippets:
+            snippetsDrillDown = true
+            query = ""
+            queryChanged()
         case let .clipboard(item):
-            restoreClipboardItem(item)
-            hide()
+            pasteClipboardItem(item)
         case let .snippet(item):
             launcher.frecency?.recordUse(of: "snip:\(item.id)")
-            writeTextToPasteboard(item.content)
-            flash("Copied snippet “\(item.name)”")
-            hide()
+            pasteSnippet(item)
         case let .symbol(item):
-            writeTextToPasteboard(item.glyph)
-            flash("Copied \(item.glyph)")
+            launcher.autoPaste.pasteText(
+                item.glyph,
+                autoPaste: true,
+                clipboardMonitor: launcher.clipboardMonitor,
+                hidePanel: { [weak self] in self?.hide() }
+            ) { [weak self] outcome in
+                if outcome == .copiedOnlyNoAccessibility {
+                    self?.flash("Copied \(item.glyph)")
+                }
+            }
+        case let .action(act, arg):
+            launcher.executeAction(
+                act,
+                argument: arg,
+                hidePanel: { [weak self] in self?.hide() },
+                openPicker: { [weak self] picker in self?.app.openPicker(named: picker) },
+                feedback: { [weak self] msg in self?.flash(msg) }
+            )
+        case let .windowAction(winAction):
+            let target = launcher.autoPaste.targetApplication
             hide()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self else { return }
+                let msg = self.launcher.windowManager.perform(winAction, targetApp: target)
+                log("window command \(winAction.rawValue): \(msg)")
+            }
         case let .command(cmd):
             if cmd.requiresDoubleConfirm, pendingConfirmCommand != cmd {
                 pendingConfirmCommand = cmd
@@ -919,6 +991,50 @@ final class SearchPanelController {
             flash("Copied app path")
         default:
             break
+        }
+    }
+
+    private func activateClipboardIndex(_ index: Int) {
+        let entries = allEntries
+        guard index >= 0, index < entries.count else { return }
+        let entry = entries[index]
+        selection = entry.id
+        openSelected()
+    }
+
+    private func pasteClipboardItem(_ item: ClipboardItem) {
+        launcher.autoPaste.pasteClipboardItem(
+            item,
+            autoPaste: true,
+            clipboardMonitor: launcher.clipboardMonitor,
+            hidePanel: { [weak self] in self?.hide() }
+        ) { [weak self] outcome in
+            switch outcome {
+            case .pasted:
+                break
+            case .copiedOnlyNoAccessibility:
+                self?.flash("Copied (enable Accessibility for Auto-Paste)")
+            case let .failed(msg):
+                self?.flash(msg)
+            }
+        }
+    }
+
+    private func pasteSnippet(_ item: SnippetItem) {
+        launcher.autoPaste.pasteText(
+            item.content,
+            autoPaste: item.autoPaste,
+            clipboardMonitor: launcher.clipboardMonitor,
+            hidePanel: { [weak self] in self?.hide() }
+        ) { [weak self] outcome in
+            switch outcome {
+            case .pasted:
+                break
+            case .copiedOnlyNoAccessibility:
+                self?.flash("Copied “\(item.name)” (enable Accessibility for Auto-Paste)")
+            case let .failed(msg):
+                self?.flash(msg)
+            }
         }
     }
 

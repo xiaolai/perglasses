@@ -508,6 +508,36 @@ nonisolated enum PerglassesTokens {
     static let launcherHandoffBannerPadding: CGFloat = 10
     static let launcherHandoffBannerCornerRadius: CGFloat = 8
     static let launcherHandoffBannerOpacity: Double = 0.1
+    static let clipboardShortcutBadgeHorizontalPadding: CGFloat = 5
+    static let clipboardShortcutBadgeVerticalPadding: CGFloat = 2
+    static let clipboardShortcutBadgeCornerRadius: CGFloat = 4
+    static let clipboardShortcutBadgeFillOpacity: Double = 0.08
+    static let clipboardShortcutBadgeSelectedOpacity: Double = 0.22
+
+    // MARK: Window Manager & Launcher Editors
+    static let windowSnapOverlayCornerRadius: CGFloat = 14
+    static let windowSnapOverlayFillOpacity: Double = 0.14
+    static let windowSnapOverlayStrokeOpacity: Double = 0.55
+    static let windowSnapOverlayBorderWidth: CGFloat = 2
+    static let windowSnapOverlayInset: CGFloat = 6
+    static let windowSnapLabelHorizontalPadding: CGFloat = 14
+    static let windowSnapLabelVerticalPadding: CGFloat = 6
+    static let launcherEditorMinWidth: CGFloat = 440
+    static let launcherEditorIdealWidth: CGFloat = 480
+    static let launcherEditorMinHeight: CGFloat = 320
+    static let launcherEditorIdealHeight: CGFloat = 380
+    static let launcherEditorContentHeight: CGFloat = 96
+    static let launcherEditorPadding: CGFloat = 18
+    static let launcherEditorSpacing: CGFloat = 12
+    static let launcherSettingsCompactSpacing: CGFloat = 6
+    static let launcherSettingsRowIconWidth: CGFloat = 18
+    static let launcherSettingsBadgeCornerRadius: CGFloat = 5
+    static let launcherSettingsBadgePaddingH: CGFloat = 6
+    static let launcherSettingsBadgePaddingV: CGFloat = 2
+    static let launcherSettingsBadgeOpacity: Double = 0.12
+    static let windowGapMax: Double = 32
+    static let windowGapStep: Double = 2
+    static let windowShortcutListMaxHeight: CGFloat = 280
 }
 
 typealias SearchTokens = PerglassesTokens

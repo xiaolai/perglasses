@@ -18,7 +18,30 @@ public struct ClipboardItem: Identifiable, Equatable, Sendable {
     public let blobPath: String?       // external JPEG/WebP blob path under clipboard.noindex/blobs/
     public let byteSize: Int64
     public let sourceApp: String?
+    public let sourceBundleID: String?
     public let createdAt: Double
+
+    public init(
+        id: Int64,
+        kind: ClipboardItemKind,
+        text: String?,
+        filePaths: [String],
+        blobPath: String?,
+        byteSize: Int64,
+        sourceApp: String?,
+        sourceBundleID: String? = nil,
+        createdAt: Double
+    ) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+        self.filePaths = filePaths
+        self.blobPath = blobPath
+        self.byteSize = byteSize
+        self.sourceApp = sourceApp
+        self.sourceBundleID = sourceBundleID
+        self.createdAt = createdAt
+    }
 
     public var previewTitle: String {
         switch kind {
@@ -154,11 +177,13 @@ public final class ClipboardStore: @unchecked Sendable {
                 blob_name TEXT,
                 byte_size INTEGER NOT NULL DEFAULT 0,
                 source_app TEXT,
+                source_bundle_id TEXT,
                 created_at REAL NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_items_created ON items(created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_items_hash ON items(content_hash);
             """)
+        try Self.migrateSchemaIfNeeded(db)
         try lock.withLock {
             try pruneLocked(now: Date().timeIntervalSince1970)
         }
@@ -196,15 +221,17 @@ public final class ClipboardStore: @unchecked Sendable {
                 try db.query("SELECT id FROM items WHERE kind = 'text' AND content_hash = ? LIMIT 1",
                              [.text(hash)]) { existingID = $0.int(0) }
                 if let existingID {
-                    try db.run("UPDATE items SET created_at = ?, source_app = ? WHERE id = ?",
-                               [.double(now), frontmostAppName.map { .text($0) } ?? .null, .int(existingID)])
+                    try db.run("UPDATE items SET created_at = ?, source_app = ?, source_bundle_id = ? WHERE id = ?",
+                               [.double(now), frontmostAppName.map { .text($0) } ?? .null,
+                                frontmostBundleID.map { .text($0) } ?? .null, .int(existingID)])
                     return existingID
                 }
                 try db.run("""
-                    INSERT INTO items (kind, content_hash, text_body, byte_size, source_app, created_at)
-                    VALUES ('text', ?, ?, ?, ?, ?)
+                    INSERT INTO items (kind, content_hash, text_body, byte_size, source_app, source_bundle_id, created_at)
+                    VALUES ('text', ?, ?, ?, ?, ?, ?)
                     """, [.text(hash), .text(sanitized), .int(Int64(utf8.count)),
-                          frontmostAppName.map { .text($0) } ?? .null, .double(now)])
+                          frontmostAppName.map { .text($0) } ?? .null,
+                          frontmostBundleID.map { .text($0) } ?? .null, .double(now)])
                 let newID = db.lastInsertID
                 try pruneLocked(now: now)
                 return newID
@@ -240,10 +267,11 @@ public final class ClipboardStore: @unchecked Sendable {
                     let utf8 = Data(text.utf8)
                     guard utf8.count <= Self.maxTextBytes else { return -1 }
                     try db.run("""
-                        INSERT INTO items (kind, content_hash, text_body, byte_size, source_app, created_at)
-                        VALUES ('text', ?, ?, ?, ?, ?)
+                        INSERT INTO items (kind, content_hash, text_body, byte_size, source_app, source_bundle_id, created_at)
+                        VALUES ('text', ?, ?, ?, ?, ?, ?)
                         """, [.text(Self.sha256Hex(utf8)), .text(text), .int(Int64(utf8.count)),
-                              frontmostAppName.map { .text($0) } ?? .null, .double(now)])
+                              frontmostAppName.map { .text($0) } ?? .null,
+                              frontmostBundleID.map { .text($0) } ?? .null, .double(now)])
                     return db.lastInsertID
                 }
                 return id > 0 ? try fetchItemLocked(id: id) : nil
@@ -282,10 +310,11 @@ public final class ClipboardStore: @unchecked Sendable {
         return try lock.withLock {
             try db.transaction {
                 try db.run("""
-                    INSERT INTO items (kind, content_hash, file_paths_json, byte_size, source_app, created_at)
-                    VALUES ('file_url', ?, ?, ?, ?, ?)
+                    INSERT INTO items (kind, content_hash, file_paths_json, byte_size, source_app, source_bundle_id, created_at)
+                    VALUES ('file_url', ?, ?, ?, ?, ?, ?)
                     """, [.text(hash), .text(jsonStr), .int(Int64(jsonData.count)),
-                          frontmostAppName.map { .text($0) } ?? .null, .double(now)])
+                          frontmostAppName.map { .text($0) } ?? .null,
+                          frontmostBundleID.map { .text($0) } ?? .null, .double(now)])
                 let id = db.lastInsertID
                 try pruneLocked(now: now)
                 return id
@@ -325,10 +354,11 @@ public final class ClipboardStore: @unchecked Sendable {
             }
             return try db.transaction {
                 try db.run("""
-                    INSERT INTO items (kind, content_hash, text_body, blob_name, byte_size, source_app, created_at)
-                    VALUES ('image', ?, ?, ?, ?, ?, ?)
+                    INSERT INTO items (kind, content_hash, text_body, blob_name, byte_size, source_app, source_bundle_id, created_at)
+                    VALUES ('image', ?, ?, ?, ?, ?, ?, ?)
                     """, [.text(hash), caption.map { .text($0) } ?? .null, .text(blobName),
-                          .int(Int64(encodedData.count)), frontmostAppName.map { .text($0) } ?? .null, .double(now)])
+                          .int(Int64(encodedData.count)), frontmostAppName.map { .text($0) } ?? .null,
+                          frontmostBundleID.map { .text($0) } ?? .null, .double(now)])
                 let id = db.lastInsertID
                 try pruneLocked(now: now)
                 try enforceBlobLRULocked()
@@ -346,14 +376,14 @@ public final class ClipboardStore: @unchecked Sendable {
             let args: [SQLValue]
             if q.isEmpty {
                 sql = """
-                    SELECT id, kind, text_body, file_paths_json, blob_name, byte_size, source_app, created_at
+                    SELECT id, kind, text_body, file_paths_json, blob_name, byte_size, source_app, source_bundle_id, created_at
                     FROM items WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?
                     """
                 args = [.double(cutoff), .int(Int64(limit))]
             } else {
                 let pattern = "%\(q)%"
                 sql = """
-                    SELECT id, kind, text_body, file_paths_json, blob_name, byte_size, source_app, created_at
+                    SELECT id, kind, text_body, file_paths_json, blob_name, byte_size, source_app, source_bundle_id, created_at
                     FROM items
                     WHERE created_at >= ? AND (text_body LIKE ? OR file_paths_json LIKE ? OR source_app LIKE ?)
                     ORDER BY created_at DESC LIMIT ?
@@ -470,7 +500,7 @@ public final class ClipboardStore: @unchecked Sendable {
     private func fetchItemLocked(id: Int64) throws -> ClipboardItem? {
         var found: ClipboardItem?
         try db.query("""
-            SELECT id, kind, text_body, file_paths_json, blob_name, byte_size, source_app, created_at
+            SELECT id, kind, text_body, file_paths_json, blob_name, byte_size, source_app, source_bundle_id, created_at
             FROM items WHERE id = ?
             """, [.int(id)]) { found = self.decodeRow($0) }
         return found
@@ -493,8 +523,21 @@ public final class ClipboardStore: @unchecked Sendable {
             blobPath: blobPath,
             byteSize: row.int(5),
             sourceApp: row.text(6),
-            createdAt: row.double(7)
+            sourceBundleID: row.text(7),
+            createdAt: row.double(8)
         )
+    }
+
+    private static func migrateSchemaIfNeeded(_ db: Database) throws {
+        var hasSourceBundleID = false
+        try db.query("PRAGMA table_info(items);") { row in
+            if row.text(1) == "source_bundle_id" {
+                hasSourceBundleID = true
+            }
+        }
+        if !hasSourceBundleID {
+            try db.execute("ALTER TABLE items ADD COLUMN source_bundle_id TEXT;")
+        }
     }
 
     private static func sha256Hex(_ data: Data) -> String {

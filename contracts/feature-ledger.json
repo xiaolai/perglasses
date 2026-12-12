@@ -416,35 +416,38 @@
       "id": "FEAT-LNCH-03",
       "domain": "Spotlight + Alfred Replacement",
       "milestone": "M1",
-      "name": "Conceal-Safe Clipboard History (⌥⌘V) & External Image Blobs",
+      "name": "Unified Clipboard & Snippets Viewer, App Icons & Auto-Paste",
       "cli_commands": [],
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
       "tests": [
         { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "clipboardPrivacyFilterZeroClavigerAndConcealedLeaks" },
-        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "clipboardImageBlobLRUEvictionAndFileURLRefs" }
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "clipboardImageBlobLRUEvictionAndFileURLRefs" },
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "clipboardSourceBundleIDMigrationAndRoundTrip" }
       ],
       "surfaces": {
         "spotlight_panel": {
           "status": "shipped",
           "evidence": [
             { "file": "Sources/PerglassesLauncher/ClipboardStore.swift", "symbol": "ClipboardStore" },
-            { "file": "Sources/PerglassesLauncher/ClipboardStore.swift", "symbol": "recordImageBlob" },
+            { "file": "Sources/PerglassesLauncher/ClipboardStore.swift", "symbol": "source_bundle_id" },
+            { "file": "Sources/PerglassesApp/Launcher/AutoPasteService.swift", "symbol": "AutoPasteService" },
             { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "ClipboardMonitor" },
             { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "clipboardOnly: true" }
           ]
         },
-        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Clipboard history opens in the dedicated ⌥⌘V Spotlight panel mode." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Unified clipboard & snippets opens in the dedicated Spotlight panel mode." },
         "settings_ui": {
           "status": "shipped",
           "evidence": [
-            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "LauncherSettings" }
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "LauncherSettings" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "setClipboardHotkey" }
           ]
         },
-        "cli": { "status": "na", "evidence": [], "waiver_reason": "Clipboard history is strictly human-only local UI." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Clipboard history and auto-paste are strictly human-only local UI." },
         "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Clipboard history is intentionally isolated from the XPC broker." },
-        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Clipboard read/write is permanently excluded from MCP by Tier-0 exfiltration security invariant." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Clipboard read/write and auto-paste are permanently excluded from MCP by Tier-0 exfiltration security invariant." },
         "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Clipboard history is never indexed into XAG research." },
         "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Stored locally in clipboard.noindex/ with no extra packaging requirements." }
       }
@@ -453,13 +456,14 @@
       "id": "FEAT-LNCH-04",
       "domain": "Spotlight + Alfred Replacement",
       "milestone": "M1",
-      "name": "Synced Snippets, IPA/Unicode Symbol Picker & Human Script Manifest",
+      "name": "Hotkey Snippets, IPA/Unicode Symbol Picker & Human Script Manifest",
       "cli_commands": [],
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
       "tests": [
-        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "webSearchValidationAlfredNonSecretImportPathNavAndTransforms" }
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "webSearchValidationAlfredNonSecretImportPathNavAndTransforms" },
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "hotkeySnippetsActionsAndAlfredWorkflowImporter" }
       ],
       "surfaces": {
         "spotlight_panel": {
@@ -476,7 +480,8 @@
         "settings_ui": {
           "status": "shipped",
           "evidence": [
-            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "launcherSyncDirectory" }
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "launcherSyncDirectory" },
+            { "file": "Sources/PerglassesApp/Settings/LauncherEditors.swift", "symbol": "SnippetEditorSheet" }
           ]
         },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only Spotlight panel feature." },
@@ -611,6 +616,80 @@
         "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Human desktop shortcut only." },
         "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of XAG research." },
         "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Uses Carbon HIToolbox APIs built into macOS." }
+      }
+    },
+    {
+      "id": "FEAT-LNCH-09",
+      "domain": "Spotlight + Alfred Replacement",
+      "milestone": "M2",
+      "name": "Declarative Hotkey Actions (actions.json) & Alfred Workflow Importer",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "hotkeySnippetsActionsAndAlfredWorkflowImporter" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "LauncherAction" },
+            { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "importWorkflows" },
+            { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "executeAction" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Hotkey actions trigger globally or from the Spotlight panel." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/LauncherEditors.swift", "symbol": "ActionEditorSheet" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "importAlfredWorkflows" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only hotkey actions and workflow importer." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Hotkey actions run strictly inside the human GUI app." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Hotkey actions and auto-paste are strictly human-only and permanently excluded from MCP." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop document retrieval." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Synced JSON file in launcherSyncDirectory." }
+      }
+    },
+    {
+      "id": "FEAT-LNCH-10",
+      "domain": "Spotlight + Alfred Replacement",
+      "milestone": "M2",
+      "name": "Native Window Management (Rectangle Replacement)",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "windowLayoutEngineGeometryGapsCyclingAndMultiDisplay" },
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "rectangleDefaultsImporterMapsAlternateCustomAndClearedShortcuts" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/WindowLayoutEngine.swift", "symbol": "WindowLayoutEngine" },
+            { "file": "Sources/PerglassesLauncher/WindowLayoutEngine.swift", "symbol": "RectangleDefaultsImporter" },
+            { "file": "Sources/PerglassesApp/Launcher/WindowManager.swift", "symbol": "WindowManager" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case windowAction" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Window tiling is invoked via global hotkeys, drag-to-edge snap zones, or Spotlight panel commands." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "Import Rectangle Shortcuts" },
+            { "file": "Sources/PerglassesApp/Launcher/WindowManager.swift", "symbol": "dragSnapEnabled" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only desktop window manager." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Human window tiling runs directly in Perglasses.app reusing Accessibility TCC." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Human window management is strictly human-only and never exposed to MCP." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop research." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Synced window_shortcuts.json with zero external dependencies." }
       }
     },
     {

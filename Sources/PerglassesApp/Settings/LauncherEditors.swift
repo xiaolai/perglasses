@@ -1,0 +1,209 @@
+import AppKit
+import PerglassesLauncher
+import SwiftUI
+
+/// Modal sheet for creating or editing a synced `SnippetItem` (human-only).
+struct SnippetEditorSheet: View {
+    let existing: SnippetItem?
+    let onListening: (Bool) -> Void
+    let onSave: (SnippetItem) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name: String
+    @State private var keyword: String
+    @State private var category: String
+    @State private var content: String
+    @State private var hotkeySpec: String?
+    @State private var autoPaste: Bool
+
+    init(existing: SnippetItem?, onListening: @escaping (Bool) -> Void, onSave: @escaping (SnippetItem) -> Void) {
+        self.existing = existing
+        self.onListening = onListening
+        self.onSave = onSave
+        _name = State(initialValue: existing?.name ?? "")
+        _keyword = State(initialValue: existing?.keyword ?? "")
+        _category = State(initialValue: existing?.category ?? "General")
+        _content = State(initialValue: existing?.content ?? "")
+        _hotkeySpec = State(initialValue: existing?.hotkey)
+        _autoPaste = State(initialValue: existing?.autoPaste ?? true)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
+            Text(existing == nil ? "New Snippet" : "Edit Snippet")
+                .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+
+            Form {
+                TextField("Name", text: $name, prompt: Text("e.g. Signoff"))
+                TextField("Keyword", text: $keyword, prompt: Text("e.g. ;br"))
+                TextField("Category", text: $category, prompt: Text("General"))
+                LabeledContent("Global Hotkey") {
+                    ShortcutRecorder(
+                        combo: hotkeySpec.flatMap(KeyCombo.init),
+                        apply: { combo in
+                            hotkeySpec = combo.spec
+                            return nil
+                        },
+                        listening: onListening,
+                        onClear: { hotkeySpec = nil },
+                        alignment: .trailing
+                    )
+                }
+                Toggle("Auto-paste on trigger", isOn: $autoPaste)
+                VStack(alignment: .leading, spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                    Text("Content")
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $content)
+                        .font(.system(size: PerglassesTokens.fontBody, design: .monospaced))
+                        .frame(minHeight: PerglassesTokens.launcherEditorContentHeight)
+                }
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let item = SnippetItem(
+                        id: existing?.id ?? UUID().uuidString,
+                        name: trimmedName.isEmpty ? "Untitled Snippet" : trimmedName,
+                        keyword: keyword.trimmingCharacters(in: .whitespacesAndNewlines),
+                        content: content,
+                        category: category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "General" : category,
+                        hotkey: hotkeySpec,
+                        autoPaste: autoPaste
+                    )
+                    onSave(item)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(content.isEmpty)
+            }
+        }
+        .padding(PerglassesTokens.launcherEditorPadding)
+        .frame(
+            minWidth: PerglassesTokens.launcherEditorMinWidth,
+            idealWidth: PerglassesTokens.launcherEditorIdealWidth,
+            minHeight: PerglassesTokens.launcherEditorMinHeight,
+            idealHeight: PerglassesTokens.launcherEditorIdealHeight
+        )
+    }
+}
+
+/// Modal sheet for creating or editing a declarative `LauncherAction` (`actions.json`, strictly human-only).
+struct ActionEditorSheet: View {
+    let existing: LauncherAction?
+    let onListening: (Bool) -> Void
+    let onSave: (LauncherAction) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var title: String
+    @State private var enabled: Bool
+    @State private var hotkeySpec: String?
+    @State private var keyword: String
+    @State private var input: ActionInputKind
+    @State private var actionKind: ActionKind
+    @State private var target: String
+    @State private var autoPaste: Bool
+
+    init(existing: LauncherAction?, onListening: @escaping (Bool) -> Void, onSave: @escaping (LauncherAction) -> Void) {
+        self.existing = existing
+        self.onListening = onListening
+        self.onSave = onSave
+        _title = State(initialValue: existing?.title ?? "")
+        _enabled = State(initialValue: existing?.enabled ?? true)
+        _hotkeySpec = State(initialValue: existing?.hotkey)
+        _keyword = State(initialValue: existing?.keyword ?? "")
+        _input = State(initialValue: existing?.input ?? .none)
+        _actionKind = State(initialValue: existing?.action ?? .pasteSnippet)
+        _target = State(initialValue: existing?.target ?? "")
+        _autoPaste = State(initialValue: existing?.autoPaste ?? true)
+    }
+
+    private var targetPrompt: String {
+        switch actionKind {
+        case .pasteSnippet: "Text to copy or paste"
+        case .openPathOrApp: "/Applications/Notes.app or ~/Documents"
+        case .openURL: "https://example.com/?q={query}"
+        case .runScript: "echo \"Hello {query}\""
+        case .dictionaryLookup: "Word or {query}"
+        case .openPicker: "clipboard, snippets, or symbols"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
+            Text(existing == nil ? "New Hotkey Action" : "Edit Hotkey Action")
+                .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+
+            Form {
+                TextField("Title", text: $title, prompt: Text("e.g. Open Notes"))
+                Toggle("Enabled", isOn: $enabled)
+                Picker("Action", selection: $actionKind) {
+                    ForEach(ActionKind.allCases, id: \.self) { kind in
+                        Text(kind.title).tag(kind)
+                    }
+                }
+                Picker("Input", selection: $input) {
+                    ForEach(ActionInputKind.allCases, id: \.self) { kind in
+                        Text(kind.title).tag(kind)
+                    }
+                }
+                TextField("Keyword", text: $keyword, prompt: Text("Optional panel keyword"))
+                LabeledContent("Global Hotkey") {
+                    ShortcutRecorder(
+                        combo: hotkeySpec.flatMap(KeyCombo.init),
+                        apply: { combo in
+                            hotkeySpec = combo.spec
+                            return nil
+                        },
+                        listening: onListening,
+                        onClear: { hotkeySpec = nil },
+                        alignment: .trailing
+                    )
+                }
+                TextField("Target", text: $target, prompt: Text(targetPrompt))
+                if actionKind == .pasteSnippet {
+                    Toggle("Auto-paste on trigger", isOn: $autoPaste)
+                }
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let item = LauncherAction(
+                        id: existing?.id ?? UUID().uuidString,
+                        title: trimmedTitle.isEmpty ? actionKind.title : trimmedTitle,
+                        enabled: enabled,
+                        hotkey: hotkeySpec,
+                        keyword: keyword.trimmingCharacters(in: .whitespacesAndNewlines),
+                        input: input,
+                        action: actionKind,
+                        target: target,
+                        autoPaste: autoPaste
+                    )
+                    onSave(item)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(PerglassesTokens.launcherEditorPadding)
+        .frame(
+            minWidth: PerglassesTokens.launcherEditorMinWidth,
+            idealWidth: PerglassesTokens.launcherEditorIdealWidth,
+            minHeight: PerglassesTokens.launcherEditorMinHeight,
+            idealHeight: PerglassesTokens.launcherEditorIdealHeight
+        )
+    }
+}

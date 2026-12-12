@@ -182,6 +182,10 @@ nonisolated struct AppSettings: Sendable {
         defaults.set(clipboardPaused, forKey: "clipboardPaused")
     }
 
+    static func save(clipboardHotkey: String) {
+        defaults.set(clipboardHotkey, forKey: "clipboardHotkey")
+    }
+
     /// Expands "~" and resolves symlinks, so crawled paths match the paths FSEvents reports.
     static func folderURL(_ path: String) -> URL {
         URL(fileURLWithPath: (path.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath)

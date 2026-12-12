@@ -124,6 +124,26 @@ enum DebugHooks {
             }
             return
         }
+        if defaults.bool(forKey: "debugSeedLauncher") {
+            let sampleSnippets = [
+                SnippetItem(id: "date-iso", name: "ISO Date", keyword: ";date", content: "2026-12-12", category: "Dates", hotkey: "opt+cmd+7", autoPaste: true),
+                SnippetItem(id: "shrug", name: "Shrug", keyword: ";shrug", content: "¯\\_(ツ)_/¯", category: "Text", hotkey: nil, autoPaste: true),
+                SnippetItem(id: "emdash", name: "Em Dash", keyword: ";em", content: "—", category: "Punctuation", hotkey: "opt+cmd+8", autoPaste: true),
+            ]
+            try? app.launcher.dataStore.saveSnippets(sampleSnippets)
+            let sampleActions = [
+                LauncherAction(id: "act-notes", title: "Open Notes", enabled: true, hotkey: "opt+cmd+n", keyword: "notes", input: .none, action: .openPathOrApp, target: "/System/Applications/Notes.app", autoPaste: false),
+                LauncherAction(id: "act-docs", title: "Search Swift Docs", enabled: true, hotkey: nil, keyword: "sdoc", input: .query, action: .openURL, target: "https://developer.apple.com/search/?q={query}", autoPaste: false),
+            ]
+            try? app.launcher.dataStore.saveActions(sampleActions)
+            if let clipBackslash = KeyCombo("cmd+backslash") {
+                _ = app.setClipboardHotkey(clipBackslash)
+            }
+            app.launcher.autoPaste.restoreClipboardAfterPaste = true
+            app.launcher.windowManager.dragSnapEnabled = true
+            app.launcher.windowManager.setWindowGap(8)
+            app.reloadDynamicHotkeys()
+        }
         if let page = defaults.string(forKey: "debugWindow") {
             return showWindow(page, app)
         }
@@ -215,10 +235,16 @@ enum DebugHooks {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 if defaults.bool(forKey: "debugSeedClipboard"), let clip = app.launcher.clipboard {
                     _ = try? clip.recordText("Perglasses replaces Spotlight + Alfred with sub-15ms instant search and conceal-safe clipboard history.",
-                                             frontmostAppName: "Notes", at: Date().timeIntervalSince1970 - 120)
+                                             frontmostBundleID: "com.apple.Notes",
+                                             frontmostAppName: "Notes", at: Date().timeIntervalSince1970 - 180)
                     _ = try? clip.recordFileURLs([NSTemporaryDirectory() + "Juniper field notes.txt"],
-                                                 frontmostAppName: "Finder", at: Date().timeIntervalSince1970 - 60)
-                    _ = try? clip.recordText("swift test && audit_apple.py Sources/PerglassesApp --strict-tokens",
+                                                 frontmostBundleID: "com.apple.finder",
+                                                 frontmostAppName: "Finder", at: Date().timeIntervalSince1970 - 120)
+                    _ = try? clip.recordText("https://developer.apple.com/documentation/swiftui",
+                                             frontmostBundleID: "com.apple.Safari",
+                                             frontmostAppName: "Safari", at: Date().timeIntervalSince1970 - 60)
+                    _ = try? clip.recordText("swift test && audit_apple.py Sources --strict-tokens",
+                                             frontmostBundleID: "com.apple.Terminal",
                                              frontmostAppName: "Terminal", at: Date().timeIntervalSince1970 - 10)
                 }
                 app.panel.showClipboard()

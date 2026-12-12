@@ -187,6 +187,7 @@ struct ShortcutRecorder: View {
     /// Tries a combination: nil when it's set, else why it can't be used.
     let apply: (KeyCombo) -> String?
     let listening: (Bool) -> Void
+    var onClear: (() -> Void)?
     var alignment: HorizontalAlignment = .center
     @State private var recording = !AppController.offscreen && UserDefaults.standard.bool(forKey: "debugShortcutRecording")
     @State private var problem: String?
@@ -217,16 +218,30 @@ struct ShortcutRecorder: View {
                         .accessibilityLabel("Cancel recording shortcut")
                     }
                 } else {
-                    Button {
-                        setRecording(true)
-                    } label: {
-                        Text(combo?.display ?? "Record Shortcut")
-                            .font(.body.monospacedDigit())
+                    HStack(spacing: PerglassesTokens.shortcutSpacing) {
+                        Button {
+                            setRecording(true)
+                        } label: {
+                            Text(combo?.display ?? "Record Shortcut")
+                                .font(.body.monospacedDigit())
+                        }
+                        .buttonStyle(.bordered)
+                        .focused($isButtonFocused)
+                        .help("Click to record a new shortcut")
+                        .accessibilityLabel("Shortcut \(combo?.display ?? "none"), click to change")
+
+                        if combo != nil, let onClear {
+                            Button {
+                                onClear()
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("Clear shortcut")
+                            .accessibilityLabel("Clear shortcut")
+                        }
                     }
-                    .buttonStyle(.bordered)
-                    .focused($isButtonFocused)
-                    .help("Click to record a new shortcut")
-                    .accessibilityLabel("Shortcut \(combo?.display ?? "none"), click to change")
                 }
             }
             .background(KeyCatcher(active: recording, onKey: handle, onResign: { setRecording(false) }))
