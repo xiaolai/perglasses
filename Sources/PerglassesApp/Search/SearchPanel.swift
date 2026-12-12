@@ -18,6 +18,7 @@ enum SearchPhase: Equatable {
 enum PanelMode: Equatable {
     case unified
     case clipboard
+    case synthesis
     case actions(PanelEntry)
 }
 
@@ -123,6 +124,13 @@ final class SearchPanelController {
     private(set) var note: String?
     private(set) var pendingConfirmCommand: SystemCommandKind?
     private(set) var pendingConfirmAction: PanelAction.Kind?
+    private(set) var capturedContext = ContextPacket()
+    private(set) var synthesisResult: SynthesisResult?
+    private(set) var isSynthesizing = false
+    var showingPromoteStrip = false
+    var promoteName = ""
+    var promoteKeyword = ""
+    var promoteHotkeySpec: String?
     var encoder: EngineStatus.Encoder { model.status.encoder }
 
     @ObservationIgnored let model: AppModel
@@ -136,6 +144,7 @@ final class SearchPanelController {
     @ObservationIgnored private var finalGeneration = -1
     @ObservationIgnored private var ftsTask: Task<Void, Never>?
     @ObservationIgnored private var meaningTask: Task<Void, Never>?
+    @ObservationIgnored private var synthesisTask: Task<Void, Never>?
     @ObservationIgnored private var keyMonitor: Any?
     @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var resignObserver: NSObjectProtocol?
@@ -283,6 +292,7 @@ final class SearchPanelController {
         let started = Date()
         shownAt = started
         launcher.autoPaste.captureFrontmostApplication()
+        capturedContext = ContextPacket.captureLive()
         // Phase 0 invariant: NEVER call engine.prewarm() here — keep hotkey open <15 ms and idle RSS <80 MB!
         let window = self.window ?? makeWindow()
         placeWindow(window)
@@ -338,6 +348,14 @@ final class SearchPanelController {
             snippetsDrillDown = false
             instantEntries = []
             selection = nil
+            phase = .empty
+        }
+        if mode == .synthesis {
+            synthesisTask?.cancel()
+            mode = .unified
+            synthesisResult = nil
+            isSynthesizing = false
+            showingPromoteStrip = false
             phase = .empty
         }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
@@ -430,18 +448,107 @@ final class SearchPanelController {
     }
 
     private static func isExplicitSemanticQuery(_ raw: String) -> Bool {
-        let lower = raw.lowercased()
-        return lower.hasPrefix("sem:") || raw.hasPrefix("? ")
+        raw.lowercased().hasPrefix("sem:")
     }
 
     private static func stripSemanticPrefix(_ raw: String) -> String {
         if raw.lowercased().hasPrefix("sem:") {
             return String(raw.dropFirst(4)).trimmingCharacters(in: .whitespaces)
         }
-        if raw.hasPrefix("? ") {
-            return String(raw.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-        }
         return raw
+    }
+
+    func enterSynthesisMode(intent rawIntent: String? = nil) {
+        let text = (rawIntent ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = text.hasPrefix("? ") ? String(text.dropFirst(2)).trimmingCharacters(in: .whitespaces) : text
+        mode = .synthesis
+        showingPromoteStrip = false
+        synthesisResult = nil
+        phase = .instant
+        resizeWindow()
+        guard !cleaned.isEmpty else { return }
+        synthesizeIntent(cleaned)
+    }
+
+    func synthesizeIntent(_ intent: String) {
+        synthesisTask?.cancel()
+        isSynthesizing = true
+        let ctx = capturedContext
+        let cfg = launcher.synthesisConfig
+        let engine = launcher.synthesisEngine
+        let exec = launcher.recipeExecutor!
+        synthesisTask = Task {
+            let result = await engine.synthesize(intent: intent, context: ctx, config: cfg, executor: exec)
+            guard !Task.isCancelled else { return }
+            self.synthesisResult = result
+            self.isSynthesizing = false
+            self.onFinalResults?()
+        }
+    }
+
+    func runSynthesizedRecipeOnce() {
+        guard let result = synthesisResult else { return }
+        let recipe = result.recipe
+        let ctx = capturedContext
+        let token = launcher.gestureIssuer.issue(forRecipeID: recipe.id)
+        hide()
+        Task {
+            do {
+                let report = try await launcher.recipeExecutor.execute(
+                    recipe: recipe,
+                    context: ctx,
+                    token: token,
+                    allowUnapprovedOnce: true
+                )
+                log("synthesis run-once: \(report.summary)")
+            } catch {
+                log("synthesis run-once failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func beginPromoteSynthesizedRecipe() {
+        guard let result = synthesisResult else { return }
+        promoteName = result.recipe.name
+        promoteKeyword = result.recipe.keyword ?? ""
+        promoteHotkeySpec = result.recipe.hotkey
+        showingPromoteStrip = true
+    }
+
+    func commitPromoteSynthesizedRecipe() {
+        guard let result = synthesisResult else { return }
+        var recipe = result.recipe
+        let trimmedName = promoteName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty { recipe.name = trimmedName }
+        let trimmedKW = promoteKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        recipe.keyword = trimmedKW.isEmpty ? nil : trimmedKW
+        recipe.hotkey = promoteHotkeySpec
+        let pinned = recipe.pinningApproval()
+        do {
+            try launcher.recipeStore.save(pinned)
+            app.reloadDynamicHotkeys()
+            showingPromoteStrip = false
+            flash("Promoted “\(pinned.name)” to 0-token Reflex")
+            hide()
+        } catch {
+            flash(error.localizedDescription)
+        }
+    }
+
+    func setHotkeyRecording(_ on: Bool) {
+        app.hotkeyRecording(on)
+    }
+
+    func undoLastRecipe() {
+        let token = launcher.gestureIssuer.issue(forRecipeID: "undo.last")
+        Task {
+            do {
+                let report = try await launcher.recipeExecutor.undoLastRecipe(token: token)
+                flash(report.summary)
+            } catch {
+                flash(error.localizedDescription)
+            }
+        }
     }
 
     private static func isDedicatedInstantPrefix(_ raw: String) -> Bool {
@@ -467,6 +574,23 @@ final class SearchPanelController {
         if scope == .code, !model.hasCode { scope = nil }
 
         let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Explicit `? ` prefix -> Ephemeral System-2 Synthesis lane
+        if query.hasPrefix("? ") {
+            let intent = String(query.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            enterSynthesisMode(intent: intent)
+            return
+        }
+        if mode == .synthesis {
+            if typed.isEmpty {
+                mode = .unified
+                synthesisResult = nil
+                showingPromoteStrip = false
+            } else {
+                synthesizeIntent(typed)
+                return
+            }
+        }
 
         // Dedicated Unified Clipboard & Snippets mode (`⌘\` / `⌥⌘V`)
         if mode == .clipboard {
@@ -666,6 +790,16 @@ final class SearchPanelController {
             } else if case .actions = mode {
                 mode = .unified
                 pendingConfirmAction = nil
+            } else if mode == .synthesis {
+                synthesisTask?.cancel()
+                if showingPromoteStrip {
+                    showingPromoteStrip = false
+                } else {
+                    mode = .unified
+                    synthesisResult = nil
+                    isSynthesizing = false
+                    dismiss()
+                }
             } else if mode == .clipboard && snippetsDrillDown {
                 exitSnippetsDrillDown()
             } else if pendingConfirmCommand != nil {
@@ -687,6 +821,20 @@ final class SearchPanelController {
             return true
         case 36, 76:  // ↩, enter (ignore key-repeat so holding Return never bypasses double-confirm!)
             if event.isARepeat { return true }
+            if mode == .synthesis {
+                if modifiers == .command {
+                    beginPromoteSynthesizedRecipe()
+                } else if modifiers.isEmpty {
+                    if showingPromoteStrip {
+                        commitPromoteSynthesizedRecipe()
+                    } else {
+                        runSynthesizedRecipeOnce()
+                    }
+                } else {
+                    return false
+                }
+                return true
+            }
             if case .actions = mode, modifiers.isEmpty {
                 performSelectedAction()
             } else if selection == Self.weakerToggle, modifiers.isEmpty {
@@ -694,12 +842,26 @@ final class SearchPanelController {
             } else if modifiers == .shift {
                 triggerSemanticSearch()
             } else if modifiers == .command {
-                revealSelected()
+                if selectedEntry?.fileURL != nil {
+                    revealSelected()
+                } else {
+                    enterSynthesisMode()
+                }
             } else if modifiers.isEmpty {
                 openSelected()
             } else {
                 return false
             }
+            return true
+        case 35 where modifiers == .command && mode == .synthesis:  // ⌘P Promote to Reflex
+            if showingPromoteStrip {
+                commitPromoteSynthesizedRecipe()
+            } else {
+                beginPromoteSynthesizedRecipe()
+            }
+            return true
+        case 6 where modifiers == [.command, .shift]:  // ⇧⌘Z Undo Last Recipe
+            undoLastRecipe()
             return true
         case 40 where modifiers == .command:  // ⌘K Action Palette
             toggleActionPalette()
@@ -826,6 +988,34 @@ final class SearchPanelController {
         case let .snippet(item):
             launcher.frecency?.recordUse(of: "snip:\(item.id)")
             pasteSnippet(item)
+        case let .recipe(recipe):
+            if !recipe.isApproved {
+                mode = .synthesis
+                let ctx = capturedContext
+                Task {
+                    let plan = await launcher.recipeExecutor.dryRun(recipe: recipe, context: ctx)
+                    synthesisResult = SynthesisResult(
+                        intent: recipe.name,
+                        recipe: recipe,
+                        dryRunPlan: plan,
+                        source: .offlineCompiler,
+                        note: "Modified or unapproved — confirm before running"
+                    )
+                    resizeWindow()
+                }
+                return
+            }
+            let ctx = capturedContext
+            let token = launcher.gestureIssuer.issue(forRecipeID: recipe.id)
+            hide()
+            Task {
+                do {
+                    let report = try await launcher.recipeExecutor.execute(recipe: recipe, context: ctx, token: token)
+                    log("recipe \(recipe.name): \(report.summary)")
+                } catch {
+                    log("recipe \(recipe.name) failed: \(error.localizedDescription)")
+                }
+            }
         case let .symbol(item):
             launcher.autoPaste.pasteText(
                 item.glyph,

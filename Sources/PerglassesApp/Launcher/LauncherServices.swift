@@ -181,7 +181,13 @@ final class LauncherServices {
     let clipboardMonitor: ClipboardMonitor?
     let autoPaste = AutoPasteService()
     let windowManager: WindowManager
+    let gestureIssuer = HumanGestureIssuer()
+    let synthesisEngine = SynthesisEngine()
+    private(set) var recipeStore: RecipeStore
+    private(set) var recipeExecutor: RecipeExecutor!
+    var synthesisConfig: SynthesisConfig
     private(set) var dataStore: LauncherDataStore
+    var onRecipeSearchRequest: ((String) -> Void)?
     private var appWatcher: FolderWatcher?
     private var appReloadWork: DispatchWorkItem?
     private let reloadQueue = DispatchQueue(label: "Perglasses.launcher.reload", qos: .utility)
@@ -201,6 +207,24 @@ final class LauncherServices {
         }
         dataStore = LauncherDataStore(syncDirectory: settings.launcherSyncDirectory)
         windowManager = WindowManager(syncDirectory: settings.launcherSyncDirectory)
+        recipeStore = RecipeStore(syncDirectory: settings.launcherSyncDirectory)
+        synthesisConfig = SynthesisConfig.load(from: AppSettings.defaults)
+        let undoURL = supportRoot.appendingPathComponent("recipe-undo.json")
+        let undoJournal = RecipeUndoJournal(fileURL: undoURL)
+        let bridge = RecipeHostBridge(
+            autoPaste: autoPaste,
+            clipboardMonitor: clipboardMonitor,
+            windowManager: windowManager,
+            synthesisEngine: synthesisEngine,
+            synthesisConfigProvider: { SynthesisConfig.load(from: AppSettings.defaults) },
+            searchTrigger: { [weak self] query in self?.onRecipeSearchRequest?(query) }
+        )
+        recipeExecutor = RecipeExecutor(
+            issuer: gestureIssuer,
+            contextResolver: LiveContextResolver(),
+            host: bridge,
+            undoJournal: undoJournal
+        )
     }
 
     func start() {
@@ -225,6 +249,12 @@ final class LauncherServices {
     func updateSyncDirectory(_ url: URL) {
         dataStore = LauncherDataStore(syncDirectory: url)
         windowManager.updateSyncDirectory(url)
+        recipeStore = RecipeStore(syncDirectory: url)
+    }
+
+    func updateSynthesisConfig(_ next: SynthesisConfig) {
+        synthesisConfig = next
+        next.save(to: AppSettings.defaults)
     }
 
     func setClipboardPaused(_ paused: Bool) {
@@ -326,6 +356,11 @@ final class LauncherServices {
             for snip in dataStore.matchSnippets(trimmed, limit: 6) {
                 entries.append(.snippet(snip))
             }
+        }
+
+        // 5.5. Promoted Reflex Recipes (`recipes/*.json` — 0-token System-1 lane)
+        for recipe in recipeStore.match(trimmed, limit: 6) {
+            entries.append(.recipe(recipe))
         }
 
         // 6. Declarative Hotkey/Keyword Actions (`actions.json`)

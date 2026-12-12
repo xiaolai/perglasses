@@ -90,6 +90,7 @@ public final class AppCatalog: @unchecked Sendable {
     }
 
     public var count: Int { lock.withLock { items.count } }
+    public var allApps: [AppItem] { lock.withLock { items } }
 
     /// Instant in-memory fuzzy + acronym search ranked with optional exponential-decay frecency.
     public func match(_ rawQuery: String, frecency: FrecencyStore? = nil, limit: Int = 8) -> [AppItem] {

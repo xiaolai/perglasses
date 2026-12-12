@@ -37,6 +37,7 @@ struct SearchPanelView: View {
     private var headerIcon: String {
         switch controller.mode {
         case .clipboard: return "doc.on.clipboard"
+        case .synthesis: return "sparkles"
         case .actions: return "command"
         case .unified: return controller.isCode ? FileKind.code.symbol : "magnifyingglass"
         }
@@ -101,13 +102,15 @@ struct SearchPanelView: View {
         switch controller.mode {
         case .clipboard:
             return controller.snippetsDrillDown ? "Filter snippets…" : "Filter clipboard & snippets…"
+        case .synthesis:
+            return "Describe an intent to synthesize into a Recipe…"
         case let .actions(target):
             return "Actions for \(target.title)…"
         case .unified:
             if let scope = controller.activeScope {
                 return scope == .code ? "Search your code…" : "Search \(scope.title)…"
             }
-            return controller.isCode ? "Search your code…" : "Perglasses Search — apps, calc, files, clip:, ipa…"
+            return controller.isCode ? "Search your code…" : "Perglasses Search — apps, calc, files, ? intent…"
         }
     }
 
@@ -130,6 +133,8 @@ struct SearchPanelView: View {
     @ViewBuilder private var content: some View {
         if case let .actions(target) = controller.mode {
             ActionPaletteView(controller: controller, target: target)
+        } else if controller.mode == .synthesis {
+            SynthesisCardView(controller: controller)
         } else if controller.phase == .codeHint || controller.phase == .codeOff {
             CodeHint(controller: controller)
         } else if !controller.hasAnyEntries {
@@ -203,8 +208,11 @@ struct SearchPanelView: View {
         if case .actions = controller.mode {
             return "↩ Run Action   ⎋ Back"
         }
+        if controller.mode == .synthesis {
+            return "↩ Run Once   ⌘P Promote to Reflex   ⎋ Close"
+        }
         guard let entry = controller.selectedEntry else {
-            return "↩ Open   ⇧↩ Semantic"
+            return "↩ Open   ⌘↩ Synthesize   ⇧↩ Semantic"
         }
         switch entry {
         case let .app(_, isRunning):
@@ -219,6 +227,8 @@ struct SearchPanelView: View {
             return "↩ Paste   ⌘2–⌘9 Quick Paste   ⌘M Merge   ⎋ Close"
         case .snippet:
             return controller.snippetsDrillDown ? "↩ Paste Snippet   ⎋ Back" : "↩ Paste Snippet   ⎋ Close"
+        case .recipe:
+            return "↩ Run Reflex   ⇧⌘Z Undo Last   ⎋ Close"
         case .symbol, .textTransform:
             return "↩ Paste   ⎋ Close"
         case .action:
@@ -249,6 +259,7 @@ struct SearchPanelView: View {
     private var statusText: String {
         if let note = controller.note { return note }
         if case .actions = controller.mode { return "Action Palette" }
+        if controller.mode == .synthesis { return "Ephemeral System-2 · Zero chat history" }
         if controller.mode == .clipboard {
             if controller.snippetsDrillDown {
                 let count = controller.instantEntries.count
@@ -406,6 +417,21 @@ private struct InstantEntryRow: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 0)
+            if case let .recipe(recipe) = entry, recipe.usesAI {
+                Text("AI")
+                    .font(.system(size: PerglassesTokens.fontMicro, weight: .bold))
+                    .foregroundStyle(selected
+                        ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor))
+                        : AnyShapeStyle(Color.purple))
+                    .padding(.horizontal, PerglassesTokens.synthesisAIBadgePaddingH)
+                    .padding(.vertical, PerglassesTokens.synthesisAIBadgePaddingV)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.synthesisAIBadgeCornerRadius, style: .continuous)
+                            .fill(selected
+                                  ? Color.white.opacity(PerglassesTokens.clipboardShortcutBadgeSelectedOpacity)
+                                  : Color.purple.opacity(PerglassesTokens.synthesisAIBadgeOpacity))
+                    )
+            }
             if let shortcutBadge {
                 Text(shortcutBadge)
                     .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold).monospacedDigit())
@@ -680,6 +706,33 @@ private struct EntryPreviewPane: View {
                        : "Copy Snippet (↩)") {
                     controller.openSelected()
                 }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .recipe(recipe):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.synthesisCompactSpacing) {
+                    Image(systemName: recipe.usesAI ? "sparkles" : "bolt.fill")
+                        .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                        .foregroundStyle(recipe.usesAI ? Color.purple : Color.accentColor)
+                    Spacer()
+                    Text(recipe.computedTier().badgeTitle)
+                        .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Text(recipe.name)
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                Text(recipe.isApproved
+                     ? "SHA-256 Pinned Reflex · \(recipe.steps.count) step\(recipe.steps.count == 1 ? "" : "s") · 0-token System-1"
+                     : "Unapproved or modified on disk — press Return to review dry-run")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                if let hk = recipe.hotkey, let combo = KeyCombo(hk) {
+                    Keycaps(caps: combo.caps)
+                }
+                Spacer(minLength: 0)
+                Button("Run Reflex (↩)") { controller.openSelected() }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
             }

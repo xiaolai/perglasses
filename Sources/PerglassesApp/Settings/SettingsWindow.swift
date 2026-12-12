@@ -144,6 +144,8 @@ final class SettingsState {
     var importSummary: String?
     var snippets: [SnippetItem] = []
     var actions: [LauncherAction] = []
+    var recipes: [RecipeIR] = []
+    var synthesisConfig = SynthesisConfig()
     var windowConfig = WindowShortcutsConfig()
     var rectangleImportSummary: String?
     @ObservationIgnored let app: AppController
@@ -171,6 +173,8 @@ final class SettingsState {
         handoffStatus = SpotlightHandoff.status(currentHotkey: app.model.hotkey)
         snippets = app.launcher.dataStore.snippets
         actions = app.launcher.dataStore.actions
+        recipes = app.launcher.recipeStore.recipes
+        synthesisConfig = app.launcher.synthesisConfig
         windowConfig = app.launcher.windowManager.config
         app.control.refresh()
         indexSize = app.engine.indexSize
@@ -223,7 +227,11 @@ private struct SettingsPane: View {
                 Color.clear.frame(height: 1).id("settings-pane-bottom")
             }
             .onAppear {
-                if UserDefaults.standard.bool(forKey: "debugScrollBottom") {
+                if let targetID = UserDefaults.standard.string(forKey: "debugScrollTo"), !targetID.isEmpty {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        proxy.scrollTo(targetID, anchor: .top)
+                    }
+                } else if UserDefaults.standard.bool(forKey: "debugScrollBottom") {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                         proxy.scrollTo("settings-pane-bottom", anchor: .bottom)
                     }
@@ -393,6 +401,9 @@ private struct LauncherSettings: View {
     @State private var editingSnippet: SnippetItem?
     @State private var showingNewAction = false
     @State private var editingAction: LauncherAction?
+    @State private var showingImportRecipe = false
+    @State private var apiKeyInput = ""
+    @State private var apiKeyStatus: String?
     @State private var newIgnoredBundleID = ""
 
     private var handoffTitle: String {
@@ -471,6 +482,139 @@ private struct LauncherSettings: View {
                         .fill(handoffTint.opacity(PerglassesTokens.launcherHandoffBannerOpacity))
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Section("AI Synthesis & Reflex Recipes (⌘↵ / ? )") {
+                Picker("Synthesis Backend", selection: Binding(
+                    get: { state.synthesisConfig.provider },
+                    set: { provider in
+                        let next = SynthesisConfig(provider: provider)
+                        state.synthesisConfig = next
+                        state.app.launcher.updateSynthesisConfig(next)
+                        apiKeyStatus = SynthesisKeychain.loadAPIKey(for: provider) != nil
+                            ? "API key stored in macOS Keychain" : nil
+                    }
+                )) {
+                    ForEach(SynthesisProvider.allCases) { p in
+                        Text(p.title).tag(p)
+                    }
+                }
+
+                if state.synthesisConfig.provider != .offline {
+                    TextField("Base URL", text: Binding(
+                        get: { state.synthesisConfig.baseURL },
+                        set: { val in
+                            var next = state.synthesisConfig
+                            next.baseURL = val
+                            state.synthesisConfig = next
+                            state.app.launcher.updateSynthesisConfig(next)
+                        }
+                    ))
+                    TextField("Model ID", text: Binding(
+                        get: { state.synthesisConfig.model },
+                        set: { val in
+                            var next = state.synthesisConfig
+                            next.model = val
+                            state.synthesisConfig = next
+                            state.app.launcher.updateSynthesisConfig(next)
+                        }
+                    ))
+                }
+
+                if state.synthesisConfig.provider.requiresAPIKey {
+                    HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                        SecureField("API Key (stored in macOS Keychain)", text: $apiKeyInput)
+                        Button("Save Key") {
+                            let ok = SynthesisKeychain.saveAPIKey(apiKeyInput, for: state.synthesisConfig.provider)
+                            apiKeyInput = ""
+                            apiKeyStatus = ok ? "Saved in macOS Keychain" : "Could not save key to Keychain"
+                        }
+                        .disabled(apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Clear") {
+                            SynthesisKeychain.deleteAPIKey(for: state.synthesisConfig.provider)
+                            apiKeyInput = ""
+                            apiKeyStatus = "Cleared Keychain entry"
+                        }
+                    }
+                    if let apiKeyStatus {
+                        Text(apiKeyStatus)
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if state.recipes.isEmpty {
+                    Text("No promoted Reflex Recipes yet. Press ⌘↵ or type “? ” in Search, then press ⌘P to promote.")
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(state.recipes) { recipe in
+                        HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                            Image(systemName: recipe.usesAI ? "sparkles" : "bolt.fill")
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(recipe.usesAI ? Color.purple : Color.accentColor)
+                                .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
+                            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                                HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                                    Text(recipe.name)
+                                        .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                                    if recipe.usesAI {
+                                        Text("AI")
+                                            .font(.system(size: PerglassesTokens.fontMicro, weight: .bold))
+                                            .foregroundStyle(Color.purple)
+                                            .padding(.horizontal, PerglassesTokens.synthesisAIBadgePaddingH)
+                                            .padding(.vertical, PerglassesTokens.synthesisAIBadgePaddingV)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: PerglassesTokens.synthesisAIBadgeCornerRadius, style: .continuous)
+                                                    .fill(Color.purple.opacity(PerglassesTokens.synthesisAIBadgeOpacity))
+                                            )
+                                    }
+                                }
+                                Text("\(recipe.computedTier().badgeTitle) · \(recipe.isApproved ? "SHA-256 Pinned" : "Unapproved")")
+                                    .font(.system(size: PerglassesTokens.fontCaption))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+                            if let hk = recipe.hotkey, let combo = KeyCombo(hk) {
+                                Text(combo.display)
+                                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold).monospacedDigit())
+                                    .padding(.horizontal, PerglassesTokens.launcherSettingsBadgePaddingH)
+                                    .padding(.vertical, PerglassesTokens.launcherSettingsBadgePaddingV)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherSettingsBadgeCornerRadius, style: .continuous)
+                                            .fill(Color.accentColor.opacity(PerglassesTokens.launcherSettingsBadgeOpacity))
+                                    )
+                            }
+                            Button("Copy .md") {
+                                let md = RecipePortability.exportMarkdown(recipe)
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(md, forType: .string)
+                                state.app.launcher.clipboardMonitor?.ignoreCurrentChange()
+                                state.importSummary = "Copied “\(recipe.name)” as .perglasses.md"
+                            }
+                            .controlSize(.small)
+                            Button {
+                                try? state.app.launcher.recipeStore.delete(id: recipe.id)
+                                state.recipes = state.app.launcher.recipeStore.recipes
+                                state.app.reloadDynamicHotkeys()
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Delete recipe \(recipe.name)")
+                        }
+                    }
+                }
+
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button {
+                        showingImportRecipe = true
+                    } label: {
+                        Label("Import Recipe (.perglasses.md / .json)…", systemImage: "square.and.arrow.down")
+                    }
+                    Spacer()
+                }
             }
 
             Section("Unified Clipboard & Snippets Viewer") {
@@ -824,6 +968,18 @@ private struct LauncherSettings: View {
                 existing: item,
                 onListening: { state.app.hotkeyRecording($0) },
                 onSave: { saveAction($0) }
+            )
+        }
+        .sheet(isPresented: $showingImportRecipe) {
+            AdaptiveRecipeImportSheet(
+                existingHotkeys: state.app.allAssignedHotkeys(),
+                installedApps: state.app.launcher.appCatalog.allApps,
+                onApproveAndPin: { pinned in
+                    try? state.app.launcher.recipeStore.save(pinned)
+                    state.recipes = state.app.launcher.recipeStore.recipes
+                    state.app.reloadDynamicHotkeys()
+                    state.importSummary = "Imported & pinned “\(pinned.name)” (SHA-256 verified)."
+                }
             )
         }
     }

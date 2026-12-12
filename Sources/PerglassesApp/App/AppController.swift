@@ -339,6 +339,49 @@ final class AppController {
             }))
         }
         _ = hotkeys.replaceAll(prefix: "window:", bindings: windowBindings)
+
+        // 4. Promoted Reflex Recipes (`recipes/*.json`)
+        var recipeBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
+        for recipe in launcher.recipeStore.recipes where recipe.isApproved {
+            guard let spec = recipe.hotkey, let combo = KeyCombo(spec) else { continue }
+            recipeBindings.append((id: recipe.id, combo: combo, action: { [weak self] in
+                guard let self else { return }
+                let ctx = ContextPacket.captureLive()
+                let token = self.launcher.gestureIssuer.issue(forRecipeID: recipe.id)
+                Task {
+                    do {
+                        let report = try await self.launcher.recipeExecutor.execute(
+                            recipe: recipe,
+                            context: ctx,
+                            token: token
+                        )
+                        log("recipe \(recipe.name): \(report.summary)")
+                    } catch {
+                        log("recipe \(recipe.name) failed: \(error.localizedDescription)")
+                    }
+                }
+            }))
+        }
+        _ = hotkeys.replaceAll(prefix: "recipe:", bindings: recipeBindings)
+    }
+
+    func allAssignedHotkeys() -> Set<String> {
+        var specs: Set<String> = []
+        specs.insert(model.settings.hotkey.lowercased())
+        specs.insert(model.settings.clipboardHotkey.lowercased())
+        for s in launcher.dataStore.snippets {
+            if let hk = s.hotkey { specs.insert(hk.lowercased()) }
+        }
+        for a in launcher.dataStore.actions where a.enabled {
+            if let hk = a.hotkey { specs.insert(hk.lowercased()) }
+        }
+        for (_, hk) in launcher.windowManager.config.shortcuts where !hk.isEmpty {
+            specs.insert(hk.lowercased())
+        }
+        for r in launcher.recipeStore.recipes {
+            if let hk = r.hotkey { specs.insert(hk.lowercased()) }
+        }
+        return specs
     }
 
     func openPicker(named name: String) {

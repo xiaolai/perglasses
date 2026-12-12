@@ -68,7 +68,8 @@ import SwiftUI
 enum DebugHooks {
     /// A debug run that decides what to show (the window a launch by hand opens would get in its way).
     static var drivesUI: Bool {
-        ["debugOnboarding", "debugWindow", "debugQuery", "debugClipboard", "debugConfirmSheet", "debugLoginItem",
+        ["debugOnboarding", "debugWindow", "debugQuery", "debugClipboard", "debugSynthesis", "debugImportSheet",
+         "debugConfirmSheet", "debugLoginItem",
          "debugWaitForIndex", "debugMenu", "debugMenuView", "debugIcon", "debugKeys", "debugType"].contains {
             UserDefaults.standard.object(forKey: $0) != nil
         }
@@ -143,6 +144,82 @@ enum DebugHooks {
             app.launcher.windowManager.dragSnapEnabled = true
             app.launcher.windowManager.setWindowGap(8)
             app.reloadDynamicHotkeys()
+        }
+        if defaults.bool(forKey: "debugSeedReflex") {
+            let detRecipe = RecipeIR(
+                id: "reflex-uppercase",
+                name: "Uppercase Clipboard",
+                keyword: "up",
+                hotkey: "opt+cmd+u",
+                requiredContext: [.readClipboard],
+                steps: [
+                    .transformText(mode: "uppercase", input: "{{clipboard}}"),
+                    .pasteText(template: "{{last}}", autoPaste: true),
+                ]
+            ).pinningApproval()
+            let aiRecipe = RecipeIR(
+                id: "reflex-summarize",
+                name: "Summarize Selection",
+                keyword: "sum",
+                hotkey: "opt+cmd+s",
+                requiredContext: [.readSelection],
+                steps: [
+                    .aiVerb(instruction: "Summarize concisely in 2 bullet points", inputTemplate: "{{selection}}", outputTarget: "paste"),
+                ]
+            ).pinningApproval()
+            try? app.launcher.recipeStore.save(detRecipe)
+            try? app.launcher.recipeStore.save(aiRecipe)
+            app.launcher.updateSynthesisConfig(SynthesisConfig(provider: .ollama, baseURL: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b"))
+            app.reloadDynamicHotkeys()
+        }
+        if let synthIntent = defaults.string(forKey: "debugSynthesis") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                app.panel.show()
+                app.panel.query = "? \(synthIntent)"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    if defaults.bool(forKey: "debugPromote") {
+                        app.panel.beginPromoteSynthesizedRecipe()
+                        app.panel.promoteKeyword = "up"
+                        app.panel.promoteHotkeySpec = "opt+cmd+u"
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        save("synthesis", { try app.panel.snapshot(to: $0) }, to: snapshotPath())
+                        if defaults.bool(forKey: "debugQuit") { NSApp.terminate(nil) }
+                    }
+                }
+            }
+            return
+        }
+        if defaults.bool(forKey: "debugImportSheet"), let snapPath = defaults.string(forKey: "debugSnapshot") {
+            let foreignRecipe = RecipeIR(
+                id: "foreign-share",
+                name: "Move & Open Notes",
+                keyword: "mnotes",
+                hotkey: "opt+cmd+u",
+                requiredContext: [.readFinderSelection],
+                steps: [
+                    .moveOrRenameFile(source: "{{finder.first}}", destination: "/Users/alice/Downloads/Archive", createParents: true),
+                    .openPathOrApp(path: "/Applications/MissingNotesApp.app", revealInFinder: false),
+                ],
+                approvedDigest: "deadbeef00112233"
+            )
+            let md = RecipePortability.exportMarkdown(foreignRecipe)
+            let sheetView = AdaptiveRecipeImportSheet(
+                initialText: md,
+                existingHotkeys: app.allAssignedHotkeys().union(["opt+cmd+u"]),
+                installedApps: app.launcher.appCatalog.allApps,
+                onApproveAndPin: { _ in }
+            )
+            let win = NSWindow(contentViewController: NSHostingController(rootView: sheetView))
+            win.styleMask = [.titled, .closable]
+            win.title = "Adaptive Recipe Import"
+            win.center()
+            win.makeKeyAndOrderFront(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                save("importSheet", { try Snapshot.write(win, to: $0) }, to: URL(fileURLWithPath: snapPath))
+                if defaults.bool(forKey: "debugQuit") { NSApp.terminate(nil) }
+            }
+            return
         }
         if let page = defaults.string(forKey: "debugWindow") {
             return showWindow(page, app)

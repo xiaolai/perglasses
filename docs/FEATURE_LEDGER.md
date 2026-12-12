@@ -7,10 +7,10 @@ Machine-checked single source of truth generated deterministically from [`contra
 
 - **Product / Version:** `Perglasses` `0.2.0` (`com.perglasses.app.macOS`)
 - **XPC Control Mach Service:** `com.perglasses.app.control`
-- **Capabilities Tracked:** `34` (`FEAT-*` across `8` surfaces)
+- **Capabilities Tracked:** `39` (`FEAT-*` across `8` surfaces)
 - **SwiftPM Targets:** `8` source + `4` test
 - **Bidirectional Surface Parity:** CLI `11/11` · MCP `7/7` · XPC ops `9/9` · Settings tabs `7/7`
-- **Surface Cells:** `87` Shipped · `2` Partial · `0` Missing · `183` N/A
+- **Surface Cells:** `95` Shipped · `2` Partial · `0` Missing · `215` N/A
 - **Legacy Guard:** `0` forbidden leaks · `1` allowlisted migration shim
 
 ## Domain 1 — Core Indexing & Hybrid Search
@@ -37,7 +37,17 @@ Machine-checked single source of truth generated deterministically from [`contra
 | `FEAT-LNCH-09` | `M2` | Declarative Hotkey Actions (actions.json) & Alfred Workflow Importer | **Shipped** — `LauncherData.swift` (`LauncherAction`) (+2) | N/A | **Shipped** — `LauncherEditors.swift` (`ActionEditorSheet`) (+1) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-10` | `M2` | Native Window Management (Rectangle Replacement) | **Shipped** — `WindowLayoutEngine.swift` (`WindowLayoutEngine`) (+3) | N/A | **Shipped** — `SettingsWindow.swift` (`Import Rectangle Shortcuts`) (+1) | N/A | N/A | N/A | N/A | N/A |
 
-## Domain 3 — Main Window, Inspector & Settings
+## Domain 3 — AI-Era Reflex & Recipe Engine
+
+| ID | Milestone | Capability | Spotlight Panel | Main Window | Settings & Menu Bar | CLI (`perglasses`) | XPC Broker (`perglasses-control`) | MCP Server (7 Tools) | XAG Deep Search | Packaging, CI & Quality |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `FEAT-RFLX-01` | `M5` | Sub-2ms Context-by-Reference Packet & Conceal-Safe Lazy Resolvers | **Shipped** — `ContextPacket.swift` (`struct ContextPacket`) (+3) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-RFLX-02` | `M5` | Compile-Once SHA-256-Pinned Typed Recipe IR & Shell-Ban Validator | **Shipped** — `RecipeIR.swift` (`struct RecipeIR`) (+2) | N/A | **Shipped** — `SettingsWindow.swift` (`recipeStore`) | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-RFLX-03` | `M5` | Dry-Run Planner, T1 Undo Journal & Unforgeable HumanGestureToken Wall | **Shipped** — `RecipeExecutor.swift` (`class RecipeExecutor`) (+3) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-RFLX-04` | `M5` | Ephemeral System-2 Synthesis (⌘↵ / ?), Offline Compiler & ⌘P Promote to Reflex | **Shipped** — `SynthesisEngine.swift` (`class SynthesisEngine`) (+3) | N/A | **Shipped** — `SettingsWindow.swift` (`SynthesisKeychain`) | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-RFLX-05` | `M5` | Plain-Text Adaptive Recipe Import/Export & 3-Second Local Rebinding | **Shipped** — `RecipePortability.swift` (`enum RecipePortability`) (+1) | N/A | **Shipped** — `SynthesisCardView.swift` (`struct AdaptiveRecipeImportSheet`) | N/A | N/A | N/A | N/A | N/A |
+
+## Domain 4 — Main Window, Inspector & Settings
 
 | ID | Milestone | Capability | Spotlight Panel | Main Window | Settings & Menu Bar | CLI (`perglasses`) | XPC Broker (`perglasses-control`) | MCP Server (7 Tools) | XAG Deep Search | Packaging, CI & Quality |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -46,7 +56,7 @@ Machine-checked single source of truth generated deterministically from [`contra
 | `FEAT-UI-03` | `M1` | Grouped Settings Window (7 Tabs: General, Launcher, Control, Folders, Code, Storage, About) | N/A | N/A | **Shipped** — `SettingsWindow.swift` (`enum SettingsTab`) (+8) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-UI-04` | `M1` | Menu Bar Status Controller & First-Run Onboarding | N/A | N/A | **Shipped** — `StatusMenu.swift` (`StatusMenuController`) (+3) | N/A | N/A | N/A | N/A | N/A |
 
-## Domain 4 — XAG Multi-Hop Deep Search
+## Domain 5 — XAG Multi-Hop Deep Search
 
 | ID | Milestone | Capability | Spotlight Panel | Main Window | Settings & Menu Bar | CLI (`perglasses`) | XPC Broker (`perglasses-control`) | MCP Server (7 Tools) | XAG Deep Search | Packaging, CI & Quality |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -54,7 +64,7 @@ Machine-checked single source of truth generated deterministically from [`contra
 | `FEAT-XAG-02` | `M1.5` | Native ⌘O Deep Search UI, Evidence Chain & Confirmed/Unresolved Pills | **Shipped** — `SearchPanel.swift` (`func openInWindow`) | **Shipped** — `DeepSearch.swift` (`DeepSearchRunner`) (+4) | N/A | N/A | N/A | N/A | **Shipped** — `DeepSearch.swift` (`DeepStreamEvent`) | N/A |
 | `FEAT-XAG-03` | `M1.5` | XAG Multi-Hop Backend Coupling (ask_round4.py --backend perglasses) | N/A | **Shipped** — `DeepSearch.swift` (`"--backend", "perglasses"`) | N/A | **Shipped** — `MCPServer.swift` (`runXAGResearch`) | N/A | **Shipped** — `MCPServer.swift` (`perglasses_research`) | **Shipped** — `DeepSearch.swift` (`"--backend", "perglasses"`) (+1) | **Shipped** — `build.sh` (`Contents/Resources/xag`) (+2) |
 
-## Domain 5 — Safe Computer-Use & XPC Broker
+## Domain 6 — Safe Computer-Use & XPC Broker
 
 | ID | Milestone | Capability | Spotlight Panel | Main Window | Settings & Menu Bar | CLI (`perglasses`) | XPC Broker (`perglasses-control`) | MCP Server (7 Tools) | XAG Deep Search | Packaging, CI & Quality |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -64,21 +74,21 @@ Machine-checked single source of truth generated deterministically from [`contra
 | `FEAT-CTRL-04` | `M2` | SMAppService LaunchAgent Registration & Lifecycle | N/A | N/A | **Shipped** — `ControlClient.swift` (`SMAppService.agent`) | N/A | **Shipped** — `com.perglasses.app.control.plist` (`com.perglasses.app.control`) | N/A | N/A | **Shipped** — `build.sh` (`Contents/Library/LaunchAgents/com.perglasses.app.control.plist`) (+1) |
 | `FEAT-CTRL-05` | `M2` | Safe Control AX Operations (os_overview, app_control, window_manage, ui_snapshot, ui_act Safe) | N/A | N/A | N/A | N/A | **Shipped** — `AXBroker.swift` (`AXBroker`) (+2) | **Shipped** — `MCPServer.swift` (`scroll_to_visible`) | N/A | N/A |
 
-## Domain 6 — Interactive Control
+## Domain 7 — Interactive Control
 
 | ID | Milestone | Capability | Spotlight Panel | Main Window | Settings & Menu Bar | CLI (`perglasses`) | XPC Broker (`perglasses-control`) | MCP Server (7 Tools) | XAG Deep Search | Packaging, CI & Quality |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `FEAT-ICTRL-01` | `M3` | Opt-In Interactive ui_act (press, set_value, menu_invoke), snapshot_id/generation Guard, Focus Barrier & Fuzzy Menu Match | N/A | N/A | **Shipped** — `SettingsWindow.swift` (`ControlGrantMode.interactive`) | N/A | **Shipped** — `AXBroker.swift` (`uiActPress`) (+3) | **Shipped** — `MCPServer.swift` (`menu_invoke`) | N/A | N/A |
 | `FEAT-ICTRL-02` | `M3` | Physical-Takeover Pause Tap, Browser Origin Guard & Anti-Spoof Confirmation Sheet | N/A | N/A | **Shipped** — `PhysicalTakeoverMonitor.swift` (`PhysicalTakeoverMonitor`) (+3) | N/A | **Shipped** — `ControlPolicy.swift` (`ControlConfirmationPolicy`) (+1) | **Shipped** — `MCPServer.swift` (`confirmation_token`) | N/A | N/A |
 
-## Domain 7 — Unified 7-Tool Swift MCP Server
+## Domain 8 — Unified 7-Tool Swift MCP Server
 
 | ID | Milestone | Capability | Spotlight Panel | Main Window | Settings & Menu Bar | CLI (`perglasses`) | XPC Broker (`perglasses-control`) | MCP Server (7 Tools) | XAG Deep Search | Packaging, CI & Quality |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `FEAT-MCP-01` | `M2` | Root-Scoped Knowledge MCP Tools (perglasses_search, perglasses_research) | N/A | N/A | N/A | **Shipped** — `main.swift` (`case "mcp":`) | N/A | **Shipped** — `MCPServer.swift` (`perglasses_search`) (+1) | **Shipped** — `MCPServer.swift` (`runXAGResearch`) | N/A |
 | `FEAT-MCP-02` | `M2` | Code-Signed XPC OS-Control MCP Tools (os_overview, app_control, window_manage, ui_snapshot, ui_act) | N/A | N/A | N/A | **Shipped** — `MCPServer.swift` (`PerglassesMCPServer`) | **Shipped** — `MCPServer.swift` (`forwardToControlXPC`) | **Shipped** — `MCPServer.swift` (`os_overview`) (+4) | N/A | N/A |
 
-## Domain 8 — Packaging, Distribution & Quality Gates
+## Domain 9 — Packaging, Distribution & Quality Gates
 
 | ID | Milestone | Capability | Spotlight Panel | Main Window | Settings & Menu Bar | CLI (`perglasses`) | XPC Broker (`perglasses-control`) | MCP Server (7 Tools) | XAG Deep Search | Packaging, CI & Quality |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

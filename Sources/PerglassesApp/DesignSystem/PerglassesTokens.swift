@@ -538,6 +538,32 @@ nonisolated enum PerglassesTokens {
     static let windowGapMax: Double = 32
     static let windowGapStep: Double = 2
     static let windowShortcutListMaxHeight: CGFloat = 280
+
+    // MARK: Reflex & System-2 Synthesis Card
+    static let synthesisPadding: CGFloat = 16
+    static let synthesisSpacing: CGFloat = 12
+    static let synthesisCompactSpacing: CGFloat = 6
+    static let synthesisPillHorizontalPadding: CGFloat = 8
+    static let synthesisPillVerticalPadding: CGFloat = 3
+    static let synthesisPillCornerRadius: CGFloat = 6
+    static let synthesisPillFillOpacity: Double = 0.08
+    static let synthesisConcealedOpacity: Double = 0.06
+    static let synthesisStepCardPadding: CGFloat = 10
+    static let synthesisStepCardCornerRadius: CGFloat = 8
+    static let synthesisStepCardFillOpacity: Double = 0.045
+    static let synthesisStepIndexSide: CGFloat = 20
+    static let synthesisPromoteBarPadding: CGFloat = 10
+    static let synthesisPromoteBarCornerRadius: CGFloat = 8
+    static let synthesisPromoteBarFillOpacity: Double = 0.07
+    static let synthesisImportMinWidth: CGFloat = 500
+    static let synthesisImportIdealWidth: CGFloat = 540
+    static let synthesisImportMinHeight: CGFloat = 420
+    static let synthesisImportIdealHeight: CGFloat = 480
+    static let synthesisImportEditorHeight: CGFloat = 110
+    static let synthesisAIBadgePaddingH: CGFloat = 5
+    static let synthesisAIBadgePaddingV: CGFloat = 2
+    static let synthesisAIBadgeCornerRadius: CGFloat = 4
+    static let synthesisAIBadgeOpacity: Double = 0.14
 }
 
 typealias SearchTokens = PerglassesTokens

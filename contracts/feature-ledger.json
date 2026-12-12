@@ -693,6 +693,175 @@
       }
     },
     {
+      "id": "FEAT-RFLX-01",
+      "domain": "AI-Era Reflex & Recipe Engine",
+      "milestone": "M5",
+      "name": "Sub-2ms Context-by-Reference Packet & Conceal-Safe Lazy Resolvers",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/ReflexKernelTests.swift", "symbol": "contextConcealSafetyAndStaleHandleGuard" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/ContextPacket.swift", "symbol": "struct ContextPacket" },
+            { "file": "Sources/PerglassesLauncher/ContextPacket.swift", "symbol": "protocol ContextResolver" },
+            { "file": "Sources/PerglassesApp/Launcher/RecipeHostBridge.swift", "symbol": "LiveContextResolver" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "captureLive" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Context-by-Reference snapshots belong to the floating Spotlight Reflex panel." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Conceal-safe context capture is automatic and requires no settings toggle." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Human GUI desktop context snapshotter." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Context-by-Reference capture runs in-memory in Perglasses.app without XPC calls." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Human-only Reflex/Recipe engine is intentionally isolated at compile time and runtime from MCPServer." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop passage retrieval." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Pure Swift module in PerglassesLauncher." }
+      }
+    },
+    {
+      "id": "FEAT-RFLX-02",
+      "domain": "AI-Era Reflex & Recipe Engine",
+      "milestone": "M5",
+      "name": "Compile-Once SHA-256-Pinned Typed Recipe IR & Shell-Ban Validator",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/ReflexKernelTests.swift", "symbol": "sha256DigestPinningAndTamperRejection" },
+        { "file": "Tests/PerglassesLauncherTests/ReflexKernelTests.swift", "symbol": "shellInjectionBanValidator" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/RecipeIR.swift", "symbol": "struct RecipeIR" },
+            { "file": "Sources/PerglassesLauncher/RecipeIR.swift", "symbol": "enum RecipeValidator" },
+            { "file": "Sources/PerglassesLauncher/RecipeIR.swift", "symbol": "class RecipeStore" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Promoted Reflex recipes execute in the System-1 Spotlight panel and via global hotkeys." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "recipeStore" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only Reflex recipe store." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Recipe IR validation runs in-process inside PerglassesLauncher." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Human-only Reflex/Recipe engine is intentionally isolated at compile time and runtime from MCPServer." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop passage retrieval." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Synced recipes/*.json inside launcherSyncDirectory." }
+      }
+    },
+    {
+      "id": "FEAT-RFLX-03",
+      "domain": "AI-Era Reflex & Recipe Engine",
+      "milestone": "M5",
+      "name": "Dry-Run Planner, T1 Undo Journal & Unforgeable HumanGestureToken Wall",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/ReflexKernelTests.swift", "symbol": "t1UndoJournalRestoresMovedFileAndProtectsInterveningEdits" },
+        { "file": "Tests/PerglassesLauncherTests/ReflexKernelTests.swift", "symbol": "mcpIsolationCompileTimeAndRuntimeWall" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/RecipeExecutor.swift", "symbol": "class RecipeExecutor" },
+            { "file": "Sources/PerglassesLauncher/RecipeExecutor.swift", "symbol": "struct HumanGestureToken" },
+            { "file": "Sources/PerglassesLauncher/RecipeExecutor.swift", "symbol": "class RecipeUndoJournal" },
+            { "file": "Sources/PerglassesApp/Launcher/RecipeHostBridge.swift", "symbol": "class RecipeHostBridge" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Recipe dry-run and undo run in the Spotlight panel." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "HumanGestureToken and undo journal are enforced automatically." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only desktop execution engine." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "T3 interactive steps gate through ControlClient without exposing RecipeExecutor to XPC." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Human-only Reflex/Recipe engine is intentionally isolated at compile time and runtime from MCPServer." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop passage retrieval." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Persists recipe-undo.json with 0600 permissions." }
+      }
+    },
+    {
+      "id": "FEAT-RFLX-04",
+      "domain": "AI-Era Reflex & Recipe Engine",
+      "milestone": "M5",
+      "name": "Ephemeral System-2 Synthesis (⌘↵ / ?), Offline Compiler & ⌘P Promote to Reflex",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/ReflexKernelTests.swift", "symbol": "offlineSynthesisCompilerHandlesCoreIntents" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/SynthesisEngine.swift", "symbol": "class SynthesisEngine" },
+            { "file": "Sources/PerglassesLauncher/SynthesisEngine.swift", "symbol": "enum OfflineIntentCompiler" },
+            { "file": "Sources/PerglassesApp/Search/SynthesisCardView.swift", "symbol": "struct SynthesisCardView" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "commitPromoteSynthesizedRecipe" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Ephemeral System-2 synthesis lives strictly in the Spotlight panel with zero chat history." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "SynthesisKeychain" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Human GUI synthesis lane." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Synthesis runs in-app without XPC involvement." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Human-only Reflex/Recipe engine is intentionally isolated at compile time and runtime from MCPServer." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop passage retrieval." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "API keys stored strictly in macOS Keychain." }
+      }
+    },
+    {
+      "id": "FEAT-RFLX-05",
+      "domain": "AI-Era Reflex & Recipe Engine",
+      "milestone": "M5",
+      "name": "Plain-Text Adaptive Recipe Import/Export & 3-Second Local Rebinding",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/ReflexKernelTests.swift", "symbol": "adaptivePortabilityRebindsPathsAppsHotkeysAndStripsApproval" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/RecipePortability.swift", "symbol": "enum RecipePortability" },
+            { "file": "Sources/PerglassesLauncher/RecipePortability.swift", "symbol": "struct AdaptationDiff" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Adaptive recipe import/export lives in Settings -> Launcher." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Search/SynthesisCardView.swift", "symbol": "struct AdaptiveRecipeImportSheet" }
+          ]
+        },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Human GUI adaptive import/export." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Never auto-widens T2/T3 XPC grants on import." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Human-only Reflex/Recipe engine is intentionally isolated at compile time and runtime from MCPServer." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop passage retrieval." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Plain-text .perglasses.md and .json format." }
+      }
+    },
+    {
       "id": "FEAT-UI-01",
       "domain": "Main Window, Inspector & Settings",
       "milestone": "M1",

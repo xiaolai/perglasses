@@ -115,6 +115,7 @@ enum PanelEntry: Identifiable, Equatable {
     case allSnippets(count: Int)
     case clipboard(ClipboardItem)
     case snippet(SnippetItem)
+    case recipe(RecipeIR)
     case symbol(SymbolItem)
     case action(LauncherAction, argument: String)
     case windowAction(WindowAction)
@@ -133,6 +134,7 @@ enum PanelEntry: Identifiable, Equatable {
         case .allSnippets: return "all-snippets"
         case let .clipboard(item): return "clip:\(item.id)"
         case let .snippet(item): return "snip:\(item.id)"
+        case let .recipe(item): return "recipe:\(item.id)"
         case let .symbol(item): return "sym:\(item.id)"
         case let .action(item, arg): return "act:\(item.id):\(arg)"
         case let .windowAction(act): return "win:\(act.rawValue)"
@@ -153,6 +155,7 @@ enum PanelEntry: Identifiable, Equatable {
         case .allSnippets: "Clipboard & Snippets"
         case .clipboard: "Clipboard History"
         case .snippet: "Snippets"
+        case .recipe: "Reflex Recipes"
         case .symbol: "Symbols & IPA"
         case .action: "Actions"
         case .windowAction: "Window Management"
@@ -173,6 +176,7 @@ enum PanelEntry: Identifiable, Equatable {
         case .allSnippets: "All Snippets"
         case let .clipboard(item): item.previewTitle
         case let .snippet(item): item.name
+        case let .recipe(item): item.name
         case let .symbol(item): "\(item.glyph)  \(item.name)"
         case let .action(item, arg): arg.isEmpty ? item.title : "\(item.title): \(arg)"
         case let .windowAction(act): act.title
@@ -205,6 +209,11 @@ enum PanelEntry: Identifiable, Equatable {
                 return "\(base) · \(combo.display)"
             }
             return base
+        case let .recipe(item):
+            var parts = [item.computedTier().badgeTitle, "\(item.steps.count) step\(item.steps.count == 1 ? "" : "s")"]
+            if let kw = item.keyword, !kw.isEmpty { parts.append(kw) }
+            if let hk = item.hotkey, let combo = KeyCombo(hk) { parts.append(combo.display) }
+            return parts.joined(separator: " · ")
         case let .symbol(item): return "\(item.category) · \(item.keywords.prefix(3).joined(separator: ", "))"
         case let .action(item, _):
             var parts = [item.action.title]
@@ -234,6 +243,7 @@ enum PanelEntry: Identifiable, Equatable {
             case .image: "photo.on.rectangle"
             }
         case .snippet: "text.badge.plus"
+        case let .recipe(item): item.usesAI ? "sparkles" : "bolt.fill"
         case .symbol: "character.book.closed"
         case let .action(item, _): item.action.symbol
         case let .windowAction(act): act.symbol
