@@ -285,10 +285,24 @@ struct SearchPanelView: View {
                 }
                 Spacer(minLength: 0)
             } else {
-                Text(statusText)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                HStack(spacing: PerglassesTokens.launcherStatusPillSpacing) {
+                    Text(statusText)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if controller.mode == .unified,
+                       !controller.isCode,
+                       controller.quickBrowseMode == nil || controller.quickBrowseMode == .files,
+                       let pct = controller.model.sustainedIndexingPercent {
+                        Text(verbatim: "·")
+                            .foregroundStyle(.tertiary)
+                        Text(L10n.fmt("Indexing %lld%%", pct))
+                            .font(.system(size: PerglassesTokens.fontCaption).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .help(controller.model.statusLine)
+                    }
+                }
                 Spacer(minLength: PerglassesTokens.panelEmptySpacing)
                 Text(keysText)
                     .foregroundStyle(.tertiary)
@@ -431,8 +445,8 @@ struct SearchPanelView: View {
         case .codeHint, .codeOff:
             return controller.phase == .codeOff ? L10n.tr("Code search is off") : L10n.tr("Searching your code")
         case .meaning, .empty:
-            if controller.isCode, let indexing = controller.model.status.code.indexing, indexing.total > 0 {
-                return L10n.fmt("Still reading code (%lld%%)", Int(Double(indexing.done) / Double(indexing.total) * 100))
+            if controller.isCode, let pct = controller.model.sustainedCodeIndexingPercent {
+                return L10n.fmt("Still reading code (%lld%%)", pct)
             }
             let count = controller.allEntries.count
             let weaker = controller.results.weaker.count

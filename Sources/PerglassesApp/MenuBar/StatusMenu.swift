@@ -100,9 +100,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     var onChooseFolders: () -> Void = {}
     var onPauseChanged: (Bool) -> Void = { _ in }
     var onCheckForUpdates: (() -> Void)?
-    private var shownProgress: Double?
-    private var shownPaused = false
-    private var shownUpdate = false
+    private var shownIconState: TrayIconState?
+    private var shownStatusSummary: String?
 
     init(model: AppModel, control: ControlClient) {
         self.model = model
@@ -116,9 +115,9 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
 
     private func observeModel() {
         withObservationTracking {
-            _ = model.status
-            _ = model.progress
+            _ = model.status.paused
             _ = model.updateAvailable
+            _ = model.calmStatusLine
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.refreshButton()
@@ -129,16 +128,17 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
 
     private func refreshButton() {
         guard let button = statusItem.button else { return }
-        let progress = model.progress.map { ($0 * 50).rounded() / 50 }   // redraw in 2% steps, not every file
-        let paused = model.status.paused, update = model.updateAvailable != nil
-        if progress != shownProgress || paused != shownPaused || update != shownUpdate || button.image == nil {
-            button.image = StatusIcon.image(progress: progress, paused: paused, update: update)
-            shownProgress = progress
-            shownPaused = paused
-            shownUpdate = update
+        let iconState = TrayIconState(paused: model.status.paused, hasUpdate: model.updateAvailable != nil)
+        if iconState != shownIconState || button.image == nil {
+            button.image = StatusIcon.image(progress: nil, paused: iconState.paused, update: iconState.hasUpdate)
+            shownIconState = iconState
         }
-        button.toolTip = "Perglasses — \(model.statusLine)"
-        button.setAccessibilityLabel("Perglasses, \(model.statusLine)")
+        let summary = model.calmStatusLine
+        if summary != shownStatusSummary {
+            shownStatusSummary = summary
+            button.toolTip = "Perglasses — \(summary)"
+            button.setAccessibilityLabel("Perglasses, \(summary)")
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

@@ -663,7 +663,21 @@ nonisolated final class Engine: @unchecked Sendable {
             applyCounts(event)
             if let leftOut = event["left_out"] as? [String: [String: Int]] { update { $0.leftOut = leftOut } }
             update { if case .syncing = $0.activity { $0.activity = .idle } }
-            if int("new") > 0 { update { $0.activity = .indexing(done: 0, total: int("new")) } }
+            let newCount = int("new")
+            if newCount > 0 {
+                update {
+                    let current: (Int?, Int?) = switch $0.activity {
+                    case .indexing(let done, let total): (done, total)
+                    default: (nil, nil)
+                    }
+                    let merged = IndexingProgressGate.mergeSyncProgress(
+                        currentDone: current.0,
+                        currentTotal: current.1,
+                        newCount: newCount
+                    )
+                    $0.activity = .indexing(done: merged.done, total: merged.total)
+                }
+            }
             log("sync: \(int("added")) new · \(int("changed")) changed · \(int("moved")) moved · "
                 + "\(int("removed")) removed · \(int("unchanged")) unchanged in \(int("ms")) ms")
         case "file":
@@ -729,7 +743,17 @@ nonisolated final class Engine: @unchecked Sendable {
         case "sync":
             applyCounts(event)
             // New code is read right away only when the main index has nothing waiting; else it waits its turn.
-            if int("new") > 0, int("pending") == 0 { update { $0.code.indexing = .init(done: 0, total: int("new")) } }
+            let newCount = int("new")
+            if newCount > 0, int("pending") == 0 {
+                update {
+                    let merged = IndexingProgressGate.mergeSyncProgress(
+                        currentDone: $0.code.indexing?.done,
+                        currentTotal: $0.code.indexing?.total,
+                        newCount: newCount
+                    )
+                    $0.code.indexing = .init(done: merged.done, total: merged.total)
+                }
+            }
             log("code sync: \(int("added")) new · \(int("changed")) changed · \(int("moved")) moved · "
                 + "\(int("removed")) removed · \(int("unchanged")) unchanged in \(int("ms")) ms")
         case "file":

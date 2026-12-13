@@ -545,11 +545,11 @@ struct SearchWindowView: View {
 
     private var statusBar: some View {
         HStack(spacing: PerglassesTokens.statusBarSpacing) {
-            if let progress = model.progress {
+            if let progress = model.calmProgress {
                 ProgressView(value: progress).progressViewStyle(.circular).controlSize(.mini)
             }
             // What's indexed: a click shows the folders and their progress.
-            Button(model.statusLine) { app.showSettings(.indexing) }
+            Button(model.calmStatusLine) { app.showSettings(.indexing) }
                 .buttonStyle(.plain)
                 .lineLimit(1)
                 .help(L10n.tr("Folders and indexing"))

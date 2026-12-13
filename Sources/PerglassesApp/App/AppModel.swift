@@ -1,10 +1,13 @@
 import AppKit
 import Observation
+import PerglassesCore
 
 /// State the menubar, the panel and the windows share. Engine updates arrive on the main thread.
 @Observable
 final class AppModel {
-    var status = EngineStatus()
+    var status = EngineStatus() {
+        didSet { evaluateIndexingGates() }
+    }
     var settings: AppSettings
     var hotkey: KeyCombo?
     var clipboardHotkey: KeyCombo?
@@ -12,9 +15,69 @@ final class AppModel {
     /// A newer Perglasses the daily check found ("0.6.1"), until you open it (`Updates`).
     var updateAvailable: String?
 
+    /// Calm, debounced indexing percentages (`1...99`) emitted only for sustained bulk indexing (`>= 10` files, `>= 2.5s`).
+    private(set) var sustainedIndexingPercent: Int?
+    private(set) var sustainedCodeIndexingPercent: Int?
+    /// Dev/snapshot-only override for `-debugSustainedIndexing <1..99>`.
+    var debugSustainedIndexingPercent: Int? {
+        didSet { evaluateIndexingGates() }
+    }
+
+    @ObservationIgnored private var mainIndexingGate = IndexingProgressGate()
+    @ObservationIgnored private var codeIndexingGate = IndexingProgressGate()
+    @ObservationIgnored private var gateTimerTask: Task<Void, Never>?
+
     init(settings: AppSettings, download: ModelDownload) {
         self.settings = settings
         self.download = download
+    }
+
+    private var mainIndexingSample: IndexingSample {
+        switch status.activity {
+        case .indexing(let done, let total) where total > 0:
+            return IndexingSample(active: true, done: done, total: total)
+        case .finishing(let done, let total, _) where total > 0:
+            return IndexingSample(active: true, done: done, total: total)
+        default:
+            return .idle
+        }
+    }
+
+    private var codeIndexingSample: IndexingSample {
+        if let code = status.code.indexing, code.total > 0 {
+            return IndexingSample(active: true, done: code.done, total: code.total)
+        }
+        return .idle
+    }
+
+    func evaluateIndexingGates(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        let mainPct = mainIndexingGate.update(mainIndexingSample, now: now)
+        let codePct = codeIndexingGate.update(codeIndexingSample, now: now)
+        let resolvedMain = debugSustainedIndexingPercent ?? mainPct
+        if sustainedIndexingPercent != resolvedMain {
+            sustainedIndexingPercent = resolvedMain
+        }
+        if sustainedCodeIndexingPercent != codePct {
+            sustainedCodeIndexingPercent = codePct
+        }
+        scheduleGateTimerIfNeeded()
+    }
+
+    private func scheduleGateTimerIfNeeded() {
+        gateTimerTask?.cancel()
+        gateTimerTask = nil
+        let delays = [mainIndexingGate.nextEvaluationDelay, codeIndexingGate.nextEvaluationDelay].compactMap { $0 }
+        guard let nextDelay = delays.min(), nextDelay > 0 else { return }
+        let sleepSeconds = max(0.05, nextDelay)
+        gateTimerTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(sleepSeconds))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self?.evaluateIndexingGates()
+        }
     }
 
     var hasFolders: Bool { !settings.roots.isEmpty }
@@ -129,13 +192,82 @@ final class AppModel {
         return indexed + waiting
     }
 
-    /// A few words for the search bar while results may be incomplete: "Indexing 42%", "Downloading model · 42%".
+    /// Calm 0…1 progress for persistent surfaces (SearchWindow status bar): model download or sustained bulk indexing only.
+    var calmProgress: Double? {
+        if download.isActive { return download.fraction }
+        guard hasFolders || debugSustainedIndexingPercent != nil else { return nil }
+        if let pct = sustainedIndexingPercent { return Double(pct) / 100.0 }
+        if let pct = sustainedCodeIndexingPercent { return Double(pct) / 100.0 }
+        return nil
+    }
+
+    /// Calm single-line status for tray tooltip and SearchWindow status bar: hides transient micro-sync bursts.
+    var calmStatusLine: String {
+        let status = self.status
+        if let pct = debugSustainedIndexingPercent {
+            return L10n.fmt("Indexing %lld%%", pct)
+        }
+        guard hasFolders else { return L10n.tr("No folders chosen yet") }
+        switch status.activity {
+        case .starting: return L10n.tr("Starting…")
+        case .failed(let problem): return "⚠︎ \(problem)"
+        default: break
+        }
+        if let line = downloadLine { return line }
+        if let pct = sustainedIndexingPercent {
+            if debugSustainedIndexingPercent != nil {
+                return L10n.fmt("Indexing %lld%%", pct)
+            }
+            switch status.activity {
+            case .indexing(let done, let total) where total > 0:
+                return L10n.fmt("Indexing %lld%% · %@ of %@", pct, done.formatted(), total.formatted())
+            case .finishing(_, _, let files):
+                if files == 1 {
+                    return L10n.fmt("Reading the rest of 1 long file · %lld%%", pct)
+                } else if files > 1 {
+                    return L10n.fmt("Reading the rest of %@ long files · %lld%%", files.formatted(), pct)
+                }
+                return L10n.fmt("Reading the rest of long files · %lld%%", pct)
+            default:
+                return L10n.fmt("Indexing %lld%%", pct)
+            }
+        }
+        if let codePct = sustainedCodeIndexingPercent {
+            if let code = status.code.indexing, code.total > 0 {
+                return L10n.fmt("Indexing code %lld%% · %@ of %@", codePct, code.done.formatted(), code.total.formatted())
+            }
+            return L10n.fmt("Indexing %lld%%", codePct)
+        }
+        let waiting = status.pending == 1
+            ? L10n.tr("1 file waiting")
+            : L10n.fmt("%@ files waiting", status.pending.formatted())
+        if status.pending > 0, status.paused { return L10n.fmt("Paused · %@", waiting) }
+        if let until = status.heldUntil, !status.paused {
+            let when = L10n.fmt("indexing from %@", until.formatted(date: .omitted, time: .shortened))
+            if status.pending > 0 { return "\(waiting) · \(when)" }
+            let indexed = status.searchable == 1
+                ? L10n.tr("1 file indexed")
+                : L10n.fmt("%@ files indexed", status.searchable.formatted())
+            return "\(indexed) · \(when)"
+        }
+        if status.pending > 0, let reason = status.waitingFor { return "\(waiting) · \(reason)" }
+        if status.pending >= IndexingProgressGate.bulkMinFiles { return L10n.fmt("%@ to be indexed", waiting) }
+        if status.unfinished > 0 {
+            let rest = status.unfinished == 1
+                ? L10n.tr("1 long file to finish")
+                : L10n.fmt("%@ long files to finish", status.unfinished.formatted())
+            if status.paused { return L10n.fmt("Paused · %@", rest) }
+            if let reason = status.waitingFor { return "\(rest) · \(reason)" }
+        }
+        let indexed = status.searchable == 1
+            ? L10n.tr("1 file indexed")
+            : L10n.fmt("%@ files indexed", status.searchable.formatted())
+        return status.paused ? L10n.fmt("%@ · paused", indexed) : indexed
+    }
+
+    /// A few words for the search bar only while the model is downloading; background indexing never flashes in the input.
     var activityBadge: String? {
         if download.isActive { return L10n.fmt("Downloading model · %lld%%", Int(download.fraction * 100)) }
-        if case .indexing(let done, let total) = status.activity, total > 0 {
-            return L10n.fmt("Indexing %lld%%", Int(Double(done) / Double(total) * 100))
-        }
-        if status.paused, status.pending > 0 { return L10n.tr("Indexing paused") }
         return nil
     }
 
@@ -151,10 +283,14 @@ final class AppModel {
     /// Why results may be incomplete right now, or nil.
     var resultsCaveat: String? {
         if let meaningUnavailable { return meaningUnavailable }
-        if case .indexing(let done, let total) = status.activity, total > 0 {
-            return L10n.fmt("Still indexing (%lld%%): some files aren't in yet", Int(Double(done) / Double(total) * 100))
+        if let pct = sustainedIndexingPercent {
+            return L10n.fmt("Still indexing (%lld%%): some files aren't in yet", pct)
         }
-        if status.pending > 0 {
+        if status.pending > 0,
+           status.pending >= IndexingProgressGate.bulkMinFiles
+               || status.paused
+               || status.heldUntil != nil
+               || status.waitingFor != nil {
             return status.pending == 1
                 ? L10n.tr("1 file isn't indexed yet")
                 : L10n.fmt("%@ files aren't indexed yet", status.pending.formatted())

@@ -64,6 +64,7 @@ import SwiftUI
 ///                             …), continue through it (the download starts, the folders apply), wait for the model
 ///                             and the first index, then search for -debugQuery in the panel (<snapshot>-N-panel.png)
 ///     -debugSearchCode YES    on onboarding's code step (or -debugWindow onboarding:code), turn code search on
+///     -debugSustainedIndexing <1..99>  snapshot-only override to exercise sustained indexing footer & status bar
 ///     -codeLocations a:b      the folders offered for code search (dev runs offer none without it)
 enum DebugHooks {
     /// A debug run that decides what to show (the window a launch by hand opens would get in its way).
@@ -89,6 +90,13 @@ enum DebugHooks {
             return runOnboarding(app)
         }
         let isSnapshotRun = defaults.string(forKey: "debugSnapshot") != nil || defaults.string(forKey: "debugMenuView") != nil
+        if isSnapshotRun, defaults.object(forKey: "debugSustainedIndexing") != nil {
+            let raw = defaults.integer(forKey: "debugSustainedIndexing")
+            app.model.debugSustainedIndexingPercent = min(
+                IndexingProgressGate.maxDisplayPercent,
+                max(IndexingProgressGate.minDisplayPercent, raw)
+            )
+        }
         if let handoffMode = defaults.string(forKey: "debugHandoffStatus"), isSnapshotRun {
             switch handoffMode.lowercased() {
             case "available":
