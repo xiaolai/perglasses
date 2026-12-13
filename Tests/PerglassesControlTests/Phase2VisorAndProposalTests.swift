@@ -103,12 +103,17 @@ struct Phase2VisorAndProposalTests {
         )
 
         let data = try JSONEncoder().encode(snapshot)
+        let rawJSONString = try #require(String(data: data, encoding: .utf8))
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(json["read_only"] as? Bool == true)
         #expect(json["approval_authority"] as? String == "native:Perglasses.app+ctrl+opt+cmd+period")
         #expect((json["active_leases"] as? [Any])?.count == 1)
         #expect((json["recent_receipts"] as? [Any])?.count == 1)
         #expect((json["pending_proposals"] as? [Any])?.count == 1)
+        // Forge R2 P0: Read-only Visor snapshots MUST NEVER disclose raw bearer grant_id tokens!
+        #expect(!rawJSONString.contains(grant.grantID))
+        #expect(snapshot.activeLeases.first?.grantID.hasPrefix("grant:") == true)
+        #expect(snapshot.recentReceipts.first?.grantID?.hasPrefix("grant:") == true)
     }
 
     @Test("Kill-Switch SLA: single global revoke revokes 20 active agent principals + ForegroundControlLease in < 50ms")

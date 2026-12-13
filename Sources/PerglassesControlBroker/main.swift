@@ -53,7 +53,8 @@ final class ControlXPCPeer: NSObject, PerglassesControlXPCProtocol, @unchecked S
     }
 
     func statusJSON(_ reply: @escaping (String) -> Void) {
-        reply(broker.statusJSON())
+        // NEVER disclose raw bearer `grant_id` tokens to non-human-UI XPC peers!
+        reply(broker.statusJSON(includeBearerGrantIDs: isHumanUI))
     }
 
     func setSheetOpen(_ open: Bool, reply: @escaping (String) -> Void) {
@@ -91,12 +92,13 @@ final class ControlXPCPeer: NSObject, PerglassesControlXPCProtocol, @unchecked S
         reply(broker.approveActionOnce(grantID: grantID, fingerprint: fingerprint))
     }
 
-    func reconcileReceiptJSON(_ idempotencyKey: String, principalID: String, runID: String, grantID: String, reply: @escaping (String) -> Void) {
+    func reconcileReceiptJSON(_ idempotencyKey: String, principalID: String, runID: String, grantID: String, requestFingerprint: String, reply: @escaping (String) -> Void) {
         reply(broker.reconcileReceipt(
             idempotencyKey: idempotencyKey,
             principalID: principalID,
             runID: runID,
             grantID: grantID,
+            requestFingerprint: requestFingerprint,
             authenticatedPeerPID: peerPID
         ))
     }

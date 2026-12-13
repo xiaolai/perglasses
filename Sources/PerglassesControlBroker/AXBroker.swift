@@ -78,6 +78,7 @@ final class AXBroker: @unchecked Sendable {
         principalID: String,
         runID: String = ControlGrant.defaultRunID,
         grantID: String = "",
+        requestFingerprint: String = "",
         authenticatedPeerPID: Int32 = 0
     ) -> String {
         let normalizedPrincipal = principalID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -86,7 +87,7 @@ final class AXBroker: @unchecked Sendable {
         let normalizedRun = runID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? ControlGrant.defaultRunID
             : runID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedGrant = grantID.trimmingCharacters(in: .whitespacesAndNewlines)
+        var normalizedGrant = grantID.trimmingCharacters(in: .whitespacesAndNewlines)
         // Non-human principals MUST supply their capability `grantID` to reconcile receipts.
         if normalizedPrincipal != ControlGrant.defaultPrincipalID && normalizedGrant.isEmpty {
             return encodeCodable(ControlReceiptReconciliation(
@@ -96,12 +97,18 @@ final class AXBroker: @unchecked Sendable {
                 idempotency_key: idempotencyKey
             ))
         }
+        // Grantless legacy `human:local` calls resolve against the active local human grant ID.
+        if normalizedPrincipal == ControlGrant.defaultPrincipalID && normalizedGrant.isEmpty,
+           let localGrant = sessions.grant(forPrincipalID: ControlGrant.defaultPrincipalID, runID: normalizedRun) {
+            normalizedGrant = localGrant.grantID
+        }
         let rec = idempotency.reconcile(
             principalID: normalizedPrincipal,
             runID: normalizedRun,
             grantID: normalizedGrant,
             peerPID: authenticatedPeerPID,
-            idempotencyKey: idempotencyKey
+            idempotencyKey: idempotencyKey,
+            requestFingerprint: requestFingerprint
         )
         return encodeCodable(rec)
     }
@@ -180,7 +187,7 @@ final class AXBroker: @unchecked Sendable {
         }
     }
 
-    func statusJSON() -> String {
+    func statusJSON(includeBearerGrantIDs: Bool = false) -> String {
         let tcc = AXIsProcessTrusted()
         let secure = IsSecureEventInputEnabled()
         let locked = lock.withLock { isScreenLocked }
@@ -214,8 +221,9 @@ final class AXBroker: @unchecked Sendable {
         }
         let allGrants = sessions.activeGrants
         let leases: [[String: Any]] = allGrants.map { g in
+            let exposedGrantID = includeBearerGrantIDs ? g.grantID : VisorGrantLease.redactedGrantID(g.grantID)
             var row: [String: Any] = [
-                "grant_id": g.grantID,
+                "grant_id": exposedGrantID,
                 "principal_id": g.principalID,
                 "run_id": g.runID,
                 "bundle_id": g.bundleID,
@@ -229,8 +237,9 @@ final class AXBroker: @unchecked Sendable {
         }
         payload["active_leases"] = leases
         if let grant {
+            let exposedGrantID = includeBearerGrantIDs ? grant.grantID : VisorGrantLease.redactedGrantID(grant.grantID)
             payload["grant"] = [
-                "grant_id": grant.grantID,
+                "grant_id": exposedGrantID,
                 "principal_id": grant.principalID,
                 "run_id": grant.runID,
                 "bundle_id": grant.bundleID,
@@ -700,6 +709,10 @@ final class AXBroker: @unchecked Sendable {
             if let pVal = AXValueCreate(.cgPoint, &pt) {
                 let err = AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, pVal)
                 if err != .success { return encodeError(.outcomeUnknown) }
+            }
+            // Re-verify grant is still active before issuing the second AX write in tile.
+            guard canMutate(grantID: grant.grantID) else {
+                return encodeError(.noActiveGrant)
             }
             if let sVal = AXValueCreate(.cgSize, &sz) {
                 let err = AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sVal)

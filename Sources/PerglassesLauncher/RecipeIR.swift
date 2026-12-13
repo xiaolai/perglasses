@@ -42,7 +42,12 @@ public enum RecipeStep: Codable, Equatable, Sendable {
         switch self {
         case .dictionaryLookup, .searchIndex, .transformText, .notify:
             return .t0ReadOnly
-        case .pasteText, .openPathOrApp, .openURL, .moveOrRenameFile, .windowAction:
+        case .pasteText, .openPathOrApp, .moveOrRenameFile, .windowAction:
+            return .t1ReversibleLocal
+        case let .openURL(template):
+            if template.contains("{{clipboard}}") || template.contains("{{selection}}") || template.contains("{{finder") {
+                return .t2DestructiveOrExternal
+            }
             return .t1ReversibleLocal
         case .aiVerb, .runSignedScript:
             return .t2DestructiveOrExternal

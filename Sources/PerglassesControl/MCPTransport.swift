@@ -4,7 +4,13 @@ import Foundation
 /// Production uses code-signed `NSXPCConnection`; adversarial tests inject controlled timeout/delay mocks.
 public protocol ControlTransportProtocol: Sendable {
     func executeControlJSON(_ requestJSON: String) async throws -> String
-    func reconcileReceiptJSON(idempotencyKey: String, principalID: String, runID: String, grantID: String) async throws -> String
+    func reconcileReceiptJSON(
+        idempotencyKey: String,
+        principalID: String,
+        runID: String,
+        grantID: String,
+        requestFingerprint: String
+    ) async throws -> String
 }
 
 /// Errors thrown by `ControlTransportProtocol` implementations.
@@ -88,6 +94,8 @@ public final class ReconcilingControlClient: @unchecked Sendable {
             perglasses_pid: request.perglasses_pid
         )
 
+        let requestFingerprint = normalizedReq.canonicalRequestFingerprint(resolvedBundleID: request.bundle_id ?? "")
+
         // If this idempotency key previously timed out locally, reconcile BEFORE re-dispatching.
         if let key = idempotencyKey {
             let composite = "\(principalID)::\(runID)::\(grantID)::\(key)"
@@ -97,8 +105,18 @@ public final class ReconcilingControlClient: @unchecked Sendable {
                 principalID: principalID,
                 runID: runID,
                 grantID: grantID,
+                requestFingerprint: requestFingerprint,
                 timeout: reconcileAttemptTimeoutSeconds
             ) {
+                if reconciled.status == "conflict" {
+                    let payload = Self.encodeJSON([
+                        "ok": false,
+                        "error_code": ControlErrorCode.idempotencyConflict.rawValue,
+                        "idempotency_key": key,
+                        "reconciled": true,
+                    ])
+                    return (payload, true)
+                }
                 if reconciled.status == "completed", let reply = reconciled.reply_json {
                     _ = lock.withLock { uncertainKeys.remove(composite) }
                     return (reply, Self.isErrorJSON(reply))
@@ -139,7 +157,8 @@ public final class ReconcilingControlClient: @unchecked Sendable {
                     idempotencyKey: key,
                     principalID: principalID,
                     runID: runID,
-                    grantID: grantID
+                    grantID: grantID,
+                    requestFingerprint: requestFingerprint
                 )
             }
             return (Self.encodeJSON(["ok": false, "error_code": ControlErrorCode.timeout.rawValue]), true)
@@ -231,7 +250,8 @@ public final class ReconcilingControlClient: @unchecked Sendable {
         idempotencyKey: String,
         principalID: String,
         runID: String,
-        grantID: String
+        grantID: String,
+        requestFingerprint: String
     ) async -> (String, Bool) {
         let composite = "\(principalID)::\(runID)::\(grantID)::\(idempotencyKey)"
         let deadline = Date().addingTimeInterval(reconcileTotalDeadlineSeconds)
@@ -249,9 +269,19 @@ public final class ReconcilingControlClient: @unchecked Sendable {
                 principalID: principalID,
                 runID: runID,
                 grantID: grantID,
+                requestFingerprint: requestFingerprint,
                 timeout: attemptTimeout
             ) {
                 lastStatus = rec.status
+                if rec.status == "conflict" {
+                    let payload = Self.encodeJSON([
+                        "ok": false,
+                        "error_code": ControlErrorCode.idempotencyConflict.rawValue,
+                        "idempotency_key": idempotencyKey,
+                        "reconciled": true,
+                    ])
+                    return (payload, true)
+                }
                 if rec.status == "completed", let reply = rec.reply_json {
                     _ = lock.withLock { uncertainKeys.remove(composite) }
                     return (reply, Self.isErrorJSON(reply))
@@ -288,6 +318,7 @@ public final class ReconcilingControlClient: @unchecked Sendable {
         principalID: String,
         runID: String,
         grantID: String,
+        requestFingerprint: String,
         timeout: Double
     ) async -> ControlReceiptReconciliation? {
         guard let raw = try? await withHardTimeout(seconds: timeout, operation: { [transport] in
@@ -295,7 +326,8 @@ public final class ReconcilingControlClient: @unchecked Sendable {
                 idempotencyKey: idempotencyKey,
                 principalID: principalID,
                 runID: runID,
-                grantID: grantID
+                grantID: grantID,
+                requestFingerprint: requestFingerprint
             )
         }),
               let data = raw.data(using: .utf8),

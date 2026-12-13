@@ -80,9 +80,21 @@ final class XPCControlTransport: ControlTransportProtocol, @unchecked Sendable {
         }
     }
 
-    func reconcileReceiptJSON(idempotencyKey: String, principalID: String, runID: String, grantID: String) async throws -> String {
+    func reconcileReceiptJSON(
+        idempotencyKey: String,
+        principalID: String,
+        runID: String,
+        grantID: String,
+        requestFingerprint: String
+    ) async throws -> String {
         try await invokeXPC { proxy, finish in
-            proxy.reconcileReceiptJSON(idempotencyKey, principalID: principalID, runID: runID, grantID: grantID) { replyJSON in
+            proxy.reconcileReceiptJSON(
+                idempotencyKey,
+                principalID: principalID,
+                runID: runID,
+                grantID: grantID,
+                requestFingerprint: requestFingerprint
+            ) { replyJSON in
                 finish(.success(replyJSON))
             }
         }
@@ -458,9 +470,30 @@ final class PerglassesMCPServer: @unchecked Sendable {
                 "evidence": [Any](),
             ]), false)
         }
-        if let expectedGen = (args["expected_index_gen_id"] as? NSNumber)?.uint64Value {
+        if let rawExpectedGen = args["expected_index_gen_id"], !(rawExpectedGen is NSNull) {
+            guard let expectedGen = Self.parseExpectedIndexGenID(rawExpectedGen) else {
+                return (encodeJSON([
+                    "ok": false,
+                    "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                    "error": "Invalid expected_index_gen_id; expected non-negative integer",
+                ]), true)
+            }
+            let rawScope = (args["expected_index_scope"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let checkCode: Bool
+            if let rawScope, !rawScope.isEmpty {
+                guard rawScope == "main" || rawScope == "code" else {
+                    return (encodeJSON([
+                        "ok": false,
+                        "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                        "error": "Unsupported expected_index_scope '\(rawScope)'; expected 'main' or 'code'",
+                    ]), true)
+                }
+                checkCode = (rawScope == "code")
+            } else {
+                checkCode = codeOnly
+            }
             do {
-                let freshness = try observeService.checkFreshness(expectedIndexGenID: expectedGen, code: codeOnly)
+                let freshness = try observeService.checkFreshness(expectedIndexGenID: expectedGen, code: checkCode)
                 if !freshness.matches {
                     return (encodeJSON([
                         "ok": false,
@@ -508,13 +541,20 @@ final class PerglassesMCPServer: @unchecked Sendable {
             argv.append("--roots")
             argv.append(contentsOf: approvedRoots)
         }
+        for excluded in excludedFolders {
+            argv.append("--exclude")
+            argv.append(excluded)
+        }
         if !approvedCodeRoots.isEmpty {
             argv.append("--code-roots")
             argv.append(contentsOf: approvedCodeRoots)
         }
         if args["first_only"] as? Bool == true { argv.append("--first-only") }
         if codeOnly { argv.append("--code") }
-        if args["include_code"] as? Bool == true { argv.append("--include-code") }
+        // Never forward `--include-code` when approvedCodeRoots is empty (prevents unscoped code fallback!).
+        if args["include_code"] as? Bool == true && !approvedCodeRoots.isEmpty {
+            argv.append("--include-code")
+        }
         process.arguments = argv
 
         let outPipe = Pipe()
@@ -554,10 +594,30 @@ final class PerglassesMCPServer: @unchecked Sendable {
         }
 
         // Enforce index freshness guard when an agent supplies `expected_index_gen_id` on an act/follow-up call.
-        let expectedGen = (arguments["expected_index_gen_id"] as? NSNumber)?.uint64Value
-        let expectedScopeRaw = (arguments["expected_index_scope"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var expectedGen: UInt64?
+        let expectedScopeRaw: String?
+        if let rawScopeVal = arguments["expected_index_scope"], !(rawScopeVal is NSNull) {
+            guard let scopeStr = rawScopeVal as? String else {
+                return (encodeJSON([
+                    "ok": false,
+                    "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                    "error": "Invalid expected_index_scope; expected 'main' or 'code'",
+                ]), true)
+            }
+            expectedScopeRaw = scopeStr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        } else {
+            expectedScopeRaw = nil
+        }
         let checkCodeIndex = (expectedScopeRaw == "code")
-        if let expectedGen {
+        if let rawExpectedGen = arguments["expected_index_gen_id"], !(rawExpectedGen is NSNull) {
+            guard let parsedGen = Self.parseExpectedIndexGenID(rawExpectedGen) else {
+                return (encodeJSON([
+                    "ok": false,
+                    "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                    "error": "Invalid expected_index_gen_id; expected non-negative integer",
+                ]), true)
+            }
+            expectedGen = parsedGen
             if let scope = expectedScopeRaw, !scope.isEmpty, scope != "main" && scope != "code" {
                 return (encodeJSON([
                     "ok": false,
@@ -566,12 +626,12 @@ final class PerglassesMCPServer: @unchecked Sendable {
                 ]), true)
             }
             do {
-                let freshness = try observeService.checkFreshness(expectedIndexGenID: expectedGen, code: checkCodeIndex)
+                let freshness = try observeService.checkFreshness(expectedIndexGenID: parsedGen, code: checkCodeIndex)
                 if !freshness.matches {
                     return (encodeJSON([
                         "ok": false,
                         "error_code": ControlErrorCode.staleSnapshot.rawValue,
-                        "expected_index_gen_id": expectedGen,
+                        "expected_index_gen_id": parsedGen,
                         "expected_index_scope": checkCodeIndex ? "code" : "main",
                         "index_gen_id": freshness.currentIndexGenID,
                         "error": "Index generation changed since last Observe call",
@@ -612,6 +672,15 @@ final class PerglassesMCPServer: @unchecked Sendable {
     }
 
     // MARK: - JSON Helpers & 7-Tool Schema
+
+    private static func parseExpectedIndexGenID(_ raw: Any) -> UInt64? {
+        guard let num = raw as? NSNumber else { return nil }
+        // Reject booleans (`CFBooleanGetTypeID()`) and negative or fractional numbers.
+        if CFGetTypeID(num) == CFBooleanGetTypeID() { return nil }
+        let dbl = num.doubleValue
+        guard dbl >= 0, dbl.rounded() == dbl else { return nil }
+        return num.uint64Value
+    }
 
     private func encodeJSON(_ dict: [String: Any]) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: dict),

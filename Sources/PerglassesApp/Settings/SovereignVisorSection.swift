@@ -194,6 +194,7 @@ struct SovereignVisorSections: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .fixedSize()
+                .disabled(previewPlans[proposal.id] == nil)
                 .keyboardShortcut("p", modifiers: .command)
             }
 
@@ -252,14 +253,11 @@ struct SovereignVisorSections: View {
     }
 
     private func approveAndPromote(_ proposal: StagedProposal) {
+        guard previewPlans[proposal.id] != nil, let compiled = compiledRecipes[proposal.id] else {
+            togglePreview(for: proposal)
+            return
+        }
         do {
-            let compiled: RecipeIR
-            if let existing = compiledRecipes[proposal.id] {
-                compiled = existing
-            } else {
-                let data = try JSONEncoder().encode(proposal)
-                compiled = try RecipeProposalCompiler.compile(fromJSON: data)
-            }
             let pinned = compiled.pinningApproval()
             try state.app.launcher.recipeStore.save(pinned)
             control.markProposalStatus(id: proposal.id, status: .promoted)

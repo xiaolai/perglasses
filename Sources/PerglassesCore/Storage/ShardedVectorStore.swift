@@ -178,7 +178,11 @@ public final class ShardedVectorStore {
     public static let defaultQuantizedRoutingThreshold = 4_096
 
     private let store: IndexStore
-    public var maxResidentBytes: Int
+    public var maxResidentBytes: Int {
+        didSet {
+            evictIfNeeded(incomingBytes: 0, keeping: [])
+        }
+    }
     public var quantizedRoutingThreshold: Int
 
     private var shards: [String: VectorShard] = [:]
@@ -246,7 +250,7 @@ public final class ShardedVectorStore {
     /// Evicts LRU shards BEFORE allocating new `mmap` regions so `residentBytes` NEVER exceeds `maxResidentBytes`.
     func loadShards(for scope: SearchScopePolicy) throws -> [VectorShard] {
         guard !scope.isEmpty else { return [] }
-        var loaded: [VectorShard] = []
+        var loadedKeys: [String] = []
         var activeKeys = Set<String>()
 
         for canonicalRoot in scope.effectiveQueryRoots {
@@ -255,16 +259,17 @@ public final class ShardedVectorStore {
             if let existing = shards[key] {
                 tick &+= 1
                 existing.lastUsedTick = tick
-                loaded.append(existing)
+                loadedKeys.append(key)
                 continue
             }
             let spellings = Self.pathSpellings(for: canonicalRoot, in: scope)
             if let shard = try buildShardIfWithinBudget(key: key, pathSpellings: spellings, keeping: activeKeys) {
                 shards[key] = shard
-                loaded.append(shard)
+                loadedKeys.append(key)
             }
         }
-        return loaded
+        // Only return shards that remain resident within `maxResidentBytes`.
+        return loadedKeys.compactMap { shards[$0] }
     }
 
     /// Scores a scoped query strictly per authorized shard:

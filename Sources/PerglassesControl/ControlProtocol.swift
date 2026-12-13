@@ -21,7 +21,7 @@ public protocol PerglassesControlXPCProtocol {
     func pauseGrant(_ reason: String, reply: @escaping (String) -> Void)
     func resumeGrant(_ reply: @escaping (String) -> Void)
     func approveActionOnce(_ grantID: String, fingerprint: String, reply: @escaping (String) -> Void)
-    func reconcileReceiptJSON(_ idempotencyKey: String, principalID: String, runID: String, grantID: String, reply: @escaping (String) -> Void)
+    func reconcileReceiptJSON(_ idempotencyKey: String, principalID: String, runID: String, grantID: String, requestFingerprint: String, reply: @escaping (String) -> Void)
 }
 #endif
 

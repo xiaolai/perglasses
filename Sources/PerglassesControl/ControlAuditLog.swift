@@ -38,6 +38,22 @@ public struct ControlAuditEntry: Codable, Equatable, Sendable, Identifiable {
         self.outcome = outcome
         self.errorCode = errorCode
     }
+
+    /// Returns a read-only Visor copy whose bearer `grantID` is replaced with a non-secret SHA-256 display fingerprint.
+    public func redactedForVisor() -> ControlAuditEntry {
+        ControlAuditEntry(
+            id: id,
+            timestamp: timestamp,
+            operation: operation,
+            bundleID: bundleID,
+            grantID: grantID.map(VisorGrantLease.redactedGrantID),
+            principalID: principalID,
+            runID: runID,
+            idempotencyKey: idempotencyKey,
+            outcome: outcome,
+            errorCode: errorCode
+        )
+    }
 }
 
 /// Append-only metadata-only audit log with kernel-atomic `O_APPEND` writes and strict `0600` permissions.

@@ -54,6 +54,7 @@ public nonisolated enum RecipeProposalCompiler {
 
         var compiledSteps: [RecipeStep] = []
         var reqContext = Set<ContextRequirement>()
+        var elevatesToExternalT2 = false
 
         for step in dto.steps {
             let kind = step.kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -68,7 +69,20 @@ public nonisolated enum RecipeProposalCompiler {
                 try RecipeValidator.validateSafePath(path)
                 compiledSteps.append(.openPathOrApp(path: path, revealInFinder: step.revealInFinder ?? false))
             case "open_url":
-                compiledSteps.append(.openURL(template: step.template ?? ""))
+                let template = step.template ?? ""
+                if template.contains("{{clipboard}}") {
+                    reqContext.insert(.readClipboard)
+                    elevatesToExternalT2 = true
+                }
+                if template.contains("{{selection}}") {
+                    reqContext.insert(.readSelection)
+                    elevatesToExternalT2 = true
+                }
+                if template.contains("{{finder") {
+                    reqContext.insert(.readFinderSelection)
+                    elevatesToExternalT2 = true
+                }
+                compiledSteps.append(.openURL(template: template))
             case "move_or_rename_file":
                 let src = step.source ?? ""
                 let dst = step.destination ?? ""
@@ -106,7 +120,8 @@ public nonisolated enum RecipeProposalCompiler {
             hotkey: dto.suggestedHotkey,
             requiredContext: reqContext,
             steps: compiledSteps,
-            declaredTier: nil,
+            // Escalate external URL templates carrying private clipboard/selection/Finder context to T2 confirmation!
+            declaredTier: elevatesToExternalT2 ? .t2DestructiveOrExternal : nil,
             approvedDigest: nil, // NEVER auto-approved; requires explicit native human approval!
             lastRunAt: nil
         )

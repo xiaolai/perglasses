@@ -47,9 +47,18 @@ public struct VisorGrantLease: Codable, Equatable, Sendable, Identifiable {
         self.pausedReason = pausedReason
     }
 
+    /// Converts a secret bearer `grant_id` into a non-secret display fingerprint (`"grant:<12-hex>"`).
+    /// Prevents read-only Visor snapshots and XPC status calls from disclosing usable bearer capabilities.
+    public static func redactedGrantID(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed.hasPrefix("grant:") { return trimmed }
+        return "grant:\(ConstitutionEpoch.sha256Hex(trimmed).prefix(12))"
+    }
+
     public init(grant: ControlGrant, now: Double = Date().timeIntervalSince1970) {
         self.init(
-            grantID: grant.grantID,
+            grantID: Self.redactedGrantID(grant.grantID),
             principalID: grant.principalID,
             runID: grant.runID,
             bundleID: grant.bundleID,
@@ -109,8 +118,21 @@ public struct SovereignVisorSnapshot: Codable, Equatable, Sendable {
         self.tccTrusted = tccTrusted
         self.secureInput = secureInput
         self.locked = locked
-        self.activeLeases = activeLeases
-        self.recentReceipts = recentReceipts
+        // Guarantee read-only Visor snapshots NEVER expose raw bearer `grant_id` tokens.
+        self.activeLeases = activeLeases.map { lease in
+            VisorGrantLease(
+                grantID: VisorGrantLease.redactedGrantID(lease.grantID),
+                principalID: lease.principalID,
+                runID: lease.runID,
+                bundleID: lease.bundleID,
+                appName: lease.appName,
+                mode: lease.mode,
+                tierCeiling: lease.tierCeiling,
+                expiresInSeconds: lease.expiresInSeconds,
+                pausedReason: lease.pausedReason
+            )
+        }
+        self.recentReceipts = recentReceipts.map { $0.redactedForVisor() }
         self.pendingProposals = pendingProposals
     }
 }

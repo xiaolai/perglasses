@@ -68,12 +68,19 @@ private final class FaultInjectingBrokerTransport: ControlTransportProtocol, @un
         return reply
     }
 
-    func reconcileReceiptJSON(idempotencyKey: String, principalID: String, runID: String, grantID: String) async throws -> String {
+    func reconcileReceiptJSON(
+        idempotencyKey: String,
+        principalID: String,
+        runID: String,
+        grantID: String,
+        requestFingerprint: String
+    ) async throws -> String {
         let rec = ledger.reconcile(
             principalID: principalID,
             runID: runID,
             grantID: grantID,
-            idempotencyKey: idempotencyKey
+            idempotencyKey: idempotencyKey,
+            requestFingerprint: requestFingerprint
         )
         let data = try JSONEncoder().encode(rec)
         return String(data: data, encoding: .utf8) ?? "{\"ok\":false}"
@@ -695,7 +702,13 @@ struct SovereignControlAdversarialTests {
                 try await Task.sleep(nanoseconds: 30_000_000_000)
                 return "{\"ok\":true}"
             }
-            func reconcileReceiptJSON(idempotencyKey: String, principalID: String, runID: String, grantID: String) async throws -> String {
+            func reconcileReceiptJSON(
+                idempotencyKey: String,
+                principalID: String,
+                runID: String,
+                grantID: String,
+                requestFingerprint: String
+            ) async throws -> String {
                 try await Task.sleep(nanoseconds: 30_000_000_000)
                 return "{\"ok\":true}"
             }
@@ -752,5 +765,45 @@ struct SovereignControlAdversarialTests {
         }
         await server.waitForAll()
         #expect(collector.count() == total)
+    }
+
+    @Test("Forge R2: IdempotencyLedger preserves in-flight entries under capacity pressure and detects fingerprint conflict on reconcile")
+    func idempotencyLedgerPreservesInFlightAndDetectsReconcileConflict() {
+        let ledger = IdempotencyLedger(ttlSeconds: 600, maxEntries: 64)
+        #expect(ledger.begin(principalID: "agent:a", runID: "r1", grantID: "g1", peerPID: 10, idempotencyKey: "inflight-0", requestFingerprint: "fp-orig") == .proceed)
+
+        // Fill ledger beyond maxEntries (64) with completed entries
+        for i in 1...80 {
+            let k = "done-\(i)"
+            #expect(ledger.begin(principalID: "agent:a", runID: "r1", grantID: "g1", peerPID: 10, idempotencyKey: k, requestFingerprint: "fp-\(i)") == .proceed)
+            ledger.commit(principalID: "agent:a", runID: "r1", grantID: "g1", peerPID: 10, idempotencyKey: k, requestFingerprint: "fp-\(i)", replyJSON: "{\"ok\":true}")
+        }
+
+        // In-flight entry MUST NOT have been evicted!
+        let recInFlight = ledger.reconcile(principalID: "agent:a", runID: "r1", grantID: "g1", peerPID: 10, idempotencyKey: "inflight-0", requestFingerprint: "fp-orig")
+        #expect(recInFlight.status == "in_flight")
+
+        // Reconciling with a mismatched fingerprint MUST return conflict!
+        let recConflict = ledger.reconcile(principalID: "agent:a", runID: "r1", grantID: "g1", peerPID: 10, idempotencyKey: "inflight-0", requestFingerprint: "fp-tampered")
+        #expect(recConflict.status == "conflict")
+        #expect(recConflict.ok == false)
+    }
+
+    @Test("Forge R2: ForegroundControlLease revokeAll never allows a second holder to overlap an executing holder")
+    func foregroundLeaseRevokePreventsOverlappingExecution() throws {
+        let lease = ForegroundControlLease()
+        let token1 = try lease.acquire(principalID: "agent:a", runID: "r1", operation: .uiActPress, timeoutSeconds: 0.5)
+        lease.revokeAll()
+        #expect(lease.currentHolder == nil)
+
+        // While token1 has not yet released, another acquire MUST time out with foregroundBusy rather than overlapping!
+        #expect(throws: ControlErrorCode.foregroundBusy) {
+            _ = try lease.acquire(principalID: "agent:b", runID: "r2", operation: .uiActPress, timeoutSeconds: 0.05)
+        }
+
+        // Once token1 finishes and releases, the next acquire succeeds cleanly.
+        lease.release(token1)
+        let token2 = try lease.acquire(principalID: "agent:b", runID: "r2", operation: .uiActPress, timeoutSeconds: 0.2)
+        lease.release(token2)
     }
 }

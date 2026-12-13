@@ -24,6 +24,7 @@ public enum ProposalValidationError: Error, Equatable, Sendable, LocalizedError 
     case unsafePath(String)
     case invalidPrincipal(String)
     case proposalNotFound(String)
+    case lockFailed(Int32)
 
     public var errorDescription: String? {
         switch self {
@@ -39,6 +40,8 @@ public enum ProposalValidationError: Error, Equatable, Sendable, LocalizedError 
             "Invalid principal identifier '\(pid)'"
         case let .proposalNotFound(id):
             "Proposal '\(id)' not found"
+        case let .lockFailed(code):
+            "Failed to acquire proposal store lock (errno \(code))"
         }
     }
 }
@@ -311,7 +314,7 @@ public final class ProposalStore: @unchecked Sendable {
         let lockURL = dir.appendingPathComponent(fileURL.lastPathComponent + ".lock")
         let fd = Darwin.open(lockURL.path, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else {
-            return try body()
+            throw ProposalValidationError.lockFailed(errno)
         }
         defer {
             _ = bsdFlock(fd, LOCK_UN)
@@ -321,7 +324,7 @@ public final class ProposalStore: @unchecked Sendable {
         let op = exclusive ? LOCK_EX : LOCK_SH
         while bsdFlock(fd, op) != 0 {
             if errno == EINTR { continue }
-            break
+            throw ProposalValidationError.lockFailed(errno)
         }
         return try body()
     }

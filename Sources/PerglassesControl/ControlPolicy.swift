@@ -806,6 +806,7 @@ public final class ForegroundControlLease: @unchecked Sendable {
 
     private let condition = NSCondition()
     private var activeLease: LeaseToken?
+    private var holderRevoked = false
     private var revokedEpoch: UInt64 = 0
 
     public init() {}
@@ -813,7 +814,7 @@ public final class ForegroundControlLease: @unchecked Sendable {
     public var currentHolder: LeaseToken? {
         condition.lock()
         defer { condition.unlock() }
-        return activeLease
+        return holderRevoked ? nil : activeLease
     }
 
     /// Acquires the exclusive foreground lease, blocking up to `timeoutSeconds` if another principal holds it.
@@ -851,6 +852,7 @@ public final class ForegroundControlLease: @unchecked Sendable {
             acquiredAt: Date().timeIntervalSince1970
         )
         activeLease = token
+        holderRevoked = false
         return token
     }
 
@@ -860,6 +862,7 @@ public final class ForegroundControlLease: @unchecked Sendable {
         defer { condition.unlock() }
         if activeLease?.id == token.id {
             activeLease = nil
+            holderRevoked = false
             condition.broadcast()
         }
     }
@@ -882,11 +885,13 @@ public final class ForegroundControlLease: @unchecked Sendable {
         return try body()
     }
 
-    /// Immediately clears any held lease and aborts waiting principals (invoked on global kill-switch `⌃⌥⌘.`).
+    /// Immediately invalidates the active lease epoch and aborts waiting principals (invoked on global kill-switch `⌃⌥⌘.`).
+    /// Keeps mutual-exclusion occupancy intact until the currently executing holder exits `release(_:)` so no new
+    /// principal can ever overlap an in-flight GUI actuation.
     public func revokeAll() {
         condition.lock()
         defer { condition.unlock() }
-        activeLease = nil
+        holderRevoked = true
         revokedEpoch &+= 1
         condition.broadcast()
     }
@@ -1025,6 +1030,7 @@ public final class IdempotencyLedger: @unchecked Sendable {
         grantID: String = "",
         peerPID: Int32 = 0,
         idempotencyKey: String,
+        requestFingerprint: String = "",
         now: Double = Date().timeIntervalSince1970
     ) -> ControlReceiptReconciliation {
         let key = LedgerKey(
@@ -1036,7 +1042,23 @@ public final class IdempotencyLedger: @unchecked Sendable {
         )
         return lock.withLock {
             pruneLocked(now: now)
-            switch entries[key] {
+            guard let existing = entries[key] else {
+                return ControlReceiptReconciliation(
+                    ok: true,
+                    status: "not_found",
+                    principal_id: principalID,
+                    idempotency_key: idempotencyKey
+                )
+            }
+            if !existing.fingerprint.isEmpty && !requestFingerprint.isEmpty && existing.fingerprint != requestFingerprint {
+                return ControlReceiptReconciliation(
+                    ok: false,
+                    status: "conflict",
+                    principal_id: principalID,
+                    idempotency_key: idempotencyKey
+                )
+            }
+            switch existing {
             case let .completed(replyJSON, committedAt, _):
                 return ControlReceiptReconciliation(
                     ok: true,
@@ -1050,13 +1072,6 @@ public final class IdempotencyLedger: @unchecked Sendable {
                 return ControlReceiptReconciliation(
                     ok: true,
                     status: "in_flight",
-                    principal_id: principalID,
-                    idempotency_key: idempotencyKey
-                )
-            case nil:
-                return ControlReceiptReconciliation(
-                    ok: true,
-                    status: "not_found",
                     principal_id: principalID,
                     idempotency_key: idempotencyKey
                 )
@@ -1092,9 +1107,16 @@ public final class IdempotencyLedger: @unchecked Sendable {
     }
 
     private func trimCapacityLocked() {
-        while entries.count > maxEntries, !insertionOrder.isEmpty {
-            let oldest = insertionOrder.removeFirst()
-            entries.removeValue(forKey: oldest)
+        // NEVER evict `.inFlight` entries while their operations are still running; only evict oldest `.completed` entries.
+        var idx = 0
+        while entries.count > maxEntries && idx < insertionOrder.count {
+            let candidate = insertionOrder[idx]
+            if case .inFlight = entries[candidate] {
+                idx += 1
+                continue
+            }
+            insertionOrder.remove(at: idx)
+            entries.removeValue(forKey: candidate)
         }
     }
 }

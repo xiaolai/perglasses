@@ -137,8 +137,13 @@ public final class ObserveService: @unchecked Sendable {
     }
 
     /// Checks whether `expectedIndexGenID` still matches the live index generation.
+    /// Fails closed if the backing index database does not exist yet (never auto-creates an empty gen-0 DB).
     /// Returns `(matches: Bool, currentIndexGenID: UInt64)`.
     public func checkFreshness(expectedIndexGenID: UInt64, code: Bool = false) throws -> (matches: Bool, currentIndexGenID: UInt64) {
+        let dbFile = indexDirectory.appendingPathComponent(code ? IndexStore.codeFile : IndexStore.mainFile)
+        guard FileManager.default.fileExists(atPath: dbFile.path) else {
+            throw Database.Failure(message: "Index database missing: \(dbFile.lastPathComponent)")
+        }
         let live = try currentIndexGenID(code: code)
         return (live == expectedIndexGenID, live)
     }
