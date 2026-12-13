@@ -44,7 +44,8 @@ class FeatureLedgerVerifierTests(unittest.TestCase):
             sync_doc=False,
         )
         self.assertTrue(ok, f"Expected pass, got errors: {errors}")
-        self.assertEqual(stats["capabilities"], 39)
+        self.assertEqual(stats["capabilities"], 51)
+        self.assertEqual(stats["capability_counts"], {"shipped": 38, "partial": 2, "missing": 11})
         self.assertEqual(stats["cli_count"], 11)
         self.assertEqual(stats["mcp_count"], 7)
         self.assertEqual(stats["xpc_count"], 9)
@@ -175,6 +176,22 @@ class FeatureLedgerVerifierTests(unittest.TestCase):
             ok, errors, _ = vfl.verify_ledger(repo, repo / "contracts/feature-ledger.json", doc)
             self.assertFalse(ok)
             self.assertTrue(any("Generated doc drift" in e for e in errors), errors)
+
+    def test_fails_on_missing_cell_with_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = self._clone_minimal_repo(Path(td))
+            lp = repo / "contracts/feature-ledger.json"
+            data = json.loads(lp.read_text(encoding="utf-8"))
+            for cap in data["capabilities"]:
+                if cap["id"] == "FEAT-SPOT-02":
+                    cap["surfaces"]["spotlight_panel"]["evidence"] = [
+                        {"file": "Sources/PerglassesCore/Search/Searcher.swift", "symbol": "Searcher"}
+                    ]
+                    break
+            lp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            ok, errors, _ = vfl.verify_ledger(repo, lp, repo / "docs/FEATURE_LEDGER.md")
+            self.assertFalse(ok)
+            self.assertTrue(any("status 'missing' must have empty evidence" in e for e in errors), errors)
 
 
 if __name__ == "__main__":
