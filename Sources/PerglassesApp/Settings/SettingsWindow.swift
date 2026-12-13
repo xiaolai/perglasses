@@ -906,6 +906,17 @@ struct FolderSettings: View {
             Section {
                 IndexProgress(model: state.model) { state.app.engine.setPaused(!state.model.status.paused) }
             }
+            Section("Whole-Mac Search") {
+                SettingsToggleRow(
+                    title: "Include whole-Mac Spotlight metadata",
+                    subtitle: "Finds files outside your indexed folders (Downloads, Applications, external drives, and Finder tags) "
+                        + "with filters like kind:pdf, modified:today, in:downloads, size:>10mb, and tag:work.",
+                    isOn: Binding(
+                        get: { state.model.settings.spotlightFallbackEnabled },
+                        set: { state.app.setSpotlightFallbackEnabled($0) }
+                    )
+                )
+            }
             Section {
                 if let summaries = state.summaries {
                     if summaries.isEmpty {

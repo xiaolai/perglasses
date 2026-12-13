@@ -150,7 +150,12 @@ final class SearchPanelController {
     @ObservationIgnored private var resultsGeneration = 0
     @ObservationIgnored private var finalGeneration = -1
     @ObservationIgnored private var ftsTask: Task<Void, Never>?
+    @ObservationIgnored private var spotlightTask: Task<Void, Never>?
     @ObservationIgnored private var meaningTask: Task<Void, Never>?
+    @ObservationIgnored private var latestLocalHits: [SearchHit] = []
+    @ObservationIgnored private var latestSpotlightHits: [SearchHit] = []
+    @ObservationIgnored private var ftsDoneGeneration = -1
+    @ObservationIgnored private var spotlightDoneGeneration = -1
     @ObservationIgnored private var synthesisTask: Task<Void, Never>?
     @ObservationIgnored private var keyMonitor: Any?
     @ObservationIgnored private var mouseMonitor: Any?
@@ -200,7 +205,8 @@ final class SearchPanelController {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               !Self.isDedicatedInstantPrefix(trimmed),
-              !Self.isExplicitSemanticQuery(trimmed) else {
+              !Self.isExplicitSemanticQuery(trimmed),
+              !QueryFilterParser.parse(trimmed).hasMetadataFilters else {
             return []
         }
         // Skip fallback duplicates when an explicit keyword web search already matched.
@@ -398,6 +404,9 @@ final class SearchPanelController {
             QLPreviewPanel.shared().orderOut(nil)
         }
         removeKeyMonitor()
+        ftsTask?.cancel()
+        spotlightTask?.cancel()
+        meaningTask?.cancel()
         PreviewPlayback.shared.stop()
         pendingConfirmCommand = nil
         pendingConfirmAction = nil
@@ -689,7 +698,10 @@ final class SearchPanelController {
         pendingConfirmCommand = nil
         pendingConfirmAction = nil
         ftsTask?.cancel()
+        spotlightTask?.cancel()
         meaningTask?.cancel()
+        latestLocalHits = []
+        latestSpotlightHits = []
         if case .actions = mode { mode = .unified }
         if scope == .code, !model.hasCode { scope = nil }
 
@@ -754,8 +766,10 @@ final class SearchPanelController {
 
         // LANE 1: Synchronous in-memory Instant Provider Bus (<15 ms, zero worker spawn!)
         // Clear previous file results immediately so stale file rows are never actionable while async FTS5 runs.
+        let parsedQuery = QueryFilterParser.parse(text)
+        let highlightQuery = parsedQuery.freeText.isEmpty ? text : parsedQuery.freeText
         results = .empty
-        if scope == nil && !code && !explicitSemantic {
+        if scope == nil && !code && !explicitSemantic && !parsedQuery.hasMetadataFilters {
             instantEntries = launcher.evaluateInstant(query: typed, clipboardOnly: false)
         } else {
             instantEntries = []
@@ -778,16 +792,62 @@ final class SearchPanelController {
             return
         }
 
-        // LANE 2: Async cancellable FTS5 keyword search (fast, local SQLite, zero worker spawn!)
-        let shouldRunSemantic = (scope != nil) || code || explicitSemantic
+        // LANE 2A: Async cancellable local FTS5 keyword & metadata filter search (<20 ms, zero worker spawn!)
+        let shouldRunSemantic = ((scope != nil) || code || explicitSemantic) && !parsedQuery.isFilterOnly
+        let shouldRunSpotlight = !code
+            && model.settings.spotlightFallbackEnabled
+            && (parsedQuery.hasMetadataFilters || parsedQuery.freeText.count >= 2)
+        if !shouldRunSpotlight {
+            spotlightDoneGeneration = current
+        }
+
         ftsTask = Task {
             let started = Date()
             let hits = await engine.search(text, vector: nil, prefixLast: true, kinds: kinds, code: code)
             guard !Task.isCancelled, current == generation, finalGeneration != current else { return }
-            show(hits, query: text, phase: shouldRunSemantic ? .words : .instant, forGeneration: current)
+            latestLocalHits = hits
+            ftsDoneGeneration = current
+            let merged = SpotlightMetadataBridge.merge(local: latestLocalHits, spotlight: latestSpotlightHits, limit: 40)
+            show(
+                merged,
+                query: highlightQuery,
+                phase: shouldRunSemantic ? .words : .instant,
+                forGeneration: current,
+                preserveValidSelection: !latestSpotlightHits.isEmpty
+            )
             log("search \"\(typed)\": words \(hits.count) hits in \(ms(since: started))")
-            if !shouldRunSemantic {
+            if !shouldRunSemantic && spotlightDoneGeneration == current {
                 onFinalResults?()
+            }
+        }
+
+        // LANE 2B: Async cancellable whole-Mac Spotlight (`MDQuery`) bridge with strict timeout & deduplication.
+        if shouldRunSpotlight {
+            spotlightTask = Task {
+                if !parsedQuery.hasMetadataFilters {
+                    try? await Task.sleep(for: .milliseconds(45))
+                    guard !Task.isCancelled, current == generation else { return }
+                }
+                let started = Date()
+                let spotlightHits = await engine.searchSpotlight(text, kinds: kinds, limit: 30, timeoutMs: 250)
+                guard !Task.isCancelled, current == generation else { return }
+                latestSpotlightHits = spotlightHits
+                spotlightDoneGeneration = current
+                let merged = SpotlightMetadataBridge.merge(local: latestLocalHits, spotlight: latestSpotlightHits, limit: 40)
+                let nextPhase: SearchPhase = (finalGeneration == current)
+                    ? self.phase
+                    : (shouldRunSemantic ? .words : .instant)
+                show(
+                    merged,
+                    query: highlightQuery,
+                    phase: nextPhase,
+                    forGeneration: current,
+                    preserveValidSelection: true
+                )
+                log("search \"\(typed)\": spotlight \(spotlightHits.count) hits in \(ms(since: started))")
+                if !shouldRunSemantic && ftsDoneGeneration == current {
+                    onFinalResults?()
+                }
             }
         }
 
@@ -813,7 +873,13 @@ final class SearchPanelController {
             try? await Task.sleep(until: showAt, tolerance: .milliseconds(1), clock: .continuous)
             guard !Task.isCancelled, current == generation else { return }
             finalGeneration = current
-            show(hits, query: text, phase: vector == nil ? .wordsOnly : .meaning, forGeneration: current)
+            latestLocalHits = hits
+            let merged = code
+                ? hits
+                : SpotlightMetadataBridge.merge(local: latestLocalHits, spotlight: latestSpotlightHits, limit: 40)
+            let parsed = QueryFilterParser.parse(text)
+            let highlightQuery = parsed.freeText.isEmpty ? text : parsed.freeText
+            show(merged, query: highlightQuery, phase: vector == nil ? .wordsOnly : .meaning, forGeneration: current)
             let shown = Date(), keystroke = typedAt
             log("search \"\(typed)\": \(vector == nil ? "words only" : "meaning") \(hits.count) hits "
                 + "(\(results.strongRows.count) strong) · embed \(ms(since: embedStarted, until: searchStarted)) · "
@@ -822,12 +888,22 @@ final class SearchPanelController {
         }
     }
 
-    private func show(_ hits: [SearchHit], query: String, phase: SearchPhase, forGeneration: Int) {
+    private func show(
+        _ hits: [SearchHit],
+        query: String,
+        phase: SearchPhase,
+        forGeneration: Int,
+        preserveValidSelection: Bool = false
+    ) {
         resultsGeneration = forGeneration
         results = ResultSet(hits, query: query, rowsPerGroup: isCode ? Self.rowsPerGroup * 3 : Self.rowsPerGroup)
         if !navigated { showWeaker = false }
-        if !navigated || !rowIDs.contains(where: { $0 == selection }) {
-            selection = rowIDs.first
+        let ids = rowIDs
+        let keepExisting = (navigated || preserveValidSelection)
+            && selection != nil
+            && ids.contains(where: { $0 == selection })
+        if !keepExisting {
+            selection = ids.first
         }
         self.phase = phase
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible { updateQuickLook() }

@@ -56,6 +56,28 @@ struct PlaceBadge: View {
     }
 }
 
+/// Subtle provenance pill on whole-Mac Spotlight (`MDQuery`) hits outside Perglasses's indexed folders.
+struct SpotlightProvenanceBadge: View {
+    let selected: Bool
+
+    var body: some View {
+        Text("Mac")
+            .font(.system(size: PerglassesTokens.fontMicro, weight: .medium))
+            .foregroundStyle(selected
+                ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor)
+                    .opacity(PerglassesTokens.panelSelectionDetailOpacity))
+                : AnyShapeStyle(.secondary))
+            .padding(.horizontal, PerglassesTokens.placeBadgeHorizontalPadding)
+            .padding(.vertical, PerglassesTokens.placeBadgeVerticalPadding)
+            .background(Capsule().fill(selected
+                ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor)
+                    .opacity(PerglassesTokens.clipboardShortcutBadgeSelectedOpacity))
+                : AnyShapeStyle(.quaternary)))
+            .fixedSize()
+            .help("Found across this Mac via Spotlight metadata")
+    }
+}
+
 /// Where a moment sits in a recording: a track with the matched stretch lit.
 struct MomentBar: View {
     let start: Double

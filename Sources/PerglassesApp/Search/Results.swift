@@ -94,9 +94,15 @@ struct ResultRow: Identifiable, Equatable {
     var previewKey: String { "\(id)|\(loc.map { "\($0)" } ?? "")" }
 
     var duration: Double? { info["duration"].flatMap(Double.init) }
+    var isSpotlight: Bool { info["source"] == "spotlight" }
+    var displayKindTitle: String { info["spotlight_kind"] ?? kind.title }
+    var finderTags: String? { info["tags"].flatMap { $0.isEmpty ? nil : $0 } }
 
     /// Why it's here, in a few words: "Matches the picture", "Matches the frame at 0:06".
     var reason: String {
+        if isSpotlight {
+            return finderTags.map { "Found via Spotlight · \($0)" } ?? "Found via Spotlight"
+        }
         guard matchedMeaning else { return matchedWords ? "Has your words" : "Matches its name" }
         let place = loc.map(Self.clock) ?? ""
         let page = loc.map { "page \(Int($0))" } ?? "a page"
@@ -127,7 +133,7 @@ struct ResultRow: Identifiable, Equatable {
             if size > 0 { parts.append(bytes(size)) }
             return parts.joined(separator: " · ")
         }
-        var parts = [kind.title, modified.formatted(date: .abbreviated, time: .omitted)]
+        var parts = [displayKindTitle, modified.formatted(date: .abbreviated, time: .omitted)]
         if let width = info["width"], let height = info["height"] { parts.append("\(width) × \(height)") }
         // A long file still being read (`Indexer.finishLongFiles`): what isn't read yet can't match.
         let readTo = info["read_to"].flatMap(Int.init)
@@ -138,6 +144,7 @@ struct ResultRow: Identifiable, Equatable {
         }
         if let duration { parts.append(Self.clock(duration)) }
         if size > 0 { parts.append(bytes(size)) }
+        if let finderTags { parts.append(finderTags) }
         return parts.joined(separator: " · ")
     }
 

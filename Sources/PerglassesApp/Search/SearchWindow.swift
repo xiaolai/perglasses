@@ -301,15 +301,29 @@ final class SearchModel {
         task = Task {
             let vector = await engine.embedQuery(text)
             guard !Task.isCancelled, current == generation else { return }
-            let all = await engine.search(text, vector: vector, prefixLast: false, limit: 120)
-            let shown = filter == nil ? all : await engine.search(text, vector: vector, prefixLast: false,
-                                                                    kinds: filter!.kinds, limit: 120)
+            let localAll = await engine.search(text, vector: vector, prefixLast: false, limit: 120)
+            let spotlightAll = engine.isSpotlightFallbackEnabled
+                ? await engine.searchSpotlight(text, kinds: nil, limit: 60, timeoutMs: 300)
+                : []
+            let all = SpotlightMetadataBridge.merge(local: localAll, spotlight: spotlightAll, limit: 120)
+            let shown: [SearchHit]
+            if let filter {
+                let localFiltered = await engine.search(text, vector: vector, prefixLast: false,
+                                                        kinds: filter.kinds, limit: 120)
+                let spotlightFiltered = engine.isSpotlightFallbackEnabled
+                    ? await engine.searchSpotlight(text, kinds: filter.kinds, limit: 60, timeoutMs: 300)
+                    : []
+                shown = SpotlightMetadataBridge.merge(local: localFiltered, spotlight: spotlightFiltered, limit: 120)
+            } else {
+                shown = all
+            }
             try? await Task.sleep(until: showAt, tolerance: .milliseconds(1), clock: .continuous)
             guard !Task.isCancelled, current == generation else { return }
             var counts: [ResultGroupKind: Int] = [:]
             for hit in all.prefix(Searcher.strongCount(all)) { counts[ResultGroupKind(hit.kind), default: 0] += 1 }
             self.counts = counts
-            results = ResultSet(shown, query: text)
+            let parsed = QueryFilterParser.parse(text)
+            results = ResultSet(shown, query: parsed.freeText.isEmpty ? text : parsed.freeText)
             showWeaker = false
             if !rows.contains(where: { $0.id == selection }) { selection = rows.first?.id }
             hasResults = true

@@ -145,6 +145,7 @@ nonisolated final class Engine: @unchecked Sendable {
     private var excludedTypes: [String]
     private var codeRoots: [URL]
     private var codeExcluded: [URL]
+    private var spotlightFallbackEnabled: Bool
 
     // indexQueue only
     /// Code search was turned off: the code index goes once no helper has it open.
@@ -184,6 +185,7 @@ nonisolated final class Engine: @unchecked Sendable {
         codeRoots = settings.codeRoots
         codeExcluded = settings.codeExcluded
         codeQuietSeconds = settings.codeQuietSeconds
+        spotlightFallbackEnabled = settings.spotlightFallbackEnabled
         pruneWanted = !settings.roots.isEmpty
         self.backfillBlocker = backfillBlocker
         self.heldUntil = heldUntil
@@ -234,6 +236,12 @@ nonisolated final class Engine: @unchecked Sendable {
     }
 
     var hasCode: Bool { lock.withLock { !codeRoots.isEmpty } }
+
+    var isSpotlightFallbackEnabled: Bool { lock.withLock { spotlightFallbackEnabled } }
+
+    func setSpotlightFallbackEnabled(_ enabled: Bool) {
+        lock.withLock { spotlightFallbackEnabled = enabled }
+    }
 
     var activeRoots: (roots: [String], codeRoots: [String]) {
         lock.withLock { (roots.map(\.path), codeRoots.map(\.path)) }
@@ -911,6 +919,22 @@ nonisolated final class Engine: @unchecked Sendable {
         }
     }
 
+    /// Whole-Mac Spotlight (`MDQuery`) metadata fallback (Lane 2B). Returns empty immediately when disabled in Settings.
+    func searchSpotlight(_ text: String, kinds: Set<FileKind>? = nil, limit: Int = 30, timeoutMs: Int = 250) async -> [SearchHit] {
+        let (enabled, excluded, types): (Bool, [String], Set<String>) = lock.withLock {
+            (spotlightFallbackEnabled, self.excluded.map(\.path), Set(self.excludedTypes))
+        }
+        guard enabled else { return [] }
+        return await SpotlightMetadataBridge.search(
+            query: text,
+            scopeKinds: kinds,
+            excludedFolders: excluded,
+            excludedExtensions: types,
+            limit: limit,
+            timeoutMs: timeoutMs
+        )
+    }
+
     private func searchCode(_ text: String, vector: QueryVector?, prefixLast: Bool, limit: Int) async -> [SearchHit] {
         await withCheckedContinuation { continuation in
             searchQueue.async { [self] in
@@ -1022,11 +1046,13 @@ nonisolated final class Engine: @unchecked Sendable {
     /// awake (after even 150 ms idle a query takes ~19 ms instead of ~6), and when typing pauses the vector is
     /// usually ready. Skipped when newer text arrives before its turn.
     func embedAhead(_ text: String, code: Bool = false) {
-        let key = Self.cacheKey(text, code: code)
+        let semanticText = QueryFilterParser.parse(text).freeText
+        guard !semanticText.isEmpty else { return }
+        let key = Self.cacheKey(semanticText, code: code)
         lock.withLock { newestTyped = key }
         encoderQueue.async { [self] in
             guard lock.withLock({ newestTyped }) == key else { return }
-            _ = vector(for: text, code: code)
+            _ = vector(for: semanticText, code: code)
         }
     }
 
@@ -1036,13 +1062,15 @@ nonisolated final class Engine: @unchecked Sendable {
     /// The query's vector, or nil when the encoder can't run (keyword results still work). Also nil, at once, for
     /// text that's no longer the newest typed: its results would be thrown away.
     func embedQuery(_ text: String, code: Bool = false) async -> QueryVector? {
-        let key = Self.cacheKey(text, code: code)
+        let semanticText = QueryFilterParser.parse(text).freeText
+        guard !semanticText.isEmpty else { return nil }
+        let key = Self.cacheKey(semanticText, code: code)
         return await withCheckedContinuation { continuation in
             encoderQueue.async { [self] in
                 if vectorCache[key] == nil, let newest = lock.withLock({ newestTyped }), newest != key {
                     return continuation.resume(returning: nil)
                 }
-                continuation.resume(returning: vector(for: text, code: code))
+                continuation.resume(returning: vector(for: semanticText, code: code))
             }
         }
     }

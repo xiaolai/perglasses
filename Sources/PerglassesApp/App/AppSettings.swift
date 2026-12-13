@@ -50,6 +50,9 @@ nonisolated struct AppSettings: Sendable {
     var clipboardHotkey: String
     /// When true, ClipboardMonitor pauses recording new copies.
     var clipboardPaused: Bool
+    /// When true (the default), Quick Search and Search Window also query macOS Spotlight metadata (`MDQuery`)
+    /// for whole-Mac coverage outside chosen indexed folders (Downloads, Applications, external drives, Finder tags).
+    var spotlightFallbackEnabled: Bool
 
     static let defaultHotkey = "cmd+shift+space"
     static let defaultClipboardHotkey = "cmd+opt+v"
@@ -118,7 +121,9 @@ nonisolated struct AppSettings: Sendable {
             launcherSyncDirectory: defaults.string(forKey: "launcherSyncDir").map(folderURL)
                 ?? AppPaths.defaultIndex.deletingLastPathComponent().appendingPathComponent("launcher", isDirectory: true),
             clipboardHotkey: defaults.string(forKey: "clipboardHotkey") ?? defaultClipboardHotkey,
-            clipboardPaused: defaults.bool(forKey: "clipboardPaused"))
+            clipboardPaused: defaults.bool(forKey: "clipboardPaused"),
+            spotlightFallbackEnabled: defaults.object(forKey: "spotlightFallbackEnabled") == nil
+                || defaults.bool(forKey: "spotlightFallbackEnabled"))
     }
 
     /// A list of folders: a plist array, or paths joined with ":" (the form launch arguments use).
@@ -184,6 +189,10 @@ nonisolated struct AppSettings: Sendable {
 
     static func save(clipboardHotkey: String) {
         defaults.set(clipboardHotkey, forKey: "clipboardHotkey")
+    }
+
+    static func save(spotlightFallbackEnabled: Bool) {
+        defaults.set(spotlightFallbackEnabled, forKey: "spotlightFallbackEnabled")
     }
 
     /// Expands "~" and resolves symlinks, so crawled paths match the paths FSEvents reports.
