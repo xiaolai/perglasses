@@ -4,14 +4,14 @@ import Testing
 
 @Suite struct AppVersionInfoTests {
     @Test func formatsDisplayVersionAndUsesUpdatedDefaults() {
-        let explicit = AppVersionInfo(name: "Perglasses", shortVersion: "0.2.0", build: "2")
+        let explicit = AppVersionInfo(name: "Perglasses", shortVersion: "0.2.1", build: "3")
         #expect(explicit.name == "Perglasses")
-        #expect(explicit.shortVersion == "0.2.0")
-        #expect(explicit.build == "2")
-        #expect(explicit.displayVersion == "Version 0.2.0 (2)")
+        #expect(explicit.shortVersion == "0.2.1")
+        #expect(explicit.build == "3")
+        #expect(explicit.displayVersion == "Version 0.2.1 (3)")
 
-        #expect(AppVersionInfo.fallbackShortVersion == "0.2.0")
-        #expect(AppVersionInfo.fallbackBuild == "2")
+        #expect(AppVersionInfo.fallbackShortVersion == "0.2.1")
+        #expect(AppVersionInfo.fallbackBuild == "3")
     }
 
     @Test func bundleInitFallsBackCleanlyOutsideAppBundle() throws {
@@ -23,8 +23,8 @@ import Testing
         let bundle = try #require(Bundle(url: tempDir))
         let info = AppVersionInfo(bundle: bundle)
         #expect(info.name == "Perglasses")
-        #expect(info.shortVersion == "0.2.0")
-        #expect(info.build == "2")
-        #expect(info.displayVersion == "Version 0.2.0 (2)")
+        #expect(info.shortVersion == "0.2.1")
+        #expect(info.build == "3")
+        #expect(info.displayVersion == "Version 0.2.1 (3)")
     }
 }
