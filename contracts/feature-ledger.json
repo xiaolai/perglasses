@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "product": "Perglasses",
-  "baseline_version": "0.2.3",
+  "baseline_version": "0.5.0",
   "bundle_identifier": "com.perglasses.app.macOS",
   "xpc_mach_service": "com.perglasses.app.control",
   "surfaces": [
