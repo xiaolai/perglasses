@@ -5,7 +5,7 @@ Machine-checked single source of truth generated deterministically from [`contra
 
 ## Summary
 
-- **Product / Version:** `Perglasses` `0.2.2` (`com.perglasses.app.macOS`)
+- **Product / Version:** `Perglasses` `0.2.3` (`com.perglasses.app.macOS`)
 - **XPC Control Mach Service:** `com.perglasses.app.control`
 - **Capabilities Tracked:** `51` (`49` Shipped · `2` Partial · `0` Planned across `8` surfaces)
 - **SwiftPM Targets:** `8` source + `4` test
