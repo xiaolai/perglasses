@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "product": "Perglasses",
-  "baseline_version": "0.5.0",
+  "baseline_version": "0.5.1",
   "bundle_identifier": "com.perglasses.app.macOS",
   "xpc_mach_service": "com.perglasses.app.control",
   "surfaces": [
@@ -1552,17 +1552,22 @@
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
-      "tests": [],
+      "tests": [
+        { "file": "Tests/PerglassesCoreTests/AppVersionInfoTests.swift", "symbol": "infoPlistConfiguresLiveSparkleFeedAndValidEd25519PublicKey" }
+      ],
       "surfaces": {
         "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Signing and auto-updates are packaging and Settings/Menu Bar concerns." },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Signing and auto-updates are packaging and Settings/Menu Bar concerns." },
         "settings_ui": {
-          "status": "partial",
+          "status": "shipped",
           "evidence": [
-            { "file": "Sources/PerglassesApp/App/Updates.swift", "symbol": "SPUStandardUpdaterController" }
-          ],
-          "waiver_reason": "Updates.swift is wired to Sparkle 2.10.0, waiting for live SUFeedURL and SUPublicEDKey deployment.",
-          "tracking_task": "DIST-SPARKLE-FEED"
+            { "file": "Sources/PerglassesApp/App/Updates.swift", "symbol": "SPUStandardUpdaterController" },
+            { "file": "Resources/Info.plist", "symbol": "SUFeedURL" },
+            { "file": "Resources/Info.plist", "symbol": "SUPublicEDKey" },
+            { "file": "site/appcast.xml", "symbol": "sparkle:edSignature" },
+            { "file": ".github/workflows/pages.yml", "symbol": "deploy-pages" },
+            { "file": "scripts/render-appcast.py", "symbol": "sign_update" }
+          ]
         },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "Sparkle auto-updates apply to the signed macOS app bundle." },
         "xpc_broker": {
@@ -1613,9 +1618,9 @@
             { "file": "packaging/homebrew/README.md", "symbol": "brew style" },
             { "file": "site/index.html", "symbol": "brew install --cask perglasses/tap/perglasses" },
             { "file": "site/styles.css", "symbol": "prefers-color-scheme: dark" },
-            { "file": "site/appcast.xml", "symbol": "https://perglasses.com/appcast.xml" }
+            { "file": "site/appcast.xml", "symbol": "https://xiaolai.github.io/perglasses/appcast.xml" }
           ],
-          "waiver_reason": "Homebrew Cask (0 brew style offenses), release renderer + tests, and static perglasses.com site/appcast are committed locally; waiting on Caesar approval for live perglasses.com DNS/hosting deploy and public GitHub release tag.",
+          "waiver_reason": "Homebrew Cask (xiaolai/tap/perglasses, 0 brew style offenses), notarized GitHub Releases, and GitHub Pages static site/appcast are live; waiting only on custom perglasses.com DNS cutover.",
           "tracking_task": "DIST-BREW-WEB"
         }
       }

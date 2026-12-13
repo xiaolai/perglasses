@@ -4,14 +4,14 @@ import Testing
 
 @Suite struct AppVersionInfoTests {
     @Test func formatsDisplayVersionAndUsesUpdatedDefaults() {
-        let explicit = AppVersionInfo(name: "Perglasses", shortVersion: "0.5.0", build: "6")
+        let explicit = AppVersionInfo(name: "Perglasses", shortVersion: "0.5.1", build: "7")
         #expect(explicit.name == "Perglasses")
-        #expect(explicit.shortVersion == "0.5.0")
-        #expect(explicit.build == "6")
-        #expect(explicit.displayVersion == "Version 0.5.0 (6)")
+        #expect(explicit.shortVersion == "0.5.1")
+        #expect(explicit.build == "7")
+        #expect(explicit.displayVersion == "Version 0.5.1 (7)")
 
-        #expect(AppVersionInfo.fallbackShortVersion == "0.5.0")
-        #expect(AppVersionInfo.fallbackBuild == "6")
+        #expect(AppVersionInfo.fallbackShortVersion == "0.5.1")
+        #expect(AppVersionInfo.fallbackBuild == "7")
     }
 
     @Test func bundleInitFallsBackCleanlyOutsideAppBundle() throws {
@@ -23,8 +23,31 @@ import Testing
         let bundle = try #require(Bundle(url: tempDir))
         let info = AppVersionInfo(bundle: bundle)
         #expect(info.name == "Perglasses")
-        #expect(info.shortVersion == "0.5.0")
-        #expect(info.build == "6")
-        #expect(info.displayVersion == "Version 0.5.0 (6)")
+        #expect(info.shortVersion == "0.5.1")
+        #expect(info.build == "7")
+        #expect(info.displayVersion == "Version 0.5.1 (7)")
+    }
+
+    @Test func infoPlistConfiguresLiveSparkleFeedAndValidEd25519PublicKey() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let plistURL = repoRoot.appendingPathComponent("Resources/Info.plist")
+        let data = try Data(contentsOf: plistURL)
+        let raw = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+        let plist = try #require(raw as? [String: Any])
+
+        let feed = try #require(plist["SUFeedURL"] as? String)
+        let feedURL = try #require(URL(string: feed))
+        #expect(feedURL.scheme == "https")
+        #expect(feedURL.host != nil)
+        #expect(feedURL.path.hasSuffix("/appcast.xml"))
+
+        let pubKey = try #require(plist["SUPublicEDKey"] as? String)
+        let decoded = try #require(Data(base64Encoded: pubKey))
+        #expect(decoded.count == 32)
+        #expect(plist["CFBundleShortVersionString"] as? String == AppVersionInfo.fallbackShortVersion)
+        #expect(plist["CFBundleVersion"] as? String == AppVersionInfo.fallbackBuild)
     }
 }

@@ -5,12 +5,12 @@ Machine-checked single source of truth generated deterministically from [`contra
 
 ## Summary
 
-- **Product / Version:** `Perglasses` `0.5.0` (`com.perglasses.app.macOS`)
+- **Product / Version:** `Perglasses` `0.5.1` (`com.perglasses.app.macOS`)
 - **XPC Control Mach Service:** `com.perglasses.app.control`
-- **Capabilities Tracked:** `59` (`57` Shipped · `2` Partial · `0` Planned across `8` surfaces)
+- **Capabilities Tracked:** `59` (`58` Shipped · `1` Partial · `0` Planned across `8` surfaces)
 - **SwiftPM Targets:** `8` source + `4` test
 - **Bidirectional Surface Parity:** CLI `12/12` · MCP `7/7` · XPC ops `9/9` · Settings tabs `6/6`
-- **Surface Cells:** `149` Shipped · `2` Partial · `0` Missing · `321` N/A
+- **Surface Cells:** `150` Shipped · `1` Partial · `0` Missing · `321` N/A
 - **Legacy Guard:** `0` forbidden leaks · `1` allowlisted migration shim
 
 ## Domain 1 — Core Indexing & Hybrid Search
@@ -92,8 +92,8 @@ Machine-checked single source of truth generated deterministically from [`contra
 
 | ID | Milestone | Capability | Spotlight Panel | Main Window | Settings & Menu Bar | CLI (`perglasses`) | XPC Broker (`perglasses-control`) | MCP Server (7 Tools) | XAG Deep Search | Packaging, CI & Quality |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `FEAT-DIST-01` | `M4` | Hardened-Runtime Signing, Notarized DMG & Sparkle Appcast Auto-Updates | N/A | N/A | **Partial** [`DIST-SPARKLE-FEED`]: Updates.swift is wired to Sparkle 2.10.0, waiting for live SUFeedURL and SUPublicEDKey deployment. | N/A | **Shipped** — `build.sh` (`codesign`) | N/A | N/A | **Shipped** — `build.sh` (`codesign`) (+5) |
-| `FEAT-DIST-02` | `M4` | Homebrew Cask & perglasses.com Public Distribution | N/A | N/A | N/A | N/A | N/A | N/A | N/A | **Partial** [`DIST-BREW-WEB`]: Homebrew Cask (0 brew style offenses), release renderer + tests, and static perglasses.com site/appcast are committed locally; waiting on Caesar approval for live perglasses.com DNS/hosting deploy and public GitHub release tag. |
+| `FEAT-DIST-01` | `M4` | Hardened-Runtime Signing, Notarized DMG & Sparkle Appcast Auto-Updates | N/A | N/A | **Shipped** — `Updates.swift` (`SPUStandardUpdaterController`) (+5) | N/A | **Shipped** — `build.sh` (`codesign`) | N/A | N/A | **Shipped** — `build.sh` (`codesign`) (+5) |
+| `FEAT-DIST-02` | `M4` | Homebrew Cask & perglasses.com Public Distribution | N/A | N/A | N/A | N/A | N/A | N/A | N/A | **Partial** [`DIST-BREW-WEB`]: Homebrew Cask (xiaolai/tap/perglasses, 0 brew style offenses), notarized GitHub Releases, and GitHub Pages static site/appcast are live; waiting only on custom perglasses.com DNS cutover. |
 | `FEAT-DIST-03` | `M4` | GitHub Repository, Remote CI & Machine-Enforced Feature Ledger Gate | N/A | N/A | N/A | N/A | N/A | N/A | N/A | **Shipped** — `ci.yml` (`verify-feature-ledger.py`) (+5) |
 | `FEAT-DIST-04` | `M4` | Remote macOS 27 E2E Visual Harness, --strict-tokens & Swift 6 Strict Concurrency | **Shipped** — `DebugHooks.swift` (`DebugHooks`) | **Shipped** — `Snapshot.swift` (`Snapshot`) | **Shipped** — `PerglassesTokens.swift` (`PerglassesTokens`) | N/A | N/A | N/A | N/A | **Shipped** — `Package.swift` (`.defaultIsolation(MainActor.self)`) (+1) |
 
@@ -136,8 +136,7 @@ Machine-checked single source of truth generated deterministically from [`contra
 
 | Capability | Surface | Status | Tracking Task | Waiver Reason |
 | --- | --- | --- | --- | --- |
-| `FEAT-DIST-01` | Settings & Menu Bar | **Partial** | `DIST-SPARKLE-FEED` | Updates.swift is wired to Sparkle 2.10.0, waiting for live SUFeedURL and SUPublicEDKey deployment. |
-| `FEAT-DIST-02` | Packaging, CI & Quality | **Partial** | `DIST-BREW-WEB` | Homebrew Cask (0 brew style offenses), release renderer + tests, and static perglasses.com site/appcast are committed locally; waiting on Caesar approval for live perglasses.com DNS/hosting deploy and public GitHub release tag. |
+| `FEAT-DIST-02` | Packaging, CI & Quality | **Partial** | `DIST-BREW-WEB` | Homebrew Cask (xiaolai/tap/perglasses, 0 brew style offenses), notarized GitHub Releases, and GitHub Pages static site/appcast are live; waiting only on custom perglasses.com DNS cutover. |
 
 ## Verification
 
