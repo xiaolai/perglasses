@@ -9,7 +9,7 @@ Machine-checked single source of truth generated deterministically from [`contra
 - **XPC Control Mach Service:** `com.perglasses.app.control`
 - **Capabilities Tracked:** `39` (`FEAT-*` across `8` surfaces)
 - **SwiftPM Targets:** `8` source + `4` test
-- **Bidirectional Surface Parity:** CLI `11/11` · MCP `7/7` · XPC ops `9/9` · Settings tabs `7/7`
+- **Bidirectional Surface Parity:** CLI `11/11` · MCP `7/7` · XPC ops `9/9` · Settings tabs `10/10`
 - **Surface Cells:** `95` Shipped · `2` Partial · `0` Missing · `215` N/A
 - **Legacy Guard:** `0` forbidden leaks · `1` allowlisted migration shim
 
@@ -53,7 +53,7 @@ Machine-checked single source of truth generated deterministically from [`contra
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `FEAT-UI-01` | `M1` | macOS 27 Liquid Glass Spotlight Panel & Quick Look Moments | **Shipped** — `SearchPanel.swift` (`SearchPanelController`) (+5) | **Shipped** — `SearchWindowController.swift` (`QuickLookWindow`) | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-UI-02` | `M1` | Main Search Window, Toolbar Scope Dropdown & Preview Inspector | N/A | **Shipped** — `SearchWindowController.swift` (`SearchWindowController`) (+5) | N/A | N/A | N/A | N/A | N/A | N/A |
-| `FEAT-UI-03` | `M1` | Grouped Settings Window (7 Tabs: General, Launcher, Control, Folders, Code, Storage, About) | N/A | N/A | **Shipped** — `SettingsWindow.swift` (`enum SettingsTab`) (+8) | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-UI-03` | `M1` | macOS 27 Sidebar Settings Window (10 Panes via NavigationSplitView) | N/A | N/A | **Shipped** — `SettingsWindow.swift` (`enum SettingsTab`) (+12) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-UI-04` | `M1` | Menu Bar Status Controller & First-Run Onboarding | N/A | N/A | **Shipped** — `StatusMenu.swift` (`StatusMenuController`) (+3) | N/A | N/A | N/A | N/A | N/A |
 
 ## Domain 5 — XAG Multi-Hop Deep Search

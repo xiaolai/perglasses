@@ -932,16 +932,19 @@
       "id": "FEAT-UI-03",
       "domain": "Main Window, Inspector & Settings",
       "milestone": "M1",
-      "name": "Grouped Settings Window (7 Tabs: General, Launcher, Control, Folders, Code, Storage, About)",
+      "name": "macOS 27 Sidebar Settings Window (10 Panes via NavigationSplitView)",
       "cli_commands": [],
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [
         "general",
         "launcher",
-        "control",
+        "clipboard",
+        "windows",
+        "synthesis",
         "folders",
         "code",
+        "control",
         "storage",
         "about"
       ],
@@ -951,14 +954,18 @@
         { "file": "Tests/PerglassesCoreTests/AppMigrationTests.swift", "symbol": "preservesExistingPerglassesDirectoryWithoutClobbering" }
       ],
       "surfaces": {
-        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Settings live in the dedicated grouped Settings window." },
-        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Settings live in the dedicated grouped Settings window." },
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Settings live in the dedicated Sidebar Settings window." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Settings live in the dedicated Sidebar Settings window." },
         "settings_ui": {
           "status": "shipped",
           "evidence": [
             { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "enum SettingsTab" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "SettingsRootView" },
             { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "GeneralSettings" },
             { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "LauncherSettings" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "ClipboardSnippetsSettings" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "WindowManagementSettings" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "SynthesisRecipesSettings" },
             { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "ControlSettings" },
             { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "FolderSettings" },
             { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "CodeSettings" },

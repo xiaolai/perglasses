@@ -16,6 +16,13 @@ nonisolated enum PerglassesTokens {
     static let onboardingWidth: CGFloat = 680
     static let onboardingHeight: CGFloat = 600
     static let settingsPaneWidth: CGFloat = 580
+    static let settingsWindowMinWidth: CGFloat = 760
+    static let settingsWindowMinHeight: CGFloat = 540
+    static let settingsWindowDefaultWidth: CGFloat = 840
+    static let settingsWindowDefaultHeight: CGFloat = 600
+    static let settingsSidebarMinWidth: CGFloat = 200
+    static let settingsSidebarIdealWidth: CGFloat = 220
+    static let settingsSidebarMaxWidth: CGFloat = 250
     static let settingsScreenMargin: CGFloat = 140
     static let settingsDefaultScreenHeight: CGFloat = 800
     static let addFoldersSheetWidth: CGFloat = 600
