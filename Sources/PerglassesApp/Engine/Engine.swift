@@ -129,6 +129,9 @@ nonisolated final class Engine: @unchecked Sendable {
     private var watchedRoots: [String] = []
     private var watchedSkips: [String] = []
     private var syncDebounce: DispatchWorkItem?
+    private var pendingWatchPaths = Set<String>()
+    private var pendingWatchFullScan = false
+    private static let incrementalPathLimit = 500
     private var codeWatcher: FolderWatcher?
     private var codeSyncDebounce: DispatchWorkItem?
     private var codeChangedSince: Date?
@@ -468,29 +471,71 @@ nonisolated final class Engine: @unchecked Sendable {
     private func foldersChanged(_ changes: [FolderWatcher.Change]) {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let types = Set(lock.withLock { excludedTypes })
-        let paths = changes.filter { change in
-            watchedRoots.contains { Rules.isWalked(change.path, root: $0, home: home, excluded: watchedSkips) }
-                && Rules.changeMayMatter(change.path, isFolder: change.isFolder, excludedExtensions: types)
-        }.map(\.path)
-        guard !paths.isEmpty else { return }
-        log("watch: \(paths.count) changed (\((paths.first as NSString?)?.lastPathComponent ?? ""))")
+        var mustFullScan = false
+        var relevantPaths: [String] = []
+        for change in changes {
+            if change.mustScanSubDirs {
+                mustFullScan = true
+                continue
+            }
+            if watchedRoots.contains(where: { Rules.isWalked(change.path, root: $0, home: home, excluded: watchedSkips) })
+                && Rules.changeMayMatter(change.path, isFolder: change.isFolder, excludedExtensions: types) {
+                relevantPaths.append(change.path)
+            }
+        }
+        guard mustFullScan || !relevantPaths.isEmpty else { return }
+        if mustFullScan {
+            pendingWatchFullScan = true
+            pendingWatchPaths.removeAll()
+        } else if !pendingWatchFullScan {
+            pendingWatchPaths.formUnion(relevantPaths)
+            if pendingWatchPaths.count > Self.incrementalPathLimit {
+                pendingWatchFullScan = true
+                pendingWatchPaths.removeAll()
+            }
+        }
+        let sample = (relevantPaths.first as NSString?)?.lastPathComponent ?? "full-scan"
+        log("watch: \(mustFullScan ? "full scan requested" : "\(relevantPaths.count) changed (\(sample))")")
         syncDebounce?.cancel()
         let work = DispatchWorkItem { [self] in
-            indexQueue.async { [self] in requestSync() }
+            let full = pendingWatchFullScan
+            let batch = Array(pendingWatchPaths)
+            pendingWatchFullScan = false
+            pendingWatchPaths.removeAll()
+            indexQueue.async { [self] in
+                if full || batch.isEmpty {
+                    requestSync(paths: nil)
+                } else {
+                    requestSync(paths: batch)
+                }
+            }
         }
         syncDebounce = work
         watchQueue.asyncAfter(deadline: .now() + 0.75, execute: work)
     }
 
-    private func requestSync() {
+    private func requestSync(paths: [String]? = nil) {
         syncWantedAt = Date()
+        if let paths, !paths.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: paths),
+           let json = String(data: data, encoding: .utf8) {
+            if helper != nil {
+                send("sync-paths \(json)")
+            } else {
+                startHelper(deferInitialSync: true)
+                if helper != nil {
+                    send("sync-paths \(json)")
+                }
+            }
+            return
+        }
         if helper != nil { send("sync") } else { startHelper() }
     }
 
     /// Starts `perglasses index-service` unless one is running (or indexing is paused). It syncs first, indexes up to
     /// 50 new files on any power source, then the backfill if the power policy allows; it exits a minute after
     /// its last file. Before the model has downloaded it only syncs (file names become searchable) and exits.
-    private func startHelper() {
+    private func startHelper(deferInitialSync: Bool = false) {
         let (roots, excluded, types, paused, backfill): ([URL], [URL], [String], Bool, Bool) = lock.withLock {
             (self.roots, self.excluded, self.excludedTypes, self.paused || heldUntil != nil, backfillBlocker == nil)
         }
@@ -512,6 +557,7 @@ nonisolated final class Engine: @unchecked Sendable {
         var arguments = ["index-service", "--index", indexDirectory.path]
         if backfill { arguments.append("--backfill") }
         if pruneWanted { arguments.append("--prune") }
+        if deferInitialSync { arguments.append("--defer-initial-sync") }
         for folder in excluded { arguments += ["--exclude", folder.path] }
         for type in types { arguments += ["--exclude-ext", type] }
         for folder in codeRoots { arguments += ["--code-root", folder.path] }

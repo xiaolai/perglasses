@@ -8,10 +8,11 @@ nonisolated final class FolderWatcher: @unchecked Sendable {
     private var stream: FSEventStreamRef?
     private let handler: @Sendable ([Change]) -> Void
 
-    /// A path that changed, and whether it's a folder.
+    /// A path that changed, whether it's a folder, and whether FSEvents requires a full subtree/root scan.
     struct Change: Sendable {
         let path: String
         let isFolder: Bool
+        let mustScanSubDirs: Bool
     }
 
     init?(paths: [String], latency: TimeInterval, queue: DispatchQueue,
@@ -44,7 +45,7 @@ nonisolated final class FolderWatcher: @unchecked Sendable {
 
     fileprivate func received(_ changes: [Change]) {
         let relevant = changes.filter { change in
-            !change.path.split(separator: "/").contains { $0.hasPrefix(".") }
+            change.mustScanSubDirs || !change.path.split(separator: "/").contains { $0.hasPrefix(".") }
         }
         if !relevant.isEmpty { handler(relevant) }
     }
@@ -58,8 +59,19 @@ private nonisolated func folderWatcherCallback(
     guard let info else { return }
     let watcher = Unmanaged<FolderWatcher>.fromOpaque(info).takeUnretainedValue()
     let list = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as? [String] ?? []
+    let fullScanMask = FSEventStreamEventFlags(
+        kFSEventStreamEventFlagMustScanSubDirs
+            | kFSEventStreamEventFlagUserDropped
+            | kFSEventStreamEventFlagKernelDropped
+            | kFSEventStreamEventFlagRootChanged
+            | kFSEventStreamEventFlagMount
+            | kFSEventStreamEventFlagUnmount
+    )
     watcher.received(list.enumerated().map { index, path in
-        FolderWatcher.Change(path: path,
-                             isFolder: flags[index] & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir) != 0)
+        FolderWatcher.Change(
+            path: path,
+            isFolder: flags[index] & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir) != 0,
+            mustScanSubDirs: flags[index] & fullScanMask != 0
+        )
     })
 }

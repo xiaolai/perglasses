@@ -53,7 +53,9 @@ final class IndexService: @unchecked Sendable {
     private let linger: Double
 
     private let lock = NSLock()
-    private var syncRequested = true       // the first thing it does
+    private var syncRequested: Bool
+    private var pendingSyncPaths: [String] = []
+    private static let incrementalPathLimit = 500
     private var codeSyncRequested = true
     private var stopRequested = false
     private var backfillAllowed: Bool
@@ -64,12 +66,13 @@ final class IndexService: @unchecked Sendable {
     private let wake = DispatchSemaphore(value: 0)
 
     init(main: Part, code: Part?, folder: URL, model: SharedEmbedder, modelReady: @escaping () -> Bool,
-         backfill: Bool, newFilesLimit: Int, linger: Double) {
+         backfill: Bool, newFilesLimit: Int, linger: Double, deferInitialSync: Bool = false) {
         self.main = main
         self.code = code
         self.folder = folder
         self.model = model
         self.modelReady = modelReady
+        self.syncRequested = !deferInitialSync
         self.backfillAllowed = backfill
         self.newFilesLimit = newFilesLimit
         self.linger = linger
@@ -105,8 +108,23 @@ final class IndexService: @unchecked Sendable {
         var newFiles = Set<Int64>(), newCode = Set<Int64>()
         var codeCounted = code == nil
         while true {
-            if lock.withLock({ () -> Bool in defer { syncRequested = false }; return syncRequested }) {
+            let (doFullSync, incrementalBatch): (Bool, [String]) = lock.withLock {
+                if syncRequested {
+                    syncRequested = false
+                    pendingSyncPaths.removeAll()
+                    return (true, [])
+                }
+                if !pendingSyncPaths.isEmpty {
+                    let batch = pendingSyncPaths
+                    pendingSyncPaths.removeAll()
+                    return (false, batch)
+                }
+                return (false, [])
+            }
+            if doFullSync {
                 sync(main, into: &newFiles)
+            } else if !incrementalBatch.isEmpty {
+                syncPaths(main, paths: incrementalBatch, into: &newFiles)
             }
             // The code folders are crawled with the first sync, so their counts show from the start (a big first pass
             // of the main index takes hours); their files are read once the main index has nothing waiting, below.
@@ -129,7 +147,7 @@ final class IndexService: @unchecked Sendable {
             }
             if (try? main.store.pendingCount()) ?? 0 > 0, lock.withLock({ backfillAllowed }) {
                 guard run(main, only: nil) else { break }
-                if lock.withLock({ syncRequested }) { continue }
+                if lock.withLock({ syncRequested || !pendingSyncPaths.isEmpty }) { continue }
             }
             // The code index once the main one has nothing waiting: its own sync (code changes come in a while after
             // they settle), what it just queued at once, the rest under the backfill's rules.
@@ -172,7 +190,7 @@ final class IndexService: @unchecked Sendable {
     /// New files a run stopped before (a sync or stop came first): kept for the next round. Done: anything still
     /// pending joins the backfill.
     private func left(_ part: Part, of files: Set<Int64>) -> Set<Int64> {
-        let yielded = lock.withLock { syncRequested || stopRequested || (part.code && codeSyncRequested) }
+        let yielded = lock.withLock { syncRequested || !pendingSyncPaths.isEmpty || stopRequested || (part.code && codeSyncRequested) }
         return yielded ? Set((try? part.store.pending(limit: nil, only: files).map(\.id)) ?? []) : []
     }
 
@@ -242,6 +260,30 @@ final class IndexService: @unchecked Sendable {
         }
     }
 
+    private func syncPaths(_ part: Part, paths: [String], into newFiles: inout Set<Int64>) {
+        let started = Date()
+        defer {
+            let took = Date().timeIntervalSince(started)
+            lock.withLock { yieldAt = Date() + max(took, 2) }
+        }
+        do {
+            let roots = availableRoots(part)
+            let summary = try part.indexer.syncPaths(paths, roots: roots)
+            if summary.queued.count <= newFilesLimit { newFiles.formUnion(summary.queued) }
+            emitCounts("sync", [
+                "code": part.code,
+                "incremental": true,
+                "new": newFiles.count,
+                "added": summary.added, "changed": summary.changed, "moved": summary.moved,
+                "removed": summary.removed, "unchanged": summary.unchanged,
+                "ms": Int(Date().timeIntervalSince(started) * 1000),
+                "started": started.timeIntervalSince1970,
+            ])
+        } catch {
+            emit(["event": "error", "message": "incremental sync failed: \(error)", "code": part.code])
+        }
+    }
+
     /// Embeds a part's pending files (`only` some). False when indexing has to stop (the worker died, or the index was
     /// built with other settings).
     private func run(_ part: Part, only ids: Set<Int64>?) -> Bool {
@@ -256,7 +298,7 @@ final class IndexService: @unchecked Sendable {
             let states = try part.indexer.run(only: ids, shouldStop: { [self] in
                 lock.withLock {
                     stopRequested || (!isNew && !backfillAllowed)
-                        || Date() >= yieldAt && (syncRequested || part.code && codeSyncRequested)
+                        || Date() >= yieldAt && (syncRequested || !pendingSyncPaths.isEmpty || part.code && codeSyncRequested)
                 }
             }, onEvent: { event in
                 doneThisRun = event.done
@@ -284,7 +326,7 @@ final class IndexService: @unchecked Sendable {
             let states = try main.indexer.finishLongFiles(shouldStop: { [self] in
                 lock.withLock {
                     stopRequested || !backfillAllowed
-                        || Date() >= yieldAt && (syncRequested || codeSyncRequested && code != nil)
+                        || Date() >= yieldAt && (syncRequested || !pendingSyncPaths.isEmpty || codeSyncRequested && code != nil)
                 }
             }, onStep: { step in
                 emit(["event": "rest", "done": step.done, "total": step.total, "files": step.files, "path": step.path,
@@ -305,11 +347,11 @@ final class IndexService: @unchecked Sendable {
     private func waitForWork() -> Bool {
         let deadline = DispatchTime.now() + linger
         while wake.wait(timeout: deadline) == .success {
-            let (sync, codeSync, stop, backfill) = lock.withLock {
-                (syncRequested, codeSyncRequested, stopRequested, backfillAllowed)
+            let (sync, hasPaths, codeSync, stop, backfill) = lock.withLock {
+                (syncRequested, !pendingSyncPaths.isEmpty, codeSyncRequested, stopRequested, backfillAllowed)
             }
             if stop { return false }
-            if sync || codeSync && code != nil { return true }
+            if sync || hasPaths || codeSync && code != nil { return true }
             if backfill, parts.contains(where: { (try? $0.store.pendingCount()) ?? 0 > 0 })
                 || (try? main.store.unfinishedCount().files) ?? 0 > 0 {
                 return true
@@ -320,14 +362,33 @@ final class IndexService: @unchecked Sendable {
 
     private func readCommands() {
         while let line = readLine() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
             lock.withLock {
-                switch line.trimmingCharacters(in: .whitespaces) {
-                case "sync": syncRequested = true
-                case "sync code": codeSyncRequested = true
-                case "stop": stopRequested = true
-                case "backfill on": backfillAllowed = true
-                case "backfill off": backfillAllowed = false
-                default: break
+                if trimmed.hasPrefix("sync-paths ") {
+                    let payload = String(trimmed.dropFirst("sync-paths ".count))
+                    if let data = payload.data(using: .utf8),
+                       let paths = try? JSONSerialization.jsonObject(with: data) as? [String],
+                       !syncRequested {
+                        pendingSyncPaths.append(contentsOf: paths)
+                        if pendingSyncPaths.count > Self.incrementalPathLimit {
+                            syncRequested = true
+                            pendingSyncPaths.removeAll()
+                        }
+                    } else {
+                        syncRequested = true
+                        pendingSyncPaths.removeAll()
+                    }
+                } else {
+                    switch trimmed {
+                    case "sync":
+                        syncRequested = true
+                        pendingSyncPaths.removeAll()
+                    case "sync code": codeSyncRequested = true
+                    case "stop": stopRequested = true
+                    case "backfill on": backfillAllowed = true
+                    case "backfill off": backfillAllowed = false
+                    default: break
+                    }
                 }
             }
             wake.signal()

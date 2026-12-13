@@ -223,6 +223,27 @@ public final class IndexStore {
                    device: UInt64(bitPattern: row.int(6)), state: row.text(7) ?? "pending", detail: row.text(8))
     }
 
+    /// Single file lookup by exact path (uses `files.path` UNIQUE index).
+    public func file(at path: String) throws -> FileRecord? {
+        var found: FileRecord?
+        try db.query("SELECT \(Self.fileColumns) FROM files WHERE path = ? LIMIT 1", [.text(path)]) { row in
+            found = Self.record(row)
+        }
+        return found
+    }
+
+    /// O(1) lookup by `(device, inode)` using the `files_inode` index for zero-re-embed move detection.
+    public func files(device: UInt64, inode: UInt64) throws -> [FileRecord] {
+        var out: [FileRecord] = []
+        try db.query(
+            "SELECT \(Self.fileColumns) FROM files WHERE device = ? AND inode = ?",
+            [.int(Int64(bitPattern: device)), .int(Int64(bitPattern: inode))]
+        ) { row in
+            out.append(Self.record(row))
+        }
+        return out
+    }
+
     /// Every file under one of `roots`.
     public func files(under roots: [String]) throws -> [FileRecord] {
         var out: [FileRecord] = []

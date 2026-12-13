@@ -132,6 +132,149 @@ public final class Indexer {
         return summary
     }
 
+    /// Path-scoped incremental sync for FSEvents batches: stats only the changed files/subtrees instead of
+    /// crawling all roots. Preserves embeddings on same-volume moves via O(1) `files_inode` lookup.
+    public func syncPaths(_ paths: [String], roots: [URL]) throws -> SyncSummary {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        let stdRoots = roots.map { $0.standardizedFileURL }
+        let rootInfo: [(path: String, real: String)] = stdRoots.map { ($0.path, FolderSelection.realPath($0.path)) }
+        let excluded = options.excludedFolders.map { (path: $0, real: FolderSelection.realPath($0)) }
+
+        var liveByPath: [String: Candidate] = [:]
+        var scopedExistingByID: [Int64: FileRecord] = [:]
+        var report = CrawlReport()
+        var uniquePaths: [String] = []
+        var seenInput = Set<String>()
+        for raw in paths {
+            let std = URL(fileURLWithPath: raw).standardizedFileURL.path
+            if seenInput.insert(std).inserted { uniquePaths.append(std) }
+        }
+
+        func matchingRoot(for path: String) -> (path: String, real: String)? {
+            let real = FolderSelection.realPath(path)
+            return rootInfo.first {
+                path == $0.path || path.hasPrefix($0.path + "/")
+                    || real == $0.real || real.hasPrefix($0.real + "/")
+            }
+        }
+
+        func skipsForRoot(_ root: (path: String, real: String)) -> [String] {
+            excluded.filter {
+                FolderSelection.isInside($0.path, root.path) || FolderSelection.isInside($0.path, root.real)
+                    || FolderSelection.isInside($0.real, root.real)
+            }.flatMap { [$0.path, $0.real] }
+        }
+
+        for path in uniquePaths {
+            guard let root = matchingRoot(for: path) else { continue }
+            let skips = skipsForRoot(root)
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: path, isDirectory: &isDir) {
+                let url = URL(fileURLWithPath: path)
+                let values = try? url.resourceValues(forKeys: Set(FileSystem.crawlKeys))
+                let isPackage = FileSystem.isPackage(url, values)
+                if isDir.boolValue && !isPackage {
+                    if Rules.skipReason(forFolder: url, home: home, excluded: skips) != nil
+                        || (options.code && Rules.codeSkipReason(forFolder: url) != nil) {
+                        for row in try store.files(under: [path]) { scopedExistingByID[row.id] = row }
+                        continue
+                    }
+                    let subCrawl = Crawler.crawl([url], options: options)
+                    for candidate in subCrawl.candidates {
+                        liveByPath[candidate.path] = candidate
+                    }
+                    for row in try store.files(under: [path]) {
+                        scopedExistingByID[row.id] = row
+                    }
+                } else if !isPackage {
+                    let walked = Rules.isWalked(path, root: root.path, home: home, excluded: skips)
+                        || Rules.isWalked(FolderSelection.realPath(path), root: root.real, home: home, excluded: skips)
+                    if !walked {
+                        if let existing = try store.file(at: path) { scopedExistingByID[existing.id] = existing }
+                        continue
+                    }
+                    let classification = options.code
+                        ? Rules.classifyCode(url, options: options)
+                        : Rules.classify(url, values: values, options: options)
+                    if case .index(let kind) = classification,
+                       let info = FileSystem.info(of: path),
+                       info.isRegular,
+                       !info.dataless {
+                        let candidate = Candidate(
+                            path: path, kind: kind, size: info.size, mtime: info.mtime,
+                            inode: info.inode, device: info.device
+                        )
+                        liveByPath[path] = candidate
+                        if let existing = try store.file(at: path) {
+                            scopedExistingByID[existing.id] = existing
+                        }
+                    } else if let existing = try store.file(at: path) {
+                        scopedExistingByID[existing.id] = existing
+                    }
+                }
+            } else {
+                // Missing on disk: could be a deleted/moved file OR a deleted/moved directory.
+                if let exact = try store.file(at: path) {
+                    scopedExistingByID[exact.id] = exact
+                }
+                for row in try store.files(under: [path]) {
+                    scopedExistingByID[row.id] = row
+                }
+            }
+        }
+
+        let liveCandidates = Array(liveByPath.values)
+        report.candidates = liveCandidates
+        let seen = Set(liveByPath.keys)
+        var movedFrom = Set<String>()
+        var summary = SyncSummary(crawl: report)
+
+        let vanished = stdRoots.map(\.path)
+            .filter { !fm.fileExists(atPath: $0) }
+            .map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+
+        try store.db.transaction {
+            for file in liveCandidates {
+                if let row = try store.file(at: file.path) {
+                    if row.size != file.size || abs(row.mtime - file.mtime) > 0.001 || row.kind != file.kind {
+                        try store.requeue(row.id, as: file)
+                        summary.changed += 1
+                        summary.queued.append(row.id)
+                    } else {
+                        summary.unchanged += 1
+                    }
+                } else {
+                    // Zero-re-embed same-volume move lookup via O(1) `files_inode` index.
+                    let inodeMatches = try store.files(device: file.device, inode: file.inode)
+                    if let movedRow = inodeMatches.first(where: { row in
+                        !seen.contains(row.path)
+                            && !movedFrom.contains(row.path)
+                            && !fm.fileExists(atPath: row.path)
+                            && row.size == file.size
+                            && abs(row.mtime - file.mtime) < 0.001
+                    }) {
+                        try store.move(movedRow.id, to: file.path)
+                        movedFrom.insert(movedRow.path)
+                        summary.moved += 1
+                    } else {
+                        summary.queued.append(try store.insert(file))
+                        summary.added += 1
+                    }
+                }
+            }
+
+            for row in scopedExistingByID.values where !seen.contains(row.path)
+                && !movedFrom.contains(row.path)
+                && !vanished.contains(where: { row.path.hasPrefix($0) }) {
+                try store.delete(row.id)
+                summary.removed += 1
+            }
+        }
+
+        return summary
+    }
+
     // MARK: Run
 
     /// Processes pending files, screenshots first, newest first (`only`: just these files). Long PDFs and documents get
