@@ -38,14 +38,14 @@ struct SnippetEditorSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
-            Text(existing == nil ? "New Snippet" : "Edit Snippet")
+            Text(existing == nil ? L10n.tr("New Snippet") : L10n.tr("Edit Snippet"))
                 .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
 
             Form {
-                TextField("Name", text: $name, prompt: Text(verbatim: "e.g. Signoff"))
-                TextField("Keyword", text: $keyword, prompt: Text(verbatim: "e.g. ;br"))
-                TextField("Category", text: $category, prompt: Text(verbatim: "General"))
-                LabeledContent("Global Hotkey") {
+                TextField(L10n.tr("Name"), text: $name, prompt: Text(verbatim: L10n.tr("e.g. Signoff")))
+                TextField(L10n.tr("Keyword"), text: $keyword, prompt: Text(verbatim: L10n.tr("e.g. ;br")))
+                TextField(L10n.tr("Category"), text: $category, prompt: Text(verbatim: L10n.tr("General")))
+                LabeledContent(L10n.tr("Global Hotkey")) {
                     ShortcutRecorder(
                         combo: hotkeySpec.flatMap(KeyCombo.init),
                         apply: { combo in
@@ -58,15 +58,15 @@ struct SnippetEditorSheet: View {
                         alignment: .trailing
                     )
                 }
-                Toggle("Auto-paste on trigger", isOn: $autoPaste)
+                Toggle(L10n.tr("Auto-paste on trigger"), isOn: $autoPaste)
                 VStack(alignment: .leading, spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
-                    Text("Content")
+                    Text(L10n.tr("Content"))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                     TextEditor(text: $content)
                         .font(.system(size: PerglassesTokens.fontBody, design: .monospaced))
                         .frame(minHeight: PerglassesTokens.launcherEditorContentHeight)
-                        .accessibilityLabel("Snippet content")
+                        .accessibilityLabel(L10n.tr("Snippet content"))
                 }
             }
             .formStyle(.grouped)
@@ -79,13 +79,13 @@ struct SnippetEditorSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(L10n.tr("Cancel")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Save") {
+                Button(L10n.tr("Save")) {
                     let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     let item = SnippetItem(
                         id: existing?.id ?? UUID().uuidString,
-                        name: trimmedName.isEmpty ? "Untitled Snippet" : trimmedName,
+                        name: trimmedName.isEmpty ? L10n.tr("Untitled Snippet") : trimmedName,
                         keyword: keyword.trimmingCharacters(in: .whitespacesAndNewlines),
                         content: content,
                         category: category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "General" : category,
@@ -153,35 +153,35 @@ struct ActionEditorSheet: View {
 
     private var targetPrompt: String {
         switch actionKind {
-        case .pasteSnippet: "Text to copy or paste"
-        case .openPathOrApp: "/Applications/Notes.app or ~/Documents"
+        case .pasteSnippet: L10n.tr("Text to copy or paste")
+        case .openPathOrApp: L10n.tr("/Applications/Notes.app or ~/Documents")
         case .openURL: "https://example.com/?q={query}"
         case .runScript: "echo \"Hello $1\""
-        case .dictionaryLookup: "Word or {query}"
-        case .openPicker: "clipboard, snippets, or symbols"
+        case .dictionaryLookup: L10n.tr("Word or {query}")
+        case .openPicker: L10n.tr("clipboard, snippets, or symbols")
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
-            Text(existing == nil ? "New Hotkey Action" : "Edit Hotkey Action")
+            Text(existing == nil ? L10n.tr("New Hotkey Action") : L10n.tr("Edit Hotkey Action"))
                 .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
 
             Form {
-                TextField("Title", text: $title, prompt: Text(verbatim: "e.g. Open Notes"))
-                Toggle("Enabled", isOn: $enabled)
-                Picker("Action", selection: $actionKind) {
+                TextField(L10n.tr("Title"), text: $title, prompt: Text(verbatim: L10n.tr("e.g. Open Notes")))
+                Toggle(L10n.tr("Enabled"), isOn: $enabled)
+                Picker(L10n.tr("Action"), selection: $actionKind) {
                     ForEach(ActionKind.allCases, id: \.self) { kind in
-                        Text(kind.title).tag(kind)
+                        Text(kind.localizedTitle).tag(kind)
                     }
                 }
-                Picker("Input", selection: $input) {
+                Picker(L10n.tr("Input"), selection: $input) {
                     ForEach(ActionInputKind.allCases, id: \.self) { kind in
-                        Text(kind.title).tag(kind)
+                        Text(kind.localizedTitle).tag(kind)
                     }
                 }
-                TextField("Keyword", text: $keyword, prompt: Text(verbatim: "Optional search keyword"))
-                LabeledContent("Global Hotkey") {
+                TextField(L10n.tr("Keyword"), text: $keyword, prompt: Text(verbatim: L10n.tr("Optional search keyword")))
+                LabeledContent(L10n.tr("Global Hotkey")) {
                     ShortcutRecorder(
                         combo: hotkeySpec.flatMap(KeyCombo.init),
                         apply: { combo in
@@ -194,9 +194,9 @@ struct ActionEditorSheet: View {
                         alignment: .trailing
                     )
                 }
-                TextField("Target", text: $target, prompt: Text(verbatim: targetPrompt))
+                TextField(L10n.tr("Target"), text: $target, prompt: Text(verbatim: targetPrompt))
                 if actionKind == .pasteSnippet {
-                    Toggle("Auto-paste on trigger", isOn: $autoPaste)
+                    Toggle(L10n.tr("Auto-paste on trigger"), isOn: $autoPaste)
                 }
             }
             .formStyle(.grouped)
@@ -209,9 +209,9 @@ struct ActionEditorSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(L10n.tr("Cancel")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Save") {
+                Button(L10n.tr("Save")) {
                     let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
                     let item = LauncherAction(
                         id: existing?.id ?? UUID().uuidString,
@@ -268,14 +268,15 @@ struct WebSearchEditorSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
-            Text(existing == nil ? "New Web Search" : "Edit Web Search")
+            Text(existing == nil ? L10n.tr("New Web Search") : L10n.tr("Edit Web Search"))
                 .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
 
             Form {
-                TextField("Name", text: $name, prompt: Text(verbatim: "e.g. Google AI Mode"))
-                TextField("Keyword", text: $keyword, prompt: Text(verbatim: "e.g. ai"))
-                TextField("URL Template", text: $urlTemplate, prompt: Text(verbatim: "https://www.google.com/search?q={query}&udm=50"))
-                Toggle("Show as fallback in Quick Search", isOn: $isFallback)
+                TextField(L10n.tr("Name"), text: $name, prompt: Text(verbatim: L10n.tr("e.g. Google AI Mode")))
+                TextField(L10n.tr("Keyword"), text: $keyword, prompt: Text(verbatim: L10n.tr("e.g. ai")))
+                TextField(L10n.tr("URL Template"), text: $urlTemplate, prompt: Text(verbatim: "https://www.google.com/search?q={query}&udm=50"))
+                    .ltrPinned()
+                Toggle(L10n.tr("Show as fallback in Quick Search"), isOn: $isFallback)
             }
             .formStyle(.grouped)
 
@@ -287,9 +288,9 @@ struct WebSearchEditorSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(L10n.tr("Cancel")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Save") {
+                Button(L10n.tr("Save")) {
                     let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     let cleanKw = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
                     let cleanURL = urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -301,7 +302,7 @@ struct WebSearchEditorSheet: View {
                         urlTemplate: cleanURL,
                         isFallback: isFallback
                     ) else {
-                        saveError = "URL template must use http:// or https:// with a valid host."
+                        saveError = L10n.tr("URL template must use http:// or https:// with a valid host.")
                         return
                     }
                     if let err = onSave(item) {

@@ -67,7 +67,9 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate {
         if UserDefaults.standard.string(forKey: "defaultsSuite") == nil {
             window.setFrameAutosaveName("PerglassesSearchWindow")
         }
-        window.contentView = NSHostingView(rootView: SearchWindowView(search: search, model: app.model, app: app))
+        let host = NSHostingView(rootView: SearchWindowView(search: search, model: app.model, app: app).appLayoutDirection())
+        host.userInterfaceLayoutDirection = L10n.appKitLayoutDirection
+        window.contentView = host
         if window.frame.origin == .zero { window.center() }
         self.qlWindow = window
         self.window = window

@@ -10,12 +10,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .general: "General"
-        case .workflows: "Plugins & Workflows"
-        case .indexing: "Folders & Code"
-        case .permissions: "Permissions & Trust"
-        case .aiStorage: "AI & Storage"
-        case .about: "About"
+        case .general: L10n.tr("General")
+        case .workflows: L10n.tr("Plugins & Workflows")
+        case .indexing: L10n.tr("Folders & Code")
+        case .permissions: L10n.tr("Permissions & Trust")
+        case .aiStorage: L10n.tr("AI & Storage")
+        case .about: L10n.tr("About")
         }
     }
 
@@ -93,7 +93,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var selectedTab: SettingsTab { state.tab }
 
     private func makeWindow() -> NSWindow {
-        let hosting = NSHostingController(rootView: SettingsRootView(state: state))
+        let hosting = NSHostingController(rootView: SettingsRootView(state: state).appLayoutDirection())
+        hosting.view.userInterfaceLayoutDirection = L10n.appKitLayoutDirection
         let window = NSWindow(
             contentRect: NSRect(
                 x: 0,
@@ -106,7 +107,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             defer: false
         )
         window.contentViewController = hosting
-        window.title = "Settings"
+        window.title = L10n.tr("Settings")
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .automatic
         window.minSize = NSSize(
@@ -163,7 +164,7 @@ final class SettingsState {
     var browserBookmarksEnabled = false
     var browserOpenTabsEnabled = false
     var enabledBrowsers: Set<BrowserKind> = Set(BrowserKind.allCases)
-    var fxRateAttribution = "Offline reference rate"
+    var fxRateAttribution = L10n.tr("Offline reference rate")
     var menuBarSearchEnabled = true
     var shortcuts: [ShortcutItem] = []
     private(set) var clipboardCount = 0
@@ -218,7 +219,7 @@ final class SettingsState {
         browserOpenTabsEnabled = app.model.settings.browserOpenTabsEnabled
         let loadedBrowsers = Set(app.model.settings.enabledBrowsers.compactMap(BrowserKind.init(rawValue:)))
         enabledBrowsers = loadedBrowsers.isEmpty ? Set(BrowserKind.allCases) : loadedBrowsers
-        fxRateAttribution = app.launcher.currencyRates.snapshot.attributionText
+        fxRateAttribution = app.launcher.currencyRates.snapshot.localizedAttributionText
         menuBarSearchEnabled = app.model.settings.menuBarSearchEnabled
         shortcuts = app.launcher.shortcutsCatalog.allShortcuts
         app.launcher.shortcutsCatalog.onUpdate = { [weak self] in
@@ -297,8 +298,8 @@ final class SettingsState {
             handoffMessage = nil
             waitingForSpotlightHandoff = false
             handoffSuccessNote = automatic
-                ? "⌘Space was freed and claimed automatically."
-                : "⌘Space is now active for Quick Search."
+                ? L10n.tr("⌘Space was freed and claimed automatically.")
+                : L10n.tr("⌘Space is now active for Quick Search.")
         }
         handoffStatus = SpotlightHandoff.status(currentHotkey: app.model.hotkey)
     }
@@ -433,11 +434,11 @@ struct ClipboardSnippetsSettings: View {
 
     var body: some View {
         Form {
-            Section("Clipboard History") {
+            Section(L10n.tr("Clipboard History")) {
                 HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
                     VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                        Text("Open Clipboard & Snippets")
-                        Text("Press this shortcut from any app to browse history and snippets.")
+                        Text(L10n.tr("Open Clipboard & Snippets"))
+                        Text(L10n.tr("Press this shortcut from any app to browse history and snippets."))
                             .font(.system(size: PerglassesTokens.fontCaption))
                             .foregroundStyle(.secondary)
                     }
@@ -450,19 +451,19 @@ struct ClipboardSnippetsSettings: View {
                     )
                 }
                 SettingsToggleRow(
-                    title: "Restore clipboard after auto-paste",
-                    subtitle: "Restores your previous clipboard contents after pasting a snippet or history item.",
+                    title: L10n.tr("Restore clipboard after auto-paste"),
+                    subtitle: L10n.tr("Restores your previous clipboard contents after pasting a snippet or history item."),
                     isOn: $restoreClipboardAfterPaste
                 )
-                LabeledContent("Auto-Paste Permission") {
+                LabeledContent(L10n.tr("Auto-Paste Permission")) {
                     HStack(spacing: PerglassesTokens.previewActionsSpacing) {
                         let trusted = state.app.launcher.autoPaste.isAccessibilityTrusted
                         SettingsStatusIndicator(
-                            label: trusted ? "Granted" : "Not Granted",
+                            label: trusted ? L10n.tr("Granted") : L10n.tr("Not Granted"),
                             tint: trusted ? .green : .orange
                         )
                         if !trusted {
-                            Button("Open Settings…") {
+                            Button(L10n.tr("Open Settings…")) {
                                 state.app.control.openAccessibilitySettings()
                             }
                             .controlSize(.small)
@@ -470,24 +471,24 @@ struct ClipboardSnippetsSettings: View {
                     }
                 }
                 SettingsToggleRow(
-                    title: "Pause clipboard capture",
-                    subtitle: "Stores history locally for 30 days (up to 1,000 items). Never shared with AI agents.",
+                    title: L10n.tr("Pause clipboard capture"),
+                    subtitle: L10n.tr("Stores history locally for 30 days (up to 1,000 items). Never shared with AI agents."),
                     isOn: Binding(get: { state.clipboardPaused }, set: { paused in
                         state.clipboardPaused = paused
                         state.app.setClipboardPaused(paused)
                     })
                 )
-                LabeledContent("Privacy Filter") {
-                    Text("Passwords and concealed items are excluded automatically")
+                LabeledContent(L10n.tr("Privacy Filter")) {
+                    Text(L10n.tr("Passwords and concealed items are excluded automatically"))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 }
-                LabeledContent("Stored History") {
+                LabeledContent(L10n.tr("Stored History")) {
                     HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        Text("\(state.clipboardCount) items · \(ClipboardItem.formatBytes(state.clipboardBlobBytes))")
+                        Text(L10n.fmt("%@ items · %@", state.clipboardCount.formatted(), LocaleFormatters.byteCount(state.clipboardBlobBytes)))
                             .font(.system(size: PerglassesTokens.fontCaption).monospacedDigit())
                             .foregroundStyle(.secondary)
-                        Button("Clear History", role: .destructive) {
+                        Button(L10n.tr("Clear History"), role: .destructive) {
                             try? state.app.launcher.clipboard?.clearAll()
                             Task { await state.refresh() }
                         }
@@ -496,9 +497,9 @@ struct ClipboardSnippetsSettings: View {
                 }
             }
 
-            Section("Snippets") {
+            Section(L10n.tr("Snippets")) {
                 if state.snippets.isEmpty {
-                    Text("No snippets yet. Add one here or create a paste workflow.")
+                    Text(L10n.tr("No snippets yet. Add one here or create a paste workflow."))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 } else {
@@ -523,13 +524,13 @@ struct ClipboardSnippetsSettings: View {
                                     Button {
                                         editingSnippet = snippet
                                     } label: {
-                                        Label("Edit…", systemImage: "pencil")
+                                        Label(L10n.tr("Edit…"), systemImage: "pencil")
                                     }
                                     Divider()
                                     Button(role: .destructive) {
                                         deleteSnippet(snippet)
                                     } label: {
-                                        Label("Delete", systemImage: "trash")
+                                        Label(L10n.tr("Delete"), systemImage: "trash")
                                     }
                                 } label: {
                                     Image(systemName: "ellipsis.circle")
@@ -539,8 +540,8 @@ struct ClipboardSnippetsSettings: View {
                                 .menuStyle(.borderlessButton)
                                 .menuIndicator(.hidden)
                                 .fixedSize()
-                                .help("Snippet actions")
-                                .accessibilityLabel("Actions for \(snippet.name)")
+                                .help(L10n.tr("Snippet actions"))
+                                .accessibilityLabel(L10n.fmt("Actions for %@", snippet.name))
                             }
                         }
                         .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
@@ -551,7 +552,7 @@ struct ClipboardSnippetsSettings: View {
                     Button {
                         showingNewSnippet = true
                     } label: {
-                        Label("Add Snippet…", systemImage: "plus")
+                        Label(L10n.tr("Add Snippet…"), systemImage: "plus")
                     }
                     .controlSize(.small)
                     Spacer()
@@ -596,7 +597,7 @@ struct ClipboardSnippetsSettings: View {
             state.app.reloadDynamicHotkeys()
             return nil
         } catch {
-            let msg = "Could not save snippet: \(error.localizedDescription)"
+            let msg = L10n.fmt("Could not save snippet: %@", error.localizedDescription)
             state.importSummary = msg
             return msg
         }
@@ -609,7 +610,7 @@ struct ClipboardSnippetsSettings: View {
             state.snippets = state.app.launcher.dataStore.snippets
             state.app.reloadDynamicHotkeys()
         } catch {
-            state.importSummary = "Could not delete snippet: \(error.localizedDescription)"
+            state.importSummary = L10n.fmt("Could not delete snippet: %@", error.localizedDescription)
         }
     }
 
@@ -623,20 +624,20 @@ struct WindowManagementSettings: View {
 
     var body: some View {
         Form {
-            Section("Behavior") {
-                LabeledContent("Shortcut Presets") {
+            Section(L10n.tr("Behavior")) {
+                LabeledContent(L10n.tr("Shortcut Presets")) {
                     HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        Button("Import from Rectangle") {
+                        Button(L10n.tr("Import from Rectangle")) {
                             state.rectangleImportSummary = state.app.launcher.windowManager.importRectangleShortcuts()
                             state.app.reloadDynamicHotkeys()
                             state.windowConfig = state.app.launcher.windowManager.config
                         }
                         .controlSize(.small)
-                        Button("Reset Defaults") {
+                        Button(L10n.tr("Reset Defaults")) {
                             state.app.launcher.windowManager.resetToDefaults()
                             state.app.reloadDynamicHotkeys()
                             state.windowConfig = state.app.launcher.windowManager.config
-                            state.rectangleImportSummary = "Restored default window shortcuts."
+                            state.rectangleImportSummary = L10n.tr("Restored default window shortcuts.")
                         }
                         .controlSize(.small)
                     }
@@ -647,7 +648,7 @@ struct WindowManagementSettings: View {
                         .foregroundStyle(.secondary)
                 }
 
-                LabeledContent("Window gap") {
+                LabeledContent(L10n.tr("Window gap")) {
                     Stepper(
                         value: Binding(
                             get: { state.windowConfig.windowGap },
@@ -659,14 +660,14 @@ struct WindowManagementSettings: View {
                         in: 0...PerglassesTokens.windowGapMax,
                         step: PerglassesTokens.windowGapStep
                     ) {
-                        Text("\(Int(state.windowConfig.windowGap)) pt")
+                        Text(L10n.fmt("%lld pt", Int(state.windowConfig.windowGap)))
                             .font(.system(size: PerglassesTokens.fontCaption).monospacedDigit())
                     }
                 }
 
                 SettingsToggleRow(
-                    title: "Cycle halves and thirds on repeated press",
-                    subtitle: "Pressing Left Half or Right Half again cycles between 1/2, 2/3, and 1/3 width.",
+                    title: L10n.tr("Cycle halves and thirds on repeated press"),
+                    subtitle: L10n.tr("Pressing Left Half or Right Half again cycles between 1/2, 2/3, and 1/3 width."),
                     isOn: Binding(
                         get: { state.windowConfig.cycleOnRepeat },
                         set: { on in
@@ -677,8 +678,8 @@ struct WindowManagementSettings: View {
                 )
 
                 SettingsToggleRow(
-                    title: "Drag windows to screen edges to snap",
-                    subtitle: "Shows a translucent snap preview when dragging a window to screen edges or corners.",
+                    title: L10n.tr("Drag windows to screen edges to snap"),
+                    subtitle: L10n.tr("Shows a translucent snap preview when dragging a window to screen edges or corners."),
                     isOn: Binding(
                         get: { dragSnapEnabled },
                         set: { on in
@@ -689,14 +690,14 @@ struct WindowManagementSettings: View {
                 )
             }
 
-            Section("Window Shortcuts") {
+            Section(L10n.tr("Window Shortcuts")) {
                 ForEach(WindowAction.allCases) { action in
                     HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
                         Image(systemName: action.symbol)
                             .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
                             .foregroundStyle(Color.accentColor)
                             .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
-                        Text(action.title)
+                        Text(action.localizedTitle)
                             .font(.system(size: PerglassesTokens.fontBody))
                         Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
                         ShortcutRecorder(
@@ -722,13 +723,14 @@ struct WindowManagementSettings: View {
                 }
             }
 
-            Section("Ignored Apps") {
+            Section(L10n.tr("Ignored Apps")) {
                 HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
-                    TextField("", text: $newIgnoredBundleID, prompt: Text(verbatim: "Bundle ID, e.g. com.apple.Terminal"))
+                    TextField("", text: $newIgnoredBundleID, prompt: Text(verbatim: L10n.tr("Bundle ID, e.g. com.apple.Terminal")))
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("Ignored app bundle identifier")
-                    Button("Ignore") {
+                        .ltrPinned()
+                        .accessibilityLabel(L10n.tr("Ignored app bundle identifier"))
+                    Button(L10n.tr("Ignore")) {
                         state.app.launcher.windowManager.addIgnoredBundleID(newIgnoredBundleID)
                         state.windowConfig = state.app.launcher.windowManager.config
                         newIgnoredBundleID = ""
@@ -740,6 +742,7 @@ struct WindowManagementSettings: View {
                         Text(verbatim: bid)
                             .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
                             .foregroundStyle(.secondary)
+                            .ltrPinned()
                         Spacer()
                         Button {
                             state.app.launcher.windowManager.removeIgnoredBundleID(bid)
@@ -749,7 +752,7 @@ struct WindowManagementSettings: View {
                         }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
-                        .accessibilityLabel("Remove \(bid) from ignore list")
+                        .accessibilityLabel(L10n.fmt("Remove %@ from ignore list", bid))
                     }
                 }
             }
@@ -767,24 +770,24 @@ struct SynthesisRecipesSettings: View {
     var body: some View {
         Form {
             Section {
-                Picker("Provider", selection: Binding(
+                Picker(L10n.tr("Provider"), selection: Binding(
                     get: { state.synthesisConfig.provider },
                     set: { provider in
                         let next = SynthesisConfig(provider: provider)
                         state.synthesisConfig = next
                         state.app.launcher.updateSynthesisConfig(next)
                         apiKeyStatus = SynthesisKeychain.loadAPIKey(for: provider) != nil
-                            ? "API key stored in macOS Keychain" : nil
+                            ? L10n.tr("API key stored in macOS Keychain") : nil
                     }
                 )) {
                     ForEach(SynthesisProvider.allCases) { p in
-                        Text(p.title).tag(p)
+                        Text(p.localizedTitle).tag(p)
                     }
                 }
 
                 if state.synthesisConfig.provider != .offline {
                     TextField(
-                        "Base URL",
+                        L10n.tr("Base URL"),
                         text: Binding(
                             get: { state.synthesisConfig.baseURL },
                             set: { val in
@@ -796,8 +799,9 @@ struct SynthesisRecipesSettings: View {
                         ),
                         prompt: Text(verbatim: "http://127.0.0.1:11434/v1")
                     )
+                    .ltrPinned()
                     TextField(
-                        "Model",
+                        L10n.tr("Model"),
                         text: Binding(
                             get: { state.synthesisConfig.model },
                             set: { val in
@@ -809,26 +813,27 @@ struct SynthesisRecipesSettings: View {
                         ),
                         prompt: Text(verbatim: "qwen2.5:7b")
                     )
+                    .ltrPinned()
                 }
 
                 if state.synthesisConfig.provider.requiresAPIKey {
                     HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
                         SecureField(
-                            "API Key",
+                            L10n.tr("API Key"),
                             text: $apiKeyInput,
-                            prompt: Text(verbatim: "Stored in macOS Keychain")
+                            prompt: Text(verbatim: L10n.tr("Stored in macOS Keychain"))
                         )
-                        Button("Save") {
+                        Button(L10n.tr("Save")) {
                             let ok = SynthesisKeychain.saveAPIKey(apiKeyInput, for: state.synthesisConfig.provider)
                             apiKeyInput = ""
-                            apiKeyStatus = ok ? "Saved in macOS Keychain" : "Could not save key to Keychain"
+                            apiKeyStatus = ok ? L10n.tr("Saved in macOS Keychain") : L10n.tr("Could not save key to Keychain")
                         }
                         .controlSize(.small)
                         .disabled(apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        Button("Clear") {
+                        Button(L10n.tr("Clear")) {
                             SynthesisKeychain.deleteAPIKey(for: state.synthesisConfig.provider)
                             apiKeyInput = ""
-                            apiKeyStatus = "Cleared Keychain entry"
+                            apiKeyStatus = L10n.tr("Cleared Keychain entry")
                         }
                         .controlSize(.small)
                     }
@@ -839,16 +844,16 @@ struct SynthesisRecipesSettings: View {
                     }
                 }
             } header: {
-                Text("AI Synthesis")
+                Text(L10n.tr("AI Synthesis"))
             } footer: {
-                Text("Used when you type “? ” in Quick Search or press ⌘↩ to generate a workflow from plain language.")
+                Text(L10n.tr("Used when you type “? ” in Quick Search or press ⌘↩ to generate a workflow from plain language."))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
             }
 
-            Section("Saved Recipes") {
+            Section(L10n.tr("Saved Recipes")) {
                 if state.recipes.isEmpty {
-                    Text("No saved recipes yet. Type “? ” in Quick Search and press ⌘P to save one.")
+                    Text(L10n.tr("No saved recipes yet. Type “? ” in Quick Search and press ⌘P to save one."))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 } else {
@@ -865,7 +870,7 @@ struct SynthesisRecipesSettings: View {
                                         .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
                                         .lineLimit(1)
                                     if recipe.usesAI {
-                                        Text("AI")
+                                        Text(L10n.tr("AI"))
                                             .font(.system(size: PerglassesTokens.fontMicro, weight: .bold))
                                             .foregroundStyle(Color.purple)
                                             .padding(.horizontal, PerglassesTokens.synthesisAIBadgePaddingH)
@@ -876,8 +881,10 @@ struct SynthesisRecipesSettings: View {
                                             )
                                     }
                                 }
-                                let actionLabel = "\(recipe.steps.count) \(recipe.steps.count == 1 ? "action" : "actions")"
-                                Text(recipe.isApproved ? "\(actionLabel) · Verified" : "\(actionLabel) · Needs approval")
+                                let actionLabel = recipe.steps.count == 1
+                                    ? L10n.tr("1 action")
+                                    : L10n.fmt("%@ actions", recipe.steps.count.formatted())
+                                Text(recipe.isApproved ? L10n.fmt("%@ · Verified", actionLabel) : L10n.fmt("%@ · Needs approval", actionLabel))
                                     .font(.system(size: PerglassesTokens.fontCaption))
                                     .foregroundStyle(.secondary)
                             }
@@ -892,9 +899,9 @@ struct SynthesisRecipesSettings: View {
                                         NSPasteboard.general.clearContents()
                                         NSPasteboard.general.setString(md, forType: .string)
                                         state.app.launcher.clipboardMonitor?.ignoreCurrentChange()
-                                        state.importSummary = "Copied “\(recipe.name)” as Markdown."
+                                        state.importSummary = L10n.fmt("Copied “%@” as Markdown.", recipe.name)
                                     } label: {
-                                        Label("Copy as Markdown", systemImage: "doc.on.doc")
+                                        Label(L10n.tr("Copy as Markdown"), systemImage: "doc.on.doc")
                                     }
                                     Divider()
                                     Button(role: .destructive) {
@@ -902,7 +909,7 @@ struct SynthesisRecipesSettings: View {
                                         state.recipes = state.app.launcher.recipeStore.recipes
                                         state.app.reloadDynamicHotkeys()
                                     } label: {
-                                        Label("Delete Recipe", systemImage: "trash")
+                                        Label(L10n.tr("Delete Recipe"), systemImage: "trash")
                                     }
                                 } label: {
                                     Image(systemName: "ellipsis.circle")
@@ -912,12 +919,12 @@ struct SynthesisRecipesSettings: View {
                                 .menuStyle(.borderlessButton)
                                 .menuIndicator(.hidden)
                                 .fixedSize()
-                                .help("Recipe actions")
-                                .accessibilityLabel("Actions for \(recipe.name)")
+                                .help(L10n.tr("Recipe actions"))
+                                .accessibilityLabel(L10n.fmt("Actions for %@", recipe.name))
                             }
                         }
                         .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
-                        .help("\(recipe.name) · \(recipe.computedTier().badgeTitle)")
+                        .help("\(recipe.name) · \(recipe.computedTier().localizedBadgeTitle)")
                     }
                 }
 
@@ -925,7 +932,7 @@ struct SynthesisRecipesSettings: View {
                     Button {
                         showingImportRecipe = true
                     } label: {
-                        Label("Import Recipe…", systemImage: "square.and.arrow.down")
+                        Label(L10n.tr("Import Recipe…"), systemImage: "square.and.arrow.down")
                     }
                     .controlSize(.small)
                     Spacer()
@@ -941,7 +948,7 @@ struct SynthesisRecipesSettings: View {
         .onAppear {
             if state.synthesisConfig.provider.requiresAPIKey {
                 apiKeyStatus = SynthesisKeychain.loadAPIKey(for: state.synthesisConfig.provider) != nil
-                    ? "API key stored in macOS Keychain" : nil
+                    ? L10n.tr("API key stored in macOS Keychain") : nil
             }
         }
         .sheet(isPresented: $showingImportRecipe) {
@@ -954,10 +961,10 @@ struct SynthesisRecipesSettings: View {
                         try state.app.launcher.recipeStore.save(pinned)
                         state.recipes = state.app.launcher.recipeStore.recipes
                         state.app.reloadDynamicHotkeys()
-                        state.importSummary = "Imported & pinned “\(pinned.name)” (SHA-256 verified)."
+                        state.importSummary = L10n.fmt("Imported & pinned “%@” (SHA-256 verified).", pinned.name)
                         return nil
                     } catch {
-                        return "Could not save recipe: \(error.localizedDescription)"
+                        return L10n.fmt("Could not save recipe: %@", error.localizedDescription)
                     }
                 }
             )
@@ -970,11 +977,11 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Section("Quick Search") {
+            Section(L10n.tr("Quick Search")) {
                 HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
                     VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                        Text("Search shortcut")
-                        Text("Opens Quick Search from any app.")
+                        Text(L10n.tr("Search shortcut"))
+                        Text(L10n.tr("Opens Quick Search from any app."))
                             .font(.system(size: PerglassesTokens.fontCaption))
                             .foregroundStyle(.secondary)
                     }
@@ -998,8 +1005,8 @@ private struct GeneralSettings: View {
                         .foregroundStyle(.red)
                 }
                 SettingsToggleRow(
-                    title: "Double-Tap ⌘ to open Quick Search",
-                    subtitle: "Press and release ⌘ twice quickly (<320 ms) without other keys or clicks. Normal shortcuts like ⌘C and ⌘V are ignored.",
+                    title: L10n.tr("Double-Tap ⌘ to open Quick Search"),
+                    subtitle: L10n.tr("Press and release ⌘ twice quickly (<320 ms) without other keys or clicks. Normal shortcuts like ⌘C and ⌘V are ignored."),
                     isOn: Binding(
                         get: { state.doubleTapCommandEnabled },
                         set: { on in
@@ -1009,8 +1016,8 @@ private struct GeneralSettings: View {
                     )
                 )
                 SettingsToggleRow(
-                    title: "Search active app menu bar",
-                    subtitle: "Find and run enabled menu commands from the frontmost app with breadcrumbs and keyboard shortcuts.",
+                    title: L10n.tr("Search active app menu bar"),
+                    subtitle: L10n.tr("Find and run enabled menu commands from the frontmost app with breadcrumbs and keyboard shortcuts."),
                     isOn: Binding(
                         get: { state.menuBarSearchEnabled },
                         set: { on in
@@ -1020,15 +1027,15 @@ private struct GeneralSettings: View {
                     )
                 )
                 if state.menuBarSearchEnabled {
-                    LabeledContent("Menu Bar Access") {
+                    LabeledContent(L10n.tr("Menu Bar Access")) {
                         HStack(spacing: PerglassesTokens.previewActionsSpacing) {
                             let trusted = state.app.launcher.menuBarCatalog.isAccessibilityTrusted
                             SettingsStatusIndicator(
-                                label: trusted ? "Granted" : "Accessibility Required",
+                                label: trusted ? L10n.tr("Granted") : L10n.tr("Accessibility Required"),
                                 tint: trusted ? .green : .orange
                             )
                             if !trusted {
-                                Button("Open Settings…") {
+                                Button(L10n.tr("Open Settings…")) {
                                     state.app.control.openAccessibilitySettings()
                                 }
                                 .controlSize(.small)
@@ -1037,8 +1044,8 @@ private struct GeneralSettings: View {
                     }
                 }
             }
-            Section("Converter") {
-                Picker("Default currency", selection: Binding(
+            Section(L10n.tr("Converter")) {
+                Picker(L10n.tr("Default currency"), selection: Binding(
                     get: { state.defaultCurrency },
                     set: { code in
                         state.defaultCurrency = code
@@ -1046,28 +1053,28 @@ private struct GeneralSettings: View {
                     }
                 )) {
                     ForEach(CurrencyRateStore.pickerCurrencies, id: \.self) { code in
-                        Text(code).tag(code)
+                        Text(verbatim: code).tag(code)
                     }
                 }
                 SettingsToggleRow(
-                    title: "Refresh daily exchange rates",
+                    title: L10n.tr("Refresh daily exchange rates"),
                     subtitle: state.liveFXRatesEnabled
-                        ? "\(state.fxRateAttribution) · refreshes lazily once per 24 hours (zero keystroke network calls)."
-                        : "Offline reference rates only · zero network requests.",
+                        ? L10n.fmt("%@ · refreshes lazily once per 24 hours (zero keystroke network calls).", state.fxRateAttribution)
+                        : L10n.tr("Offline reference rates only · zero network requests."),
                     isOn: Binding(
                         get: { state.liveFXRatesEnabled },
                         set: { on in
                             state.liveFXRatesEnabled = on
                             state.app.setLiveFXRatesEnabled(on)
-                            state.fxRateAttribution = state.app.launcher.currencyRates.snapshot.attributionText
+                            state.fxRateAttribution = state.app.launcher.currencyRates.snapshot.localizedAttributionText
                         }
                     )
                 )
             }
-            Section("Startup") {
+            Section(L10n.tr("Startup")) {
                 SettingsToggleRow(
-                    title: "Open Perglasses when you log in",
-                    subtitle: state.loginProblem ?? "Keeps Quick Search and your shortcuts ready automatically.",
+                    title: L10n.tr("Open Perglasses when you log in"),
+                    subtitle: state.loginProblem ?? L10n.tr("Keeps Quick Search and your shortcuts ready automatically."),
                     subtitleIsError: state.loginProblem != nil,
                     isOn: Binding(get: { state.launchAtLogin }, set: { on in
                         state.loginProblem = state.app.setLaunchAtLogin(on)
@@ -1076,21 +1083,21 @@ private struct GeneralSettings: View {
                 )
             }
             if state.app.updates.enabled {
-                Section("Software Updates") {
+                Section(L10n.tr("Software Updates")) {
                     SettingsToggleRow(
-                        title: "Check for updates automatically",
-                        subtitle: "Checks once a day without sending any information about your files.",
+                        title: L10n.tr("Check for updates automatically"),
+                        subtitle: L10n.tr("Checks once a day without sending any information about your files."),
                         isOn: Binding(get: { state.checksForUpdates }, set: { on in
                             state.app.updates.automaticallyChecks = on
                             state.checksForUpdates = on
                         })
                     )
                     LabeledContent {
-                        Button("Check Now") { state.app.updates.checkNow() }
+                        Button(L10n.tr("Check Now")) { state.app.updates.checkNow() }
                             .controlSize(.small)
                     } label: {
-                        Text(state.model.updateAvailable.map { "Perglasses \($0) is available" }
-                             ?? "Perglasses \(AppVersionInfo().shortVersion)")
+                        Text(state.model.updateAvailable.map { L10n.fmt("Perglasses %@ is available", $0) }
+                             ?? L10n.fmt("Perglasses %@", AppVersionInfo().shortVersion))
                     }
                 }
             }
@@ -1120,7 +1127,7 @@ private struct GeneralSettings: View {
             HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
-                Text(state.handoffSuccessNote ?? "⌘Space is active for Quick Search.")
+                Text(state.handoffSuccessNote ?? L10n.tr("⌘Space is active for Quick Search."))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
@@ -1129,11 +1136,11 @@ private struct GeneralSettings: View {
             HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
-                Text("⌘Space is free — Claim ⌘Space")
+                Text(L10n.tr("⌘Space is free — Claim ⌘Space"))
                     .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
                     .foregroundStyle(.green)
                 Spacer(minLength: 0)
-                Button("Claim ⌘Space") {
+                Button(L10n.tr("Claim ⌘Space")) {
                     state.claimCommandSpace(automatic: false)
                 }
                 .buttonStyle(.borderedProminent)
@@ -1153,7 +1160,7 @@ private struct GeneralSettings: View {
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                Button("Keyboard Shortcuts…") {
+                Button(L10n.tr("Keyboard Shortcuts…")) {
                     state.openKeyboardShortcutsForHandoff()
                 }
                 .controlSize(.small)
@@ -1163,12 +1170,12 @@ private struct GeneralSettings: View {
 
     private var handoffConflictPrompt: String {
         if state.waitingForSpotlightHandoff {
-            return "Listening for ⌘Space… untick Spotlight in Keyboard Shortcuts to claim it automatically."
+            return L10n.tr("Listening for ⌘Space… untick Spotlight in Keyboard Shortcuts to claim it automatically.")
         }
         if case let .takenByOther(conflict) = state.handoffStatus {
-            return "\(conflict). Free ⌘Space in Keyboard Shortcuts to claim it."
+            return L10n.fmt("%@. Free ⌘Space in Keyboard Shortcuts to claim it.", conflict)
         }
-        return "Disable Spotlight’s ⌘Space in Keyboard Shortcuts to claim it automatically."
+        return L10n.tr("Disable Spotlight’s ⌘Space in Keyboard Shortcuts to claim it automatically.")
     }
 }
 
@@ -1181,11 +1188,10 @@ struct FolderSettings: View {
             Section {
                 IndexProgress(model: state.model) { state.app.engine.setPaused(!state.model.status.paused) }
             }
-            Section("Whole-Mac Search") {
+            Section(L10n.tr("Whole-Mac Search")) {
                 SettingsToggleRow(
-                    title: "Include whole-Mac Spotlight metadata",
-                    subtitle: "Finds files outside your indexed folders (Downloads, Applications, external drives, and Finder tags) "
-                        + "with filters like kind:pdf, modified:today, in:downloads, size:>10mb, and tag:work.",
+                    title: L10n.tr("Include whole-Mac Spotlight metadata"),
+                    subtitle: L10n.tr("Finds files outside your indexed folders (Downloads, Applications, external drives, and Finder tags) with filters like kind:pdf, modified:today, in:downloads, size:>10mb, and tag:work."),
                     isOn: Binding(
                         get: { state.model.settings.spotlightFallbackEnabled },
                         set: { state.app.setSpotlightFallbackEnabled($0) }
@@ -1195,7 +1201,7 @@ struct FolderSettings: View {
             Section {
                 if let summaries = state.summaries {
                     if summaries.isEmpty {
-                        Text("No folders yet. Add the ones Perglasses should search.")
+                        Text(L10n.tr("No folders yet. Add the ones Perglasses should search."))
                             .foregroundStyle(.secondary)
                     }
                     ForEach(summaries) { summary in
@@ -1205,11 +1211,11 @@ struct FolderSettings: View {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity)
                 }
             } header: {
-                Text("Indexed Folders")
+                Text(L10n.tr("Indexed Folders"))
             } footer: {
                 HStack {
                     Button(action: state.addFolders) {
-                        Label("Add Folders…", systemImage: "plus")
+                        Label(L10n.tr("Add Folders…"), systemImage: "plus")
                     }
                     Spacer()
                 }
@@ -1223,7 +1229,7 @@ struct FolderSettings: View {
                                 width: PerglassesTokens.settingsExcludedRowIconSize,
                                 height: PerglassesTokens.settingsExcludedRowIconSize
                             )
-                        Text(verbatim: tildePath(folder.path)).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: tildePath(folder.path)).lineLimit(1).truncationMode(.middle).ltrPinned()
                         Spacer()
                         Button {
                             state.app.setExcluded(state.model.settings.excludedFolders.filter { $0 != folder })
@@ -1232,31 +1238,31 @@ struct FolderSettings: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .help("Search this folder again")
-                        .accessibilityLabel("Search \((folder.path as NSString).lastPathComponent) again")
+                        .help(L10n.tr("Search this folder again"))
+                        .accessibilityLabel(L10n.fmt("Search %@ again", (folder.path as NSString).lastPathComponent))
                     }
                 }
                 if state.model.settings.excludedFolders.isEmpty {
-                    Text("No excluded folders. Code projects, app bundles, and caches are skipped automatically.")
+                    Text(L10n.tr("No excluded folders. Code projects, app bundles, and caches are skipped automatically."))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Excluded Folders")
+                Text(L10n.tr("Excluded Folders"))
             } footer: {
                 HStack {
                     Button {
                         state.app.pickFolders(
                             for: NSApp.keyWindow,
-                            prompt: "Skip",
-                            message: "Choose folders for Perglasses to skip."
+                            prompt: L10n.tr("Skip"),
+                            message: L10n.tr("Choose folders for Perglasses to skip.")
                         ) { folders in
                             guard !folders.isEmpty else { return }
                             state.app.setExcluded(state.model.settings.excludedFolders
                                 + folders.filter { !state.model.settings.excludedFolders.contains($0) })
                         }
                     } label: {
-                        Label("Exclude Folder…", systemImage: "plus")
+                        Label(L10n.tr("Exclude Folder…"), systemImage: "plus")
                     }
                     Spacer()
                 }
@@ -1264,16 +1270,14 @@ struct FolderSettings: View {
             Section {
                 TypeExclusions(types: state.model.settings.excludedTypes) { state.app.setExcludedTypes($0) }
             } header: {
-                Text("Excluded File Types")
+                Text(L10n.tr("Excluded File Types"))
             } footer: {
-                Text("Perglasses indexes pictures, PDFs, documents (txt, md, typ, rtf, docx, odt, html), audio, and video here; "
-                     + "source code is indexed separately under Code Search. Hidden subfolders like ~/.ssh, keys, certificates, "
-                     + "and password files are always skipped.")
+                Text(L10n.tr("Perglasses indexes pictures, PDFs, documents (txt, md, typ, rtf, docx, odt, html), audio, and video here; source code is indexed separately under Code Search. Hidden subfolders like ~/.ssh, keys, certificates, and password files are always skipped."))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Section("Indexing Schedule") {
+            Section(L10n.tr("Indexing Schedule")) {
                 SettingsToggleRow(
                     title: AppSettings.batteryTitle,
                     subtitle: AppSettings.batteryDetail,
@@ -1281,20 +1285,19 @@ struct FolderSettings: View {
                                   set: { state.app.setIndexOnBattery($0) })
                 )
                 SettingsToggleRow(
-                    title: "Index only at set hours",
-                    subtitle: "Files are read only between these times, and what changed meanwhile is picked up when "
-                        + "they begin. Search works all day.",
+                    title: L10n.tr("Index only at set hours"),
+                    subtitle: L10n.tr("Files are read only between these times, and what changed meanwhile is picked up when they begin. Search works all day."),
                     isOn: Binding(get: { state.model.settings.indexHoursOn }, set: { on in
                         state.app.setIndexHours(on: on, hours: state.model.settings.indexHours)
                     })
                 )
                 if state.model.settings.indexHoursOn {
-                    LabeledContent("From") {
+                    LabeledContent(L10n.tr("From")) {
                         HStack(spacing: PerglassesTokens.settingsHoursSpacing) {
-                            DatePicker("From", selection: time(\.start), displayedComponents: .hourAndMinute)
+                            DatePicker(L10n.tr("From"), selection: time(\.start), displayedComponents: .hourAndMinute)
                                 .labelsHidden()
-                            Text("to")
-                            DatePicker("To", selection: time(\.end), displayedComponents: .hourAndMinute)
+                            Text(L10n.tr("to"))
+                            DatePicker(L10n.tr("To"), selection: time(\.end), displayedComponents: .hourAndMinute)
                                 .labelsHidden()
                         }
                     }
@@ -1305,19 +1308,18 @@ struct FolderSettings: View {
         .onChange(of: state.model.status) { state.statusChanged() }
         .confirmationDialog(removalTitle, isPresented: Binding(get: { removing != nil },
                                                                set: { if !$0 { removing = nil } })) {
-            Button("Remove", role: .destructive) {
+            Button(L10n.tr("Remove"), role: .destructive) {
                 guard let removing else { return }
                 state.app.removeFolder(URL(fileURLWithPath: removing.path))
                 Task { await state.refresh() }
             }
         } message: {
-            Text("Its \(removing?.files.formatted() ?? "") files leave the index. Adding it back later indexes them "
-                 + "again.")
+            Text(L10n.fmt("Its %@ files leave the index. Adding it back later indexes them again.", removing?.files.formatted() ?? ""))
         }
     }
 
     private var removalTitle: String {
-        "Stop searching “\(removing.map { ($0.path as NSString).lastPathComponent } ?? "")”?"
+        L10n.fmt("Stop searching “%@”?", removing.map { ($0.path as NSString).lastPathComponent } ?? "")
     }
 
     /// One end of the set hours, as a time of day for a date picker.
@@ -1343,8 +1345,8 @@ private struct TypeExclusions: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        LabeledContent("Extensions") {
-            TextField("Extensions", text: $text, prompt: Text(verbatim: "e.g. heic, txt"))
+        LabeledContent(L10n.tr("Extensions")) {
+            TextField(L10n.tr("Extensions"), text: $text, prompt: Text(verbatim: L10n.tr("e.g. heic, txt")))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .multilineTextAlignment(.leading)
@@ -1375,7 +1377,7 @@ private struct IndexProgress: View {
             }
             Spacer()
             if model.hasFolders {
-                Button(model.status.paused ? "Resume" : "Pause", action: togglePause)
+                Button(model.status.paused ? L10n.tr("Resume") : L10n.tr("Pause"), action: togglePause)
             }
         }
     }
@@ -1383,13 +1385,15 @@ private struct IndexProgress: View {
     /// "357 of 365 files searchable · 8 waiting · 2 long files to finish"
     private var detail: String {
         let status = model.status
-        var text = "\(status.searchable.formatted()) of \(status.files.formatted()) files searchable"
-        if status.pending > 0 { text += " · \(status.pending.formatted()) waiting" }
+        var parts = [L10n.fmt("%@ of %@ files searchable", status.searchable.formatted(), status.files.formatted())]
+        if status.pending > 0 { parts.append(L10n.fmt("%@ waiting", status.pending.formatted())) }
         if status.unfinished > 0 {
-            text += " · \(status.unfinished.formatted()) long \(status.unfinished == 1 ? "file" : "files") to finish"
+            parts.append(status.unfinished == 1
+                         ? L10n.tr("1 long file to finish")
+                         : L10n.fmt("%@ long files to finish", status.unfinished.formatted()))
         }
-        if model.download.isActive { text += " · model \(model.download.progressText)" }
-        return text
+        if model.download.isActive { parts.append(L10n.fmt("model %@", model.download.progressText)) }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -1409,31 +1413,32 @@ private struct FolderStatusRow: View {
                     Text((summary.path as NSString).lastPathComponent)
                         .font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
                     if summary.missing || summary.unreadable {
-                        Text(summary.missing ? "Not connected" : "No access")
+                        Text(summary.missing ? L10n.tr("Not connected") : L10n.tr("No access"))
                             .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
                             .padding(.horizontal, PerglassesTokens.settingsBadgeHorizontalPadding)
                             .padding(.vertical, PerglassesTokens.settingsBadgeVerticalPadding)
                             .background(Capsule().fill(Color.orange.opacity(PerglassesTokens.settingsBadgeOpacity)))
                     }
                     if summary.unreadable {
-                        Button("Allow in Settings…", action: openFolderPrivacySettings)
+                        Button(L10n.tr("Allow in Settings…"), action: openFolderPrivacySettings)
                             .buttonStyle(.link)
                             .font(.system(size: PerglassesTokens.fontCaption))
                     }
                 }
-                Text(tildePath(summary.path))
+                Text(verbatim: tildePath(summary.path))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .ltrPinned()
                 if !summary.kinds.isEmpty {
                     KindCounts(counts: summary.kinds).padding(.top, PerglassesTokens.settingsKindTopPadding)
                 }
             }
             Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
             VStack(alignment: .trailing, spacing: PerglassesTokens.settingsRowTextSpacing) {
-                Text(summary.missing || summary.unreadable ? "Kept for when it's back"
-                     : "\(summary.indexed.formatted()) of \(summary.files.formatted()) indexed")
+                Text(summary.missing || summary.unreadable ? L10n.tr("Kept for when it's back")
+                     : L10n.fmt("%@ of %@ indexed", summary.indexed.formatted(), summary.files.formatted()))
                     .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium).monospacedDigit())
                 if !states.isEmpty {
                     if reasons.isEmpty {
@@ -1448,7 +1453,7 @@ private struct FolderStatusRow: View {
                             .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
-                        .help("Why some files aren't searchable")
+                        .help(L10n.tr("Why some files aren't searchable"))
                         .popover(isPresented: $showingReasons, arrowEdge: .bottom) {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: PerglassesTokens.settingsPopoverSpacing) {
@@ -1468,19 +1473,21 @@ private struct FolderStatusRow: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .help("Stop searching this folder")
-            .accessibilityLabel("Remove \((summary.path as NSString).lastPathComponent)")
+            .help(L10n.tr("Stop searching this folder"))
+            .accessibilityLabel(L10n.fmt("Remove %@", (summary.path as NSString).lastPathComponent))
         }
         .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
     }
 
     private var states: String {
-        [summary.pending > 0 ? "\(summary.pending.formatted()) waiting" : nil,
+        [summary.pending > 0 ? L10n.fmt("%@ waiting", summary.pending.formatted()) : nil,
          summary.unfinished > 0
-            ? "\(summary.unfinished.formatted()) long \(summary.unfinished == 1 ? "file" : "files") to finish" : nil,
-         summary.skipped > 0 ? "\(summary.skipped.formatted()) skipped" : nil,
-         summary.failed > 0 ? "\(summary.failed.formatted()) couldn't be read" : nil,
-         summary.leftOutCount > 0 ? "\(summary.leftOutCount.formatted()) not read" : nil].compactMap { $0 }
+            ? (summary.unfinished == 1
+               ? L10n.tr("1 long file to finish")
+               : L10n.fmt("%@ long files to finish", summary.unfinished.formatted())) : nil,
+         summary.skipped > 0 ? L10n.fmt("%@ skipped", summary.skipped.formatted()) : nil,
+         summary.failed > 0 ? L10n.fmt("%@ couldn't be read", summary.failed.formatted()) : nil,
+         summary.leftOutCount > 0 ? L10n.fmt("%@ not read", summary.leftOutCount.formatted()) : nil].compactMap { $0 }
             .joined(separator: " · ")
     }
 
@@ -1513,75 +1520,73 @@ struct StorageSettings: View {
         Form {
             Section {
                 LabeledContent("EmbeddingGemma 2") {
-                    Text("Google · Apache 2.0 · 865 MB")
+                    Text(verbatim: "Google · Apache 2.0 · 865 MB")
+                        .ltrPinned()
                 }
-                LabeledContent("Status") {
+                LabeledContent(L10n.tr("Status")) {
                     HStack(spacing: PerglassesTokens.settingsStorageSpacing) {
                         SettingsStatusIndicator(
-                            label: state.model.download.isReady ? "Downloaded" : state.model.download.progressText,
+                            label: state.model.download.isReady ? L10n.tr("Downloaded") : state.model.download.progressText,
                             tint: state.model.download.isReady ? .green : .orange
                         )
                         switch state.model.download.phase {
                         case .needed, .failed:
-                            Button("Download") { state.model.download.start() }.controlSize(.small)
-                            Button("Use Files…") { state.model.download.chooseFiles(for: NSApp.keyWindow) }
+                            Button(L10n.tr("Download")) { state.model.download.start() }.controlSize(.small)
+                            Button(L10n.tr("Use Files…")) { state.model.download.chooseFiles(for: NSApp.keyWindow) }
                                 .controlSize(.small)
                         default:
                             EmptyView()
                         }
                     }
                 }
-                LabeledContent("Location") {
+                LabeledContent(L10n.tr("Location")) {
                     PathButton(url: state.model.settings.modelsDirectory)
                 }
             } header: {
-                Text("On-Device Embedding Model")
+                Text(L10n.tr("On-Device Embedding Model"))
             } footer: {
                 if !state.model.download.isReady {
                     HStack(alignment: .firstTextBaseline) {
-                        Text("If your network blocks Hugging Face, download the two files on another network and "
-                             + "click Use Files… to choose them. Perglasses checks them before it uses them.")
+                        Text(L10n.tr("If your network blocks Hugging Face, download the two files on another network and click Use Files… to choose them. Perglasses checks them before it uses them."))
                             .font(.system(size: PerglassesTokens.fontCaption))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
-                        Button("Copy Links") {
+                        Button(L10n.tr("Copy Links")) {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(ModelDownload.links, forType: .string)
                         }
                         .controlSize(.small)
-                        .help("Copies the addresses of the two files")
+                        .help(L10n.tr("Copies the addresses of the two files"))
                     }
                 }
             }
-            Section("Search Index") {
-                LabeledContent("Documents index") {
+            Section(L10n.tr("Search Index")) {
+                LabeledContent(L10n.tr("Documents index")) {
                     Text(bytes(state.indexSize))
                         .font(.system(size: PerglassesTokens.fontBody).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
                 if state.model.hasCode {
-                    LabeledContent("Code index") {
+                    LabeledContent(L10n.tr("Code index")) {
                         Text(bytes(state.codeIndexSize))
                             .font(.system(size: PerglassesTokens.fontBody).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
-                LabeledContent("Location") {
+                LabeledContent(L10n.tr("Location")) {
                     PathButton(url: state.model.settings.indexDirectory)
                 }
             }
-            Section("Privacy") {
-                Text("Perglasses reads the folders you choose and keeps what it learns in its index, on this Mac. "
-                     + (state.app.updates.enabled
-                        ? "It goes online to download its model and check for updates. Neither sends information about your files."
-                        : "It goes online to download its model. The download sends no information about your files."))
+            Section(L10n.tr("Privacy")) {
+                Text(state.app.updates.enabled
+                     ? L10n.tr("Perglasses reads the folders you choose and keeps what it learns in its index, on this Mac. It goes online to download its model and check for updates. Neither sends information about your files.")
+                     : L10n.tr("Perglasses reads the folders you choose and keeps what it learns in its index, on this Mac. It goes online to download its model. The download sends no information about your files."))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section {
-                Text("Perglasses \(AppVersionInfo().shortVersion) · "
-                     + "EmbeddingGemma 2 by Google (Apache 2.0), run by llama.cpp (MIT).")
+                Text(L10n.fmt("Perglasses %@ · EmbeddingGemma 2 by Google (Apache 2.0), run by llama.cpp (MIT).", AppVersionInfo().shortVersion))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
             }
@@ -1600,10 +1605,8 @@ struct CodeSettings: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: PerglassesTokens.settingsCodeSpacing) {
-                    Text("Search your code").font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
-                    Text("Find code by what it does, or by a name in it: type code: in the search panel, as in "
-                         + "“code: retry with backoff”. Code has an index of its own, and it never shows up in "
-                         + "other searches.")
+                    Text(L10n.tr("Search your code")).font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
+                    Text(L10n.tr("Find code by what it does, or by a name in it: type code: in the search panel, as in “code: retry with backoff”. Code has an index of its own, and it never shows up in other searches."))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1625,18 +1628,18 @@ struct CodeSettings: View {
             }
             Section {
                 if state.codeSummaries.isEmpty {
-                    Text("No code folders yet. Add the folders that hold your projects.")
+                    Text(L10n.tr("No code folders yet. Add the folders that hold your projects."))
                         .foregroundStyle(.secondary)
                 }
                 ForEach(state.codeSummaries) { summary in
                     FolderStatusRow(summary: summary) { removing = summary }
                 }
             } header: {
-                Text("Code Folders")
+                Text(L10n.tr("Code Folders"))
             } footer: {
                 HStack {
                     Button(action: state.addCodeFolders) {
-                        Label(state.model.hasCode ? "Add Folders…" : "Choose Code Folders…", systemImage: "plus")
+                        Label(state.model.hasCode ? L10n.tr("Add Folders…") : L10n.tr("Choose Code Folders…"), systemImage: "plus")
                     }
                     Spacer()
                 }
@@ -1651,7 +1654,7 @@ struct CodeSettings: View {
                                     width: PerglassesTokens.settingsExcludedRowIconSize,
                                     height: PerglassesTokens.settingsExcludedRowIconSize
                                 )
-                            Text(verbatim: tildePath(folder.path)).lineLimit(1).truncationMode(.middle)
+                            Text(verbatim: tildePath(folder.path)).lineLimit(1).truncationMode(.middle).ltrPinned()
                             Spacer()
                             Button {
                                 state.app.applyCodeFolders(state.model.settings.codeRoots,
@@ -1661,24 +1664,24 @@ struct CodeSettings: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            .help("Search this folder's code again")
-                            .accessibilityLabel("Search \((folder.path as NSString).lastPathComponent) code again")
+                            .help(L10n.tr("Search this folder's code again"))
+                            .accessibilityLabel(L10n.fmt("Search %@ code again", (folder.path as NSString).lastPathComponent))
                         }
                     }
                     if state.model.settings.codeExcluded.isEmpty {
-                        Text("No excluded folders. Git-ignored, vendored, and generated files are skipped automatically.")
+                        Text(L10n.tr("No excluded folders. Git-ignored, vendored, and generated files are skipped automatically."))
                             .font(.system(size: PerglassesTokens.fontCaption))
                             .foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("Excluded Folders")
+                    Text(L10n.tr("Excluded Folders"))
                 } footer: {
                     HStack {
                         Button {
                             state.app.pickFolders(
                                 for: NSApp.keyWindow,
-                                prompt: "Skip",
-                                message: "Choose code folders for Perglasses to skip."
+                                prompt: L10n.tr("Skip"),
+                                message: L10n.tr("Choose code folders for Perglasses to skip.")
                             ) { folders in
                                 guard !folders.isEmpty else { return }
                                 let excluded = state.model.settings.codeExcluded
@@ -1686,59 +1689,57 @@ struct CodeSettings: View {
                                                            excluded: excluded + folders.filter { !excluded.contains($0) })
                             }
                         } label: {
-                            Label("Exclude Folder…", systemImage: "plus")
+                            Label(L10n.tr("Exclude Folder…"), systemImage: "plus")
                         }
                         Spacer()
                     }
                 }
             }
             Section {
-                Picker("Open code in", selection: Binding(get: { CodeEditor.chosen(state.model.settings.codeEditor).id },
+                Picker(L10n.tr("Open code in"), selection: Binding(get: { CodeEditor.chosen(state.model.settings.codeEditor).id },
                                                           set: { state.app.setCodeEditor($0) })) {
                     ForEach(CodeEditor.installed) { editor in Text(editor.name).tag(editor.id) }
                     Text(CodeEditor.defaultApp.name).tag(CodeEditor.defaultApp.id)
                 }
             } header: {
-                Text("Editor")
+                Text(L10n.tr("Editor"))
             } footer: {
-                Text("A result opens there at the line that matched. Space shows the whole file in Quick Look.")
+                Text(L10n.tr("A result opens there at the line that matched. Space shows the whole file in Quick Look."))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
             }
             Section {
-                Text("The code index keeps your code's text on this Mac, as the main index keeps your documents'. "
-                     + "It skips what git ignores, vendored and generated code, data files, and anything that looks "
-                     + "like a key or a password.")
+                Text(L10n.tr("The code index keeps your code's text on this Mac, as the main index keeps your documents'. It skips what git ignores, vendored and generated code, data files, and anything that looks like a key or a password."))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if state.model.hasCode {
                     HStack {
                         Spacer()
-                        Button("Turn Off Code Search…", role: .destructive) { turningOff = true }
+                        Button(L10n.tr("Turn Off Code Search…"), role: .destructive) { turningOff = true }
                     }
                 }
             }
         }
         .formStyle(.grouped)
         .onChange(of: state.model.status) { state.statusChanged() }
-        .confirmationDialog("Turn off code search?", isPresented: $turningOff) {
-            Button("Turn Off", role: .destructive) {
+        .confirmationDialog(L10n.tr("Turn off code search?"), isPresented: $turningOff) {
+            Button(L10n.tr("Turn Off"), role: .destructive) {
                 state.app.applyCodeFolders([], excluded: [])
                 Task { await state.refresh() }
             }
         } message: {
-            Text("The code index (\(bytes(state.codeIndexSize))) is deleted. Turning it on again reads the code again.")
+            Text(L10n.fmt("The code index (%@) is deleted. Turning it on again reads the code again.", bytes(state.codeIndexSize)))
         }
-        .confirmationDialog("Stop searching the code in “\(removing.map { ($0.path as NSString).lastPathComponent } ?? "")”?",
+        .confirmationDialog(L10n.fmt("Stop searching the code in “%@”?", removing.map { ($0.path as NSString).lastPathComponent } ?? ""),
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-            Button("Remove", role: .destructive) {
+            Button(L10n.tr("Remove"), role: .destructive) {
                 guard let removing else { return }
                 state.app.removeCodeFolder(URL(fileURLWithPath: removing.path))
                 Task { await state.refresh() }
             }
         } message: {
-            Text("Its \(removing?.files.formatted() ?? "") code files leave the code index.")
+            Text(L10n.fmt("Its %@ code files leave the code index.", removing?.files.formatted() ?? ""))
         }
     }
 }
@@ -1756,11 +1757,12 @@ private struct AboutSettings: View {
                         .accessibilityHidden(true)
                     Text(versionInfo.name)
                         .font(.title2.weight(.bold))
-                    Text(versionInfo.displayVersion)
+                    Text(verbatim: versionInfo.displayVersion)
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
-                    Text("On-device semantic search, launcher, and workflows for Apple Silicon Macs.")
+                        .ltrPinned()
+                    Text(L10n.tr("On-device semantic search, launcher, and workflows for Apple Silicon Macs."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -1768,27 +1770,28 @@ private struct AboutSettings: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, PerglassesTokens.aboutHeaderVerticalPadding)
             }
-            Section("Credits") {
-                LabeledContent("Website") {
+            Section(L10n.tr("Credits")) {
+                LabeledContent(L10n.tr("Website")) {
                     if let url = URL(string: "https://perglasses.com") {
                         Link("perglasses.com", destination: url)
+                            .ltrPinned()
                     }
                 }
-                LabeledContent("License", value: "MIT License (© 2026)")
-                LabeledContent("Embedding Model", value: "EmbeddingGemma 2 (Apache 2.0)")
-                LabeledContent("Inference Engine", value: "llama.cpp & ggml (MIT)")
-                LabeledContent("Updates", value: "Sparkle (MIT)")
+                LabeledContent(L10n.tr("License"), value: "MIT License (© 2026)")
+                LabeledContent(L10n.tr("Embedding Model"), value: "EmbeddingGemma 2 (Apache 2.0)")
+                LabeledContent(L10n.tr("Inference Engine"), value: "llama.cpp & ggml (MIT)")
+                LabeledContent(L10n.tr("Updates"), value: "Sparkle (MIT)")
             }
             if acknowledgementsURL != nil || licenseURL != nil {
                 Section {
                     HStack(spacing: PerglassesTokens.aboutCreditSpacing) {
                         if let acknowledgementsURL {
-                            Button("Acknowledgements…") {
+                            Button(L10n.tr("Acknowledgements…")) {
                                 NSWorkspace.shared.open(acknowledgementsURL)
                             }
                         }
                         if let licenseURL {
-                            Button("License…") {
+                            Button(L10n.tr("License…")) {
                                 NSWorkspace.shared.open(licenseURL)
                             }
                         }
@@ -1841,11 +1844,11 @@ private struct PathButton: View {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         } label: {
             HStack(spacing: PerglassesTokens.settingsPopoverSpacing) {
-                Text(tildePath(url.path)).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "arrow.right.circle.fill").foregroundStyle(.secondary)
+                Text(verbatim: tildePath(url.path)).lineLimit(1).truncationMode(.middle).ltrPinned()
+                Image(systemName: "arrow.forward.circle.fill").foregroundStyle(.secondary)
             }
         }
         .buttonStyle(.plain)
-        .help("Show in Finder")
+        .help(L10n.tr("Show in Finder"))
     }
 }

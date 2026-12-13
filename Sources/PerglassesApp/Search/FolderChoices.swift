@@ -90,8 +90,9 @@ final class FolderChoices {
                 expanded.insert(row.path)
             } else if selection.isSearched(path) {
                 let by = selection.searchedAs(path)
-                note = "“\(folder.lastPathComponent)” is searched already"
-                    + (by == nil || by == path ? "." : ", as part of “\((by! as NSString).lastPathComponent)”.")
+                note = (by == nil || by == path)
+                    ? L10n.fmt("“%@” is searched already.", folder.lastPathComponent)
+                    : L10n.fmt("“%@” is searched already, as part of “%@”.", folder.lastPathComponent, (by! as NSString).lastPathComponent)
             } else {
                 rows.append(folder)
                 selection.setFolder(path, on: true)
@@ -117,7 +118,7 @@ final class FolderChoices {
                 selection.setSubfolder(path, on: false)
                 deeper.append(path)
             } else {
-                note = "“\(folder.lastPathComponent)” isn't searched anyway."
+                note = L10n.fmt("“%@” isn't searched anyway.", folder.lastPathComponent)
             }
         }
         estimate(rows.filter { row in deeper.contains { FolderSelection.isInside($0, row.path) } })
@@ -270,10 +271,12 @@ private struct FolderRow: View {
     let row: URL
     @State private var showAll = false
 
-    static let laterHelp = "The first pass takes this long. Long PDFs and documents get their first pages in it, "
-        + "and the rest afterwards, once everything else is in."
-    static let codeHelp = "How long reading this code takes, once, and about how much room its index needs. After "
-        + "that, only what changes is read again."
+    static var laterHelp: String {
+        L10n.tr("The first pass takes this long. Long PDFs and documents get their first pages in it, and the rest afterwards, once everything else is in.")
+    }
+    static var codeHelp: String {
+        L10n.tr("How long reading this code takes, once, and about how much room its index needs. After that, only what changes is read again.")
+    }
 
     /// Subfolders shown before "Show N more".
     private static let shortList = 8
@@ -292,7 +295,7 @@ private struct FolderRow: View {
                         SubfolderRow(choices: choices, subfolder: subfolder)
                     }
                     if !showAll, subfolders.count > Self.shortList {
-                        Button("Show \(subfolders.count - Self.shortList) more") { showAll = true }
+                        Button(L10n.fmt("Show %lld more", subfolders.count - Self.shortList)) { showAll = true }
                             .buttonStyle(.link)
                             .font(.system(size: PerglassesTokens.fontCaption))
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -319,19 +322,18 @@ private struct FolderRow: View {
             Button {
                 withAnimation(.easeOut(duration: PerglassesTokens.folderExpandDuration)) { choices.toggleExpanded(row) }
             } label: {
-                Image(systemName: "chevron.right")
+                Image(systemName: open ? "chevron.down" : "chevron.forward")
                     .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(open ? PerglassesTokens.weakerArrowExpandDegrees : 0))
                     .frame(width: PerglassesTokens.folderChevronWidth, height: PerglassesTokens.folderChevronHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .opacity(canOpen ? 1 : 0)
             .disabled(!canOpen)
-            .help(open ? "Hide its subfolders" : "Choose among its subfolders")
-            .accessibilityLabel(open ? "Hide the subfolders of \(row.lastPathComponent)"
-                                : "Show the subfolders of \(row.lastPathComponent)")
+            .help(open ? L10n.tr("Hide its subfolders") : L10n.tr("Choose among its subfolders"))
+            .accessibilityLabel(open ? L10n.fmt("Hide the subfolders of %@", row.lastPathComponent)
+                                : L10n.fmt("Show the subfolders of %@", row.lastPathComponent))
             Checkbox(mark: mark, label: row.lastPathComponent) { choices.toggle(row) }
             Image(nsImage: NSWorkspace.shared.icon(forFile: row.path))
                 .resizable()
@@ -339,24 +341,31 @@ private struct FolderRow: View {
             VStack(alignment: .leading, spacing: PerglassesTokens.folderTextSpacing) {
                 Text(row.lastPathComponent).font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
                 if let estimate, estimate.failed {
-                    Text("Couldn't look inside it; it can still be searched.")
+                    Text(L10n.tr("Couldn't look inside it; it can still be searched."))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 } else if let estimate, !estimate.readable {
                     HStack(spacing: PerglassesTokens.folderErrorSpacing) {
-                        Text("macOS isn't letting Perglasses read it.")
+                        Text(L10n.tr("macOS isn't letting Perglasses read it."))
                             .font(.system(size: PerglassesTokens.fontCaption))
                             .foregroundStyle(.orange)
-                        Button("Allow in Settings…", action: openFolderPrivacySettings)
+                        Button(L10n.tr("Allow in Settings…"), action: openFolderPrivacySettings)
                             .buttonStyle(.link)
                             .font(.system(size: PerglassesTokens.fontCaption))
                     }
                 } else if let part, !part.files.isEmpty {
                     KindCounts(counts: part.files)
+                } else if estimate == nil {
+                    Text(verbatim: tildePath(row.path))
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .ltrPinned()
                 } else {
-                    Text(estimate == nil ? tildePath(row.path)
-                         : estimate!.files.isEmpty ? (choices.code ? "No code here" : "Nothing to search here yet")
-                         : "Nothing to search in the subfolders checked")
+                    Text(estimate!.files.isEmpty
+                         ? (choices.code ? L10n.tr("No code here") : L10n.tr("Nothing to search here yet"))
+                         : L10n.tr("Nothing to search in the subfolders checked"))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -374,7 +383,7 @@ private struct FolderRow: View {
                             .font(.system(size: PerglassesTokens.fontMicro).monospacedDigit())
                             .foregroundStyle(.tertiary)
                     } else if let later = part?.later, later >= 30 {
-                        Text("+ \(roughDuration(later)) later")
+                        Text(L10n.fmt("+ %@ later", roughDuration(later)))
                             .font(.system(size: PerglassesTokens.fontMicro).monospacedDigit())
                             .foregroundStyle(.tertiary)
                     }
@@ -416,7 +425,7 @@ private struct SubfolderRow: View {
             Spacer(minLength: PerglassesTokens.folderTrailingSpacing)
             Text(approximately(subfolder.seconds)
                  + (choices.code ? " · \(roughBytes(subfolder.bytes))"
-                    : subfolder.laterSeconds >= 30 ? " + \(roughDuration(subfolder.laterSeconds)) later" : ""))
+                    : subfolder.laterSeconds >= 30 ? " " + L10n.fmt("+ %@ later", roughDuration(subfolder.laterSeconds)) : ""))
                 .font(.system(size: PerglassesTokens.fontCaption, weight: .medium).monospacedDigit())
                 .foregroundStyle(on ? .secondary : .tertiary)
                 .help(choices.code ? FolderRow.codeHelp : FolderRow.laterHelp)

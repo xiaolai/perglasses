@@ -403,34 +403,34 @@ struct SearchWindowView: View {
     }
 
     private var previewButtonTitle: String {
-        search.showsPreview ? "Hide Preview" : "Show Preview"
+        search.showsPreview ? L10n.tr("Hide Preview") : L10n.tr("Show Preview")
     }
 
     private var previewTooltip: String {
-        guard canTogglePreview else { return "Show/Hide Preview Pane" }
-        return search.showsPreview ? "Hide Preview Pane (⌥⌘P)" : "Show Preview Pane (⌥⌘P)"
+        guard canTogglePreview else { return L10n.tr("Show/Hide Preview Pane") }
+        return search.showsPreview ? L10n.tr("Hide Preview Pane (⌥⌘P)") : L10n.tr("Show Preview Pane (⌥⌘P)")
     }
 
     private var deepToggle: some View {
         Toggle(isOn: $search.deepMode) {
-            Label("Deep", systemImage: "point.3.connected.trianglepath.dotted")
+            Label(L10n.tr("Deep"), systemImage: "point.3.connected.trianglepath.dotted")
                 .labelStyle(.titleAndIcon)
         }
         .toggleStyle(.button)
-        .help(search.deepMode ? "Exit Deep Search (⌥⌘D)" : "Deep Search — multi-hop evidence chain (⌥⌘D)")
-        .accessibilityLabel("Deep Search")
+        .help(search.deepMode ? L10n.tr("Exit Deep Search (⌥⌘D)") : L10n.tr("Deep Search — multi-hop evidence chain (⌥⌘D)"))
+        .accessibilityLabel(L10n.tr("Deep Search"))
     }
 
     private var searchPlaceholder: String {
         if search.deepMode {
-            return "Ask a multi-hop question, press Return…"
+            return L10n.tr("Ask a multi-hop question, press Return…")
         }
         if search.filter == .code {
-            return "Describe the code or a symbol in it…"
+            return L10n.tr("Describe the code or a symbol in it…")
         }
         return model.hasCode
-            ? "Describe it: “zebra in a video”, “code: retry”…"
-            : "Describe it: “receipt”, “zebra in a video”…"
+            ? L10n.tr("Describe it: “zebra in a video”, “code: retry”…")
+            : L10n.tr("Describe it: “receipt”, “zebra in a video”…")
     }
 
     private var filterBinding: Binding<ResultGroupKind?> {
@@ -445,7 +445,7 @@ struct SearchWindowView: View {
     }
 
     private var activeFilterTitle: String {
-        filterBinding.wrappedValue?.title ?? "All"
+        filterBinding.wrappedValue?.localizedTitle ?? L10n.tr("All")
     }
 
     private var activeFilterSymbol: String {
@@ -454,26 +454,26 @@ struct SearchWindowView: View {
 
     private var activeFilterTooltip: String {
         let current = filterBinding.wrappedValue
-        guard let current else { return "Filter by category (All, ⌘1)" }
+        guard let current else { return L10n.tr("Filter by category (All, ⌘1)") }
         let shortcut = availableFilters.firstIndex(of: current).map { "⌘\($0 + 2)" } ?? ""
-        return "Filtering: \(current.title) (\(shortcut))"
+        return L10n.fmt("Filtering: %@ (%@)", current.localizedTitle, L10n.ltr(shortcut))
     }
 
     private func dropdownLabel(for kind: ResultGroupKind) -> String {
         let hasQuery = !search.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard hasQuery else { return kind.title }
+        guard hasQuery else { return kind.localizedTitle }
         if kind == .code {
-            guard search.isCode, let count = search.counts[.code] else { return kind.title }
-            return "\(kind.title) (\(count))"
+            guard search.isCode, let count = search.counts[.code] else { return kind.localizedTitle }
+            return "\(kind.localizedTitle) (\(count.formatted()))"
         }
-        guard !search.isCode, let count = search.counts[kind] else { return kind.title }
-        return "\(kind.title) (\(count))"
+        guard !search.isCode, let count = search.counts[kind] else { return kind.localizedTitle }
+        return "\(kind.localizedTitle) (\(count.formatted()))"
     }
 
     private var filterMenu: some View {
         Menu {
-            Picker("Filter by category", selection: filterBinding) {
-                Text("All").tag(ResultGroupKind?.none)
+            Picker(L10n.tr("Filter by category"), selection: filterBinding) {
+                Text(L10n.tr("All")).tag(ResultGroupKind?.none)
                 Divider()
                 ForEach(availableFilters, id: \.self) { kind in
                     Label(dropdownLabel(for: kind), systemImage: kind.symbol)
@@ -486,21 +486,21 @@ struct SearchWindowView: View {
                 .labelStyle(.titleAndIcon)
         }
         .help(activeFilterTooltip)
-        .accessibilityLabel("Filter: \(activeFilterTitle)")
+        .accessibilityLabel(L10n.fmt("Filter: %@", activeFilterTitle))
     }
 
     @ViewBuilder private var content: some View {
         if !model.hasFolders {
             VStack(spacing: 0) {
                 BrandMark()
-                Text("Choose folders to search")
+                Text(L10n.tr("Choose folders to search"))
                     .font(.system(size: PerglassesTokens.fontTitle2, weight: .bold))
                     .padding(.top, PerglassesTokens.chooseFoldersTitleTopPadding)
-                Text("Perglasses only looks where you tell it to.")
+                Text(L10n.tr("Perglasses only looks where you tell it to."))
                     .font(.system(size: PerglassesTokens.fontBody))
                     .foregroundStyle(.secondary)
                     .padding(.top, PerglassesTokens.chooseFoldersSubtitleTopPadding)
-                Button("Choose Folders…") { app.chooseFolders() }
+                Button(L10n.tr("Choose Folders…")) { app.chooseFolders() }
                     .controlSize(.large)
                     .keyboardShortcut(.defaultAction)
                     .padding(.top, PerglassesTokens.chooseFoldersButtonTopPadding)
@@ -517,9 +517,9 @@ struct SearchWindowView: View {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if search.results.isEmpty {
             EmptyState(symbol: search.isCode ? FileKind.code.symbol : "magnifyingglass",
-                       title: "No good matches for “\(search.query.trimmingCharacters(in: .whitespaces))”",
-                       message: search.isCode ? "Try saying what the code does, or a name that's in it."
-                           : "Try describing what's in it: what you'd see or hear, or words you remember.")
+                       title: L10n.fmt("No good matches for “%@”", search.query.trimmingCharacters(in: .whitespaces)),
+                       message: search.isCode ? L10n.tr("Try saying what the code does, or a name that's in it.")
+                           : L10n.tr("Try describing what's in it: what you'd see or hear, or words you remember."))
         } else if search.isCode {
             CodeResultsList(search: search)
         } else {
@@ -536,7 +536,7 @@ struct SearchWindowView: View {
             Button(model.statusLine) { app.showSettings(.indexing) }
                 .buttonStyle(.plain)
                 .lineLimit(1)
-                .help("Folders and indexing")
+                .help(L10n.tr("Folders and indexing"))
             Spacer()
             if search.effectiveHasResults, !search.query.isEmpty {
                 Text(model.resultsCaveat ?? resultCount).lineLimit(1)
@@ -545,11 +545,11 @@ struct SearchWindowView: View {
                 Button {
                     app.updates.checkNow()
                 } label: {
-                    Label("Perglasses \(version) is available", systemImage: "arrow.down.circle.fill")
+                    Label(L10n.fmt("Perglasses %@ is available", version), systemImage: "arrow.down.circle.fill")
                         .foregroundStyle(Brand.cobalt)
                 }
                 .buttonStyle(.plain)
-                .help("See what's new and update")
+                .help(L10n.tr("See what's new and update"))
             }
         }
         .font(.system(size: PerglassesTokens.fontCaption))
@@ -561,11 +561,11 @@ struct SearchWindowView: View {
     private var resultCount: String {
         if search.deepMode {
             let count = search.deepRows.count
-            return count == 1 ? "1 evidence item" : "\(count) evidence items"
+            return count == 1 ? L10n.tr("1 evidence item") : L10n.fmt("%@ evidence items", count.formatted())
         }
         let count = search.results.ranked.count
-        return (count == 1 ? "1 result" : "\(count) results")
-            + (search.results.weaker.isEmpty ? "" : " · \(search.results.weaker.count) weaker")
+        let base = count == 1 ? L10n.tr("1 result") : L10n.fmt("%@ results", count.formatted())
+        return search.results.weaker.isEmpty ? base : L10n.fmt("%@ · %@ weaker", base, search.results.weaker.count.formatted())
     }
 }
 
@@ -614,7 +614,7 @@ private struct SearchToolbarModifier<Mark: View, Filter: View, Deep: View>: View
             Button {
                 showsPreview.toggle()
             } label: {
-                Label(previewButtonTitle, systemImage: "sidebar.right")
+                Label(previewButtonTitle, systemImage: "sidebar.trailing")
             }
             .disabled(!canTogglePreview)
             .help(previewTooltip)
@@ -622,9 +622,9 @@ private struct SearchToolbarModifier<Mark: View, Filter: View, Deep: View>: View
             Button {
                 openSettings()
             } label: {
-                Label("Settings", systemImage: "gearshape")
+                Label(L10n.tr("Settings"), systemImage: "gearshape")
             }
-            .help("Settings (⌘,)")
+            .help(L10n.tr("Settings (⌘,)"))
         }
     }
 }
@@ -842,17 +842,18 @@ private struct GridCell: View {
                         RoundedRectangle(cornerRadius: PerglassesTokens.gridTitleCornerRadius, style: .continuous)
                             .fill(selected ? selectionFill : .clear)
                     )
-                Text(row.folder)
+                Text(verbatim: row.folder)
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.head)
+                    .ltrPinned()
             }
             .padding(.horizontal, PerglassesTokens.gridSubtitleHorizontalPadding)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.kind.title), \(row.name), \(row.reason)")
+        .accessibilityLabel("\(row.kind.localizedTitle), \(row.name), \(row.reason)")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: row.openTitle, open)
     }
@@ -930,17 +931,19 @@ private struct CodeResultRow: View {
                         .foregroundStyle(selected ? selectionText : .primary)
                         .lineLimit(1)
                     if let place = row.place { PlaceBadge(text: place) }
-                    Text(row.folder)
+                    Text(verbatim: row.folder)
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(selected ? selectionText.opacity(PerglassesTokens.codeRowSelectedFolderOpacity) : .secondary)
                         .lineLimit(1)
                         .truncationMode(.head)
+                        .ltrPinned()
                 }
                 if let excerpt = row.excerpt {
                     Text(highlighted(excerpt, size: PerglassesTokens.fontCaption))
                         .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
                         .foregroundStyle(selected ? selectionText.opacity(PerglassesTokens.codeRowSelectedExcerptOpacity) : .secondary)
                         .lineLimit(2)
+                        .ltrPinned()
                 }
             }
             Spacer(minLength: 0)
@@ -954,7 +957,7 @@ private struct CodeResultRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Code, \(row.name), \(row.reason)")
+        .accessibilityLabel("\(L10n.tr("Code")), \(row.name), \(row.reason)")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: row.openTitle, open)
     }
@@ -972,18 +975,17 @@ private struct CodeOffOrHint: View {
                 .font(.system(size: PerglassesTokens.fontAudioSymbol, weight: .medium))
                 .foregroundStyle(Brand.gradient)
             if phase == .codeOff {
-                Text("Code search is off").font(.system(size: PerglassesTokens.fontTitle3, weight: .semibold))
-                Text("Perglasses can find code by what it does, in the folders you pick. Code gets an index of its own and "
-                     + "never shows up in other searches.")
+                Text(L10n.tr("Code search is off")).font(.system(size: PerglassesTokens.fontTitle3, weight: .semibold))
+                Text(L10n.tr("Perglasses can find code by what it does, in the folders you pick. Code gets an index of its own and never shows up in other searches."))
                     .font(.system(size: PerglassesTokens.fontBody))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: PerglassesTokens.codeHintWindowMaxWidth)
-                Button("Choose Code Folders…", action: chooseFolders)
+                Button(L10n.tr("Choose Code Folders…"), action: chooseFolders)
                     .padding(.top, PerglassesTokens.codeHintWindowButtonTop)
             } else {
-                Text("Search your code").font(.system(size: PerglassesTokens.fontTitle3, weight: .semibold))
-                Text("Say what the code does, or type a name that's in it.")
+                Text(L10n.tr("Search your code")).font(.system(size: PerglassesTokens.fontTitle3, weight: .semibold))
+                Text(L10n.tr("Say what the code does, or type a name that's in it."))
                     .font(.system(size: PerglassesTokens.fontBody))
                     .foregroundStyle(.secondary)
             }
@@ -1026,10 +1028,11 @@ struct WeakerToggle: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: PerglassesTokens.gridCellSpacing) {
-                Image(systemName: "chevron.right")
+                Image(systemName: expanded ? "chevron.down" : "chevron.forward")
                     .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
-                    .rotationEffect(.degrees(expanded ? PerglassesTokens.weakerArrowExpandDegrees : 0))
-                Text(expanded ? "Weaker matches" : "\(count) weaker \(count == 1 ? "match" : "matches")")
+                Text(expanded
+                     ? L10n.tr("Weaker matches")
+                     : (count == 1 ? L10n.tr("1 weaker match") : L10n.fmt("%@ weaker matches", count.formatted())))
                     .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
             }
             .foregroundStyle(.secondary)
@@ -1082,18 +1085,17 @@ private struct SearchHome: View {
     var body: some View {
         VStack(spacing: 0) {
             BrandMark()
-            Text("Find files by what’s inside.")
+            Text(L10n.tr("Find files by what’s inside."))
                 .font(.system(size: PerglassesTokens.fontLargeTitle, weight: .bold))
                 .padding(.top, PerglassesTokens.homeTitleTopPadding)
-            Text("Type what you remember in the search field above: what's in it, what it looks or sounds like, or "
-                 + "words from it.")
+            Text(L10n.tr("Type what you remember in the search field above: what's in it, what it looks or sounds like, or words from it."))
                 .font(.system(size: PerglassesTokens.fontBody))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: PerglassesTokens.homeSubtitleMaxWidth)
                 .padding(.top, PerglassesTokens.homeSubtitleTopPadding)
-            Text("TRY")
+            Text(L10n.tr("TRY"))
                 .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
                 .tracking(PerglassesTokens.homeTryTracking)
                 .foregroundStyle(.tertiary)
@@ -1109,15 +1111,15 @@ private struct SearchHome: View {
                 if !kinds.isEmpty {
                     HStack(spacing: PerglassesTokens.homeKindRowSpacing) {
                         KindCounts(counts: kinds)
-                        Text("in \(folders)")
+                        Text(L10n.fmt("in %@", folders))
                     }
                 } else if model.status.searchable > 0 {
-                    Text("\(model.status.searchable.formatted()) files to search in \(folders)")
+                    Text(L10n.fmt("%@ files to search in %@", model.status.searchable.formatted(), folders))
                 }
                 if let hotkey = model.hotkey {
                     HStack(spacing: PerglassesTokens.homeHotkeySpacing) {
                         Keycaps(caps: hotkey.caps, size: PerglassesTokens.homeHotkeyCapSize)
-                        Text("opens Perglasses from any app")
+                        Text(L10n.tr("opens Perglasses from any app"))
                     }
                 }
             }
@@ -1143,7 +1145,7 @@ private struct SearchHome: View {
 
     private var folders: String {
         let names = model.settings.roots.map(\.lastPathComponent)
-        return names.count <= 3 ? names.formatted(.list(type: .and)) : "\(names.count) folders"
+        return names.count <= 3 ? names.formatted(.list(type: .and)) : L10n.fmt("%@ folders", names.count.formatted())
     }
 }
 
@@ -1197,7 +1199,7 @@ private struct ExampleChip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help("Search for “\(text)”")
+        .help(L10n.fmt("Search for “%@”", text))
         .onHover { inside in
             hovering = inside
             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }

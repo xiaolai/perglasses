@@ -1,4 +1,5 @@
 import PerglassesCore
+import PerglassesLauncher
 import Foundation
 
 /// How much there is to index in a folder and how long the first pass takes, from `perglasses estimate --json` (run as
@@ -136,22 +137,15 @@ nonisolated final class LineBuffer: @unchecked Sendable {
 
 /// "≈ 8 s", "≈ 2 min", or "< 1 s" for a few short files.
 nonisolated func approximately(_ seconds: Double) -> String {
-    seconds < 0.5 ? "< 1 s" : "≈ \(roughDuration(seconds))"
+    seconds < 0.5 ? L10n.tr("< 1 s") : L10n.fmt("≈ %@", roughDuration(seconds))
 }
 
-/// "8 s", "2 min", "1.5 h": the precision an estimate deserves.
+/// "8 s", "2 min", "1.5 h": locale-aware duration formatting via `LocaleFormatters`.
 nonisolated func roughDuration(_ seconds: Double) -> String {
-    switch seconds {
-    case ..<90: "\(Int(seconds.rounded())) s"
-    case ..<5400: "\(Int((seconds / 60).rounded())) min"
-    default: String(format: "%.1f h", seconds / 3600)
-    }
+    LocaleFormatters.roughDuration(seconds)
 }
 
-/// "40 MB", "1.2 GB": the precision an estimate of an index's size deserves.
+/// "40 MB", "1.2 GB": locale-aware byte size estimate via `LocaleFormatters`.
 nonisolated func roughBytes(_ bytes: Double) -> String {
-    let formatter = ByteCountFormatter()
-    formatter.countStyle = .file
-    formatter.allowedUnits = bytes < 1_000_000 ? [.useKB] : bytes < 1_000_000_000 ? [.useMB] : [.useGB]
-    return formatter.string(fromByteCount: Int64(bytes < 10_000_000 ? bytes : (bytes / 1_000_000).rounded() * 1_000_000))
+    LocaleFormatters.roughByteCount(bytes)
 }

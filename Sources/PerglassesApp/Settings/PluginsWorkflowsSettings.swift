@@ -82,6 +82,7 @@ struct SettingsShortcutPill: View {
                     )
             )
             .fixedSize()
+            .ltrPinned()
     }
 }
 
@@ -133,17 +134,17 @@ struct PluginsWorkflowsSettings: View {
 
     var body: some View {
         Form {
-            Section("Create Workflow") {
+            Section(L10n.tr("Create Workflow")) {
                 VStack(alignment: .leading, spacing: PerglassesTokens.settingsControlSpacing) {
                     HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
                         TextField(
                             "",
                             text: $promptText,
-                            prompt: Text(verbatim: "Describe a shortcut, e.g. \"⌥⌘7 pastes my email\"")
+                            prompt: Text(verbatim: L10n.tr("Describe a shortcut, e.g. \"⌥⌘7 pastes my email\""))
                         )
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("Describe a new workflow")
+                        .accessibilityLabel(L10n.tr("Describe a new workflow"))
                         .onSubmit { synthesizeDraft() }
 
                         if voice.isListening {
@@ -155,15 +156,15 @@ struct PluginsWorkflowsSettings: View {
                             } label: {
                                 HStack(spacing: PerglassesTokens.settingsStatusDotSpacing) {
                                     Image(systemName: "waveform")
-                                    Text("Stop")
+                                    Text(L10n.tr("Stop"))
                                 }
                                 .padding(.horizontal, PerglassesTokens.settingsMicActivePaddingH)
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(.red)
                             .controlSize(.regular)
-                            .help("Stop voice dictation")
-                            .accessibilityLabel("Stop dictation")
+                            .help(L10n.tr("Stop voice dictation"))
+                            .accessibilityLabel(L10n.tr("Stop dictation"))
                         } else {
                             Button {
                                 voice.toggle { text, isFinal in
@@ -175,11 +176,11 @@ struct PluginsWorkflowsSettings: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.regular)
-                            .help("Dictate a workflow on-device")
-                            .accessibilityLabel("Dictate workflow")
+                            .help(L10n.tr("Dictate a workflow on-device"))
+                            .accessibilityLabel(L10n.tr("Dictate workflow"))
                         }
 
-                        Button("Create") {
+                        Button(L10n.tr("Create")) {
                             synthesizeDraft()
                         }
                         .buttonStyle(.borderedProminent)
@@ -205,7 +206,7 @@ struct PluginsWorkflowsSettings: View {
                     }
                 }
 
-                Picker("Voice Language", selection: Binding(
+                Picker(L10n.tr("Voice Language"), selection: Binding(
                     get: { voice.localeChoice },
                     set: { voice.localeChoice = $0 }
                 )) {
@@ -216,7 +217,7 @@ struct PluginsWorkflowsSettings: View {
                 .pickerStyle(.menu)
             }
 
-            Section("Bundled Plugins") {
+            Section(L10n.tr("Bundled Plugins")) {
                 ForEach(PluginPackID.allCases) { pack in
                     HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
                         SettingsIconBadge(
@@ -226,10 +227,10 @@ struct PluginsWorkflowsSettings: View {
                             dimmed: !state.packState.isEnabled(pack)
                         )
                         VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                            Text(pack.title)
+                            Text(pack.localizedTitle)
                                 .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
                                 .lineLimit(1)
-                            Text(pack.subtitle)
+                            Text(pack.localizedSubtitle)
                                 .font(.system(size: PerglassesTokens.fontCaption))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
@@ -237,7 +238,7 @@ struct PluginsWorkflowsSettings: View {
                         }
                         Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
                         HStack(spacing: PerglassesTokens.settingsControlSpacing) {
-                            Button("Configure…") {
+                            Button(L10n.tr("Configure…")) {
                                 state.configuringPack = pack
                             }
                             .controlSize(.small)
@@ -251,16 +252,16 @@ struct PluginsWorkflowsSettings: View {
                             ))
                             .labelsHidden()
                             .toggleStyle(.switch)
-                            .accessibilityLabel("Enable \(pack.title)")
+                            .accessibilityLabel(L10n.fmt("Enable %@", pack.localizedTitle))
                         }
                     }
                     .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
                 }
             }
 
-            Section("My Workflows") {
+            Section(L10n.tr("My Workflows")) {
                 if state.workflows.isEmpty {
-                    Text("No personal workflows yet. Describe one above or import a saved workflow.")
+                    Text(L10n.tr("No personal workflows yet. Describe one above or import a saved workflow."))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 } else {
@@ -273,14 +274,14 @@ struct PluginsWorkflowsSettings: View {
                     Button {
                         importPGFlowFile()
                     } label: {
-                        Label("Import…", systemImage: "square.and.arrow.down")
+                        Label(L10n.tr("Import…"), systemImage: "square.and.arrow.down")
                     }
                     .controlSize(.small)
 
                     Button {
                         showingImportRecipe = true
                     } label: {
-                        Label("Paste Shared…", systemImage: "doc.on.clipboard")
+                        Label(L10n.tr("Paste Shared…"), systemImage: "doc.on.clipboard")
                     }
                     .controlSize(.small)
 
@@ -289,7 +290,7 @@ struct PluginsWorkflowsSettings: View {
                     Button {
                         openWorkflowsFolder()
                     } label: {
-                        Label("Open Folder", systemImage: "folder")
+                        Label(L10n.tr("Open Folder"), systemImage: "folder")
                     }
                     .controlSize(.small)
                 }
@@ -297,7 +298,7 @@ struct PluginsWorkflowsSettings: View {
 
             Section {
                 if state.shortcuts.isEmpty {
-                    Text("No macOS Shortcuts found yet. Click Refresh to scan installed Apple Shortcuts.")
+                    Text(L10n.tr("No macOS Shortcuts found yet. Click Refresh to scan installed Apple Shortcuts."))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 } else {
@@ -311,29 +312,30 @@ struct PluginsWorkflowsSettings: View {
                         state.app.launcher.shortcutsCatalog.refreshInBackground(force: true)
                         state.shortcuts = state.app.launcher.shortcutsCatalog.allShortcuts
                     } label: {
-                        Label("Refresh Shortcuts", systemImage: "arrow.clockwise")
+                        Label(L10n.tr("Refresh Shortcuts"), systemImage: "arrow.clockwise")
                     }
                     .controlSize(.small)
 
                     Spacer(minLength: 0)
                 }
             } header: {
-                Text("Apple Shortcuts")
+                Text(L10n.tr("Apple Shortcuts"))
             } footer: {
-                Text("Assign a 2–4 letter Quick Key (e.g. nr, sm) to rank any Shortcut #1 in Quick Search.")
+                Text(L10n.tr("Assign a 2–4 letter Quick Key (e.g. nr, sm) to rank any Shortcut #1 in Quick Search."))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
             }
 
-            Section("Sync Folder") {
-                LabeledContent("Workflows folder") {
+            Section(L10n.tr("Sync Folder")) {
+                LabeledContent(L10n.tr("Workflows folder")) {
                     HStack(spacing: PerglassesTokens.previewActionsSpacing) {
                         Text(verbatim: tildePath(state.model.settings.launcherSyncDirectory.path))
                             .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Button("Choose…") {
+                            .ltrPinned()
+                        Button(L10n.tr("Choose…")) {
                             let panel = NSOpenPanel()
                             panel.canChooseDirectories = true
                             panel.canChooseFiles = false
@@ -361,7 +363,7 @@ struct PluginsWorkflowsSettings: View {
                     try state.app.launcher.pluginStore.save(approved, pinTrust: true)
                     state.workflows = state.app.launcher.pluginStore.workflows
                     state.app.reloadDynamicHotkeys()
-                    draftStatus = "Imported “\(approved.name)” and verified locally."
+                    draftStatus = L10n.fmt("Imported “%@” and verified locally.", approved.name)
                     return nil
                 } catch {
                     return error.localizedDescription
@@ -379,7 +381,7 @@ struct PluginsWorkflowsSettings: View {
                         try state.app.launcher.pluginStore.save(flow, pinTrust: true)
                         state.workflows = state.app.launcher.pluginStore.workflows
                         state.app.reloadDynamicHotkeys()
-                        draftStatus = "Imported “\(flow.name)” into My Workflows."
+                        draftStatus = L10n.fmt("Imported “%@” into My Workflows.", flow.name)
                         return nil
                     } catch {
                         return error.localizedDescription
@@ -436,7 +438,7 @@ struct PluginsWorkflowsSettings: View {
                 ))
                 .labelsHidden()
                 .toggleStyle(.switch)
-                .accessibilityLabel("Enable \(flow.name)")
+                .accessibilityLabel(L10n.fmt("Enable %@", flow.name))
 
                 Menu {
                     Button {
@@ -446,14 +448,14 @@ struct PluginsWorkflowsSettings: View {
                             currentAlias: flow.trigger.normalizedQuickKey ?? ""
                         )
                     } label: {
-                        Label("Set Quick Key…", systemImage: "key")
+                        Label(L10n.tr("Set Quick Key…"), systemImage: "key")
                     }
                     Button {
                         if let url = state.app.launcher.pluginStore.fileURL(forID: flow.id) {
                             NSWorkspace.shared.activateFileViewerSelecting([url])
                         }
                     } label: {
-                        Label("Reveal in Finder", systemImage: "folder")
+                        Label(L10n.tr("Reveal in Finder"), systemImage: "folder")
                     }
                     Divider()
                     Button(role: .destructive) {
@@ -461,7 +463,7 @@ struct PluginsWorkflowsSettings: View {
                         state.workflows = state.app.launcher.pluginStore.workflows
                         state.app.reloadDynamicHotkeys()
                     } label: {
-                        Label("Delete Workflow", systemImage: "trash")
+                        Label(L10n.tr("Delete Workflow"), systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -471,8 +473,8 @@ struct PluginsWorkflowsSettings: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("Workflow actions")
-                .accessibilityLabel("Actions for \(flow.name)")
+                .help(L10n.tr("Workflow actions"))
+                .accessibilityLabel(L10n.fmt("Actions for %@", flow.name))
             }
         }
         .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
@@ -491,7 +493,9 @@ struct PluginsWorkflowsSettings: View {
                 VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
                     Text(draft.name)
                         .font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
-                    Text("\(plan.steps.count) \(plan.steps.count == 1 ? "action" : "actions") ready to save")
+                    Text(plan.steps.count == 1
+                         ? L10n.tr("1 action ready to save")
+                         : L10n.fmt("%@ actions ready to save", plan.steps.count.formatted()))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 }
@@ -524,12 +528,12 @@ struct PluginsWorkflowsSettings: View {
                     alignment: .leading
                 )
                 Spacer(minLength: 0)
-                Button("Discard") {
+                Button(L10n.tr("Discard")) {
                     draftFlow = nil
                     draftPlan = nil
                     draftHotkey = nil
                 }
-                Button("Save & Activate") {
+                Button(L10n.tr("Save & Activate")) {
                     saveDraftFlow()
                 }
                 .buttonStyle(.borderedProminent)
@@ -555,7 +559,7 @@ struct PluginsWorkflowsSettings: View {
                 Text(shortcut.name)
                     .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
                     .lineLimit(1)
-                Text(shortcut.quickKey.map { "Quick Key: \($0)" } ?? (shortcut.folder ?? "Apple Shortcut"))
+                Text(shortcut.quickKey.map { L10n.fmt("Quick Key: %@", L10n.ltr($0)) } ?? (shortcut.folder ?? L10n.tr("Apple Shortcut")))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -567,7 +571,7 @@ struct PluginsWorkflowsSettings: View {
                 if let qk = shortcut.quickKey {
                     SettingsShortcutPill(text: qk)
                 }
-                Button(shortcut.quickKey == nil ? "Set Quick Key…" : "Edit…") {
+                Button(shortcut.quickKey == nil ? L10n.tr("Set Quick Key…") : L10n.tr("Edit…")) {
                     quickKeyTarget = .shortcut(
                         name: shortcut.name,
                         currentAlias: shortcut.quickKey ?? ""
@@ -583,7 +587,7 @@ struct PluginsWorkflowsSettings: View {
         let trimmed = rawAlias.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             guard let normalized = QuickKeyNormalizer.normalize(trimmed) else {
-                return "Quick Key must be 2–4 letters or digits (e.g. em, nr, sm)."
+                return L10n.tr("Quick Key must be 2–4 letters or digits (e.g. em, nr, sm).")
             }
             switch target {
             case let .workflow(id, _, _):
@@ -615,26 +619,28 @@ struct PluginsWorkflowsSettings: View {
     private func workflowSubtitle(_ flow: PGFlowDocument, trusted: Bool) -> String {
         var parts: [String] = []
         let count = flow.steps.count
-        parts.append("\(count) \(count == 1 ? "action" : "actions")")
+        parts.append(count == 1 ? L10n.tr("1 action") : L10n.fmt("%@ actions", count.formatted()))
         if let qk = flow.trigger.normalizedQuickKey {
-            parts.append("Quick Key: \(qk)")
+            parts.append(L10n.fmt("Quick Key: %@", L10n.ltr(qk)))
         }
         if let kw = flow.trigger.keyword, !kw.isEmpty {
-            parts.append("keyword: \(kw)")
+            parts.append(L10n.fmt("keyword: %@", L10n.ltr(kw)))
         }
         if flow.usesAI {
-            parts.append("AI-assisted")
+            parts.append(L10n.tr("AI-assisted"))
         }
         if !trusted {
-            parts.append("Needs approval")
+            parts.append(L10n.tr("Needs approval"))
         }
         return parts.joined(separator: " · ")
     }
 
     private func workflowTooltip(_ flow: PGFlowDocument, trusted: Bool) -> String {
         let digestPrefix = String(flow.canonicalDigest().prefix(12))
-        let status = trusted ? "Verified locally (SHA-256 \(digestPrefix)…)" : "Not yet verified locally"
-        return "\(flow.name) · \(flow.computedTier.badgeTitle) · \(status)"
+        let status = trusted
+            ? L10n.fmt("Verified locally (SHA-256 %@…)", L10n.ltr(digestPrefix))
+            : L10n.tr("Not yet verified locally")
+        return "\(flow.name) · \(flow.computedTier.localizedBadgeTitle) · \(status)"
     }
 
     private func openWorkflowsFolder() {
@@ -645,7 +651,7 @@ struct PluginsWorkflowsSettings: View {
     private func synthesizeDraft() {
         let cleaned = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
-        draftStatus = "Creating workflow…"
+        draftStatus = L10n.tr("Creating workflow…")
         let ctx = ContextPacket.captureLive(provenance: state.app.launcher.provenance)
         let cfg = state.app.launcher.synthesisConfig
         let engine = state.app.launcher.synthesisEngine
@@ -656,7 +662,7 @@ struct PluginsWorkflowsSettings: View {
             draftFlow = doc
             draftPlan = result.dryRunPlan
             draftHotkey = doc.trigger.hotkey
-            draftStatus = result.note ?? "Review the steps below, then click Save & Activate."
+            draftStatus = result.note ?? L10n.tr("Review the steps below, then click Save & Activate.")
         }
     }
 
@@ -667,13 +673,13 @@ struct PluginsWorkflowsSettings: View {
             try state.app.launcher.pluginStore.save(flow, pinTrust: true)
             state.workflows = state.app.launcher.pluginStore.workflows
             state.app.reloadDynamicHotkeys()
-            draftStatus = "Saved “\(flow.name)” to My Workflows."
+            draftStatus = L10n.fmt("Saved “%@” to My Workflows.", flow.name)
             draftFlow = nil
             draftPlan = nil
             draftHotkey = nil
             promptText = ""
         } catch {
-            draftStatus = "Could not save workflow: \(error.localizedDescription)"
+            draftStatus = L10n.fmt("Could not save workflow: %@", error.localizedDescription)
         }
     }
 
@@ -682,7 +688,7 @@ struct PluginsWorkflowsSettings: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a workflow file to review and import."
+        panel.message = L10n.tr("Choose a workflow file to review and import.")
         if panel.runModal() == .OK, let url = panel.url,
            let data = try? Data(contentsOf: url),
            let doc = try? PGFlowDocument.decode(from: data) {
@@ -704,15 +710,15 @@ private struct PackConfigModal: View {
             HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
                 SettingsIconBadge(symbol: pack.symbol, tint: pack.tint, style: .row)
                 VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                    Text(pack.title)
+                    Text(pack.localizedTitle)
                         .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
-                    Text(pack.subtitle)
+                    Text(pack.localizedSubtitle)
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
-                Button("Done") { dismiss() }
+                Button(L10n.tr("Done")) { dismiss() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             }
@@ -750,19 +756,19 @@ struct WebSearchesConfigView: View {
 
     var body: some View {
         Form {
-            Section("Quick Search Shortcuts") {
-                LabeledContent("Search Google") {
+            Section(L10n.tr("Quick Search Shortcuts")) {
+                LabeledContent(L10n.tr("Search Google")) {
                     SettingsShortcutPill(text: "⌃↩")
                 }
-                LabeledContent("Ask Google AI Mode") {
+                LabeledContent(L10n.tr("Ask Google AI Mode")) {
                     SettingsShortcutPill(text: "⌥↩")
                 }
-                LabeledContent("Generate AI Workflow") {
+                LabeledContent(L10n.tr("Generate AI Workflow")) {
                     SettingsShortcutPill(text: "⌘↩")
                 }
             }
 
-            Section("Custom Web Searches") {
+            Section(L10n.tr("Custom Web Searches")) {
                 ForEach(state.webSearches) { template in
                     HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
                         SettingsIconBadge(
@@ -776,7 +782,7 @@ struct WebSearchesConfigView: View {
                                     .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
                                     .lineLimit(1)
                                 if template.isFallback {
-                                    Text("Fallback")
+                                    Text(L10n.tr("Fallback"))
                                         .font(.system(size: PerglassesTokens.fontMicro, weight: .medium))
                                         .foregroundStyle(.secondary)
                                 }
@@ -786,6 +792,7 @@ struct WebSearchesConfigView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
+                                .ltrPinned()
                         }
                         Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
                         HStack(spacing: PerglassesTokens.settingsWorkflowActionSpacing) {
@@ -796,20 +803,20 @@ struct WebSearchesConfigView: View {
                             ))
                             .labelsHidden()
                             .toggleStyle(.switch)
-                            .help("Show as fallback in Quick Search")
-                            .accessibilityLabel("Show \(template.name) as fallback")
+                            .help(L10n.tr("Show as fallback in Quick Search"))
+                            .accessibilityLabel(L10n.fmt("Show %@ as fallback", template.name))
 
                             Menu {
                                 Button {
                                     editingWebSearch = template
                                 } label: {
-                                    Label("Edit…", systemImage: "pencil")
+                                    Label(L10n.tr("Edit…"), systemImage: "pencil")
                                 }
                                 Divider()
                                 Button(role: .destructive) {
                                     deleteTemplate(template)
                                 } label: {
-                                    Label("Delete", systemImage: "trash")
+                                    Label(L10n.tr("Delete"), systemImage: "trash")
                                 }
                             } label: {
                                 Image(systemName: "ellipsis.circle")
@@ -819,8 +826,8 @@ struct WebSearchesConfigView: View {
                             .menuStyle(.borderlessButton)
                             .menuIndicator(.hidden)
                             .fixedSize()
-                            .help("Search actions")
-                            .accessibilityLabel("Actions for \(template.name)")
+                            .help(L10n.tr("Search actions"))
+                            .accessibilityLabel(L10n.fmt("Actions for %@", template.name))
                         }
                     }
                     .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
@@ -829,7 +836,7 @@ struct WebSearchesConfigView: View {
                 Button {
                     showingNewWebSearch = true
                 } label: {
-                    Label("Add Web Search…", systemImage: "plus")
+                    Label(L10n.tr("Add Web Search…"), systemImage: "plus")
                 }
             }
         }
@@ -855,7 +862,7 @@ struct WebSearchesConfigView: View {
             state.webSearches = state.app.launcher.dataStore.webSearches
             return nil
         } catch {
-            return "Could not save web searches: \(error.localizedDescription)"
+            return L10n.fmt("Could not save web searches: %@", error.localizedDescription)
         }
     }
 
@@ -890,26 +897,27 @@ private struct PGFlowReviewImportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
-            Text("Review Workflow")
+            Text(L10n.tr("Review Workflow"))
                 .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
 
             Form {
-                LabeledContent("Name") { Text(flow.name) }
-                LabeledContent("Safety Level") { Text(flow.computedTier.badgeTitle) }
+                LabeledContent(L10n.tr("Name")) { Text(flow.name) }
+                LabeledContent(L10n.tr("Safety Level")) { Text(flow.computedTier.localizedBadgeTitle) }
                 if let hk = flow.trigger.hotkey {
-                    LabeledContent("Shortcut") {
+                    LabeledContent(L10n.tr("Shortcut")) {
                         SettingsShortcutPill(text: KeyCombo(hk)?.display ?? hk)
                     }
                 }
                 if let kw = flow.trigger.keyword {
-                    LabeledContent("Keyword") {
+                    LabeledContent(L10n.tr("Keyword")) {
                         SettingsShortcutPill(text: kw)
                     }
                 }
-                LabeledContent("Trust Fingerprint") {
+                LabeledContent(L10n.tr("Trust Fingerprint")) {
                     Text(verbatim: String(flow.canonicalDigest().prefix(16)) + "…")
                         .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
                         .foregroundStyle(.secondary)
+                        .ltrPinned()
                 }
             }
             .formStyle(.grouped)
@@ -922,9 +930,9 @@ private struct PGFlowReviewImportSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(L10n.tr("Cancel")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Approve & Save") {
+                Button(L10n.tr("Approve & Save")) {
                     if let err = onApprove(flow) {
                         errorMsg = err
                     } else {
@@ -957,8 +965,8 @@ struct PermissionsTrustSettings: View {
                 personalDataToggleRow(
                     symbol: "person.crop.circle.fill",
                     tint: .blue,
-                    title: "Contacts",
-                    subtitle: "Match names, nicknames, emails, phone numbers, and companies with multilingual search.",
+                    title: L10n.tr("Contacts"),
+                    subtitle: L10n.tr("Match names, nicknames, emails, phone numbers, and companies with multilingual search."),
                     status: state.contactsAuthStatus,
                     settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts",
                     isOn: Binding(
@@ -970,8 +978,8 @@ struct PermissionsTrustSettings: View {
                 personalDataToggleRow(
                     symbol: "calendar",
                     tint: .red,
-                    title: "Calendar & 1-Click Join",
-                    subtitle: "Search upcoming 14-day events and join Zoom, Meet, Teams, Feishu, or Tencent meetings in 1 click.",
+                    title: L10n.tr("Calendar & 1-Click Join"),
+                    subtitle: L10n.tr("Search upcoming 14-day events and join Zoom, Meet, Teams, Feishu, or Tencent meetings in 1 click."),
                     status: state.calendarAuthStatus,
                     settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars",
                     isOn: Binding(
@@ -983,8 +991,8 @@ struct PermissionsTrustSettings: View {
                 personalDataToggleRow(
                     symbol: "checklist",
                     tint: .orange,
-                    title: "Reminders",
-                    subtitle: "Search open reminders, mark them complete, or type “remind <task>” in Quick Search.",
+                    title: L10n.tr("Reminders"),
+                    subtitle: L10n.tr("Search open reminders, mark them complete, or type “remind <task>” in Quick Search."),
                     status: state.remindersAuthStatus,
                     settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders",
                     isOn: Binding(
@@ -993,9 +1001,9 @@ struct PermissionsTrustSettings: View {
                     )
                 )
             } header: {
-                Text("Personal Data (Opt-In)")
+                Text(L10n.tr("Personal Data (Opt-In)"))
             } footer: {
-                Text("Off by default. Perglasses never prompts macOS for Contacts, Calendar, or Reminders access until you turn a provider on.")
+                Text(L10n.tr("Off by default. Perglasses never prompts macOS for Contacts, Calendar, or Reminders access until you turn a provider on."))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1005,8 +1013,8 @@ struct PermissionsTrustSettings: View {
                 browserToggleRow(
                     symbol: "bookmark.fill",
                     tint: .teal,
-                    title: "Browser Bookmarks",
-                    subtitle: "Read-only snapshot of Chrome, Arc, Brave, Edge, Vivaldi, Dia, and Safari bookmarks (zero database locks).",
+                    title: L10n.tr("Browser Bookmarks"),
+                    subtitle: L10n.tr("Read-only snapshot of Chrome, Arc, Brave, Edge, Vivaldi, Dia, and Safari bookmarks (zero database locks)."),
                     isOn: Binding(
                         get: { state.browserBookmarksEnabled },
                         set: { state.toggleBrowserBookmarks($0) }
@@ -1016,8 +1024,8 @@ struct PermissionsTrustSettings: View {
                 browserToggleRow(
                     symbol: "macwindow.on.rectangle",
                     tint: .indigo,
-                    title: "Open Browser Tabs",
-                    subtitle: "Switch directly to open tabs in currently running browsers (<150 ms non-blocking snapshot; never launches closed browsers).",
+                    title: L10n.tr("Open Browser Tabs"),
+                    subtitle: L10n.tr("Switch directly to open tabs in currently running browsers (<150 ms non-blocking snapshot; never launches closed browsers)."),
                     isOn: Binding(
                         get: { state.browserOpenTabsEnabled },
                         set: { state.toggleBrowserOpenTabs($0) }
@@ -1026,7 +1034,7 @@ struct PermissionsTrustSettings: View {
 
                 if state.browserBookmarksEnabled || state.browserOpenTabsEnabled {
                     VStack(alignment: .leading, spacing: PerglassesTokens.settingsBrowserGridSpacing) {
-                        Text("Enabled Browsers")
+                        Text(L10n.tr("Enabled Browsers"))
                             .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
                             .foregroundStyle(.secondary)
                         HStack(spacing: PerglassesTokens.settingsBrowserGridSpacing) {
@@ -1068,7 +1076,7 @@ struct PermissionsTrustSettings: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("\(browser.displayName) browser search")
+                                .accessibilityLabel(L10n.fmt("%@ browser search", browser.displayName))
                                 .accessibilityAddTraits(active ? .isSelected : [])
                             }
                         }
@@ -1076,21 +1084,21 @@ struct PermissionsTrustSettings: View {
                     .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
                 }
             } header: {
-                Text("Browser Bookmarks & Tabs (Opt-In)")
+                Text(L10n.tr("Browser Bookmarks & Tabs (Opt-In)"))
             } footer: {
-                Text("Chromium bookmarks are plain local JSON files. Safari bookmarks require Full Disk Access and are skipped silently if unavailable. Never shared with AI agents.")
+                Text(L10n.tr("Chromium bookmarks are plain local JSON files. Safari bookmarks require Full Disk Access and are skipped silently if unavailable. Never shared with AI agents."))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Section("System Permissions") {
+            Section(L10n.tr("System Permissions")) {
                 permissionRow(
                     symbol: "figure.stand",
                     tint: .blue,
-                    title: "Accessibility",
-                    subtitle: "Required for auto-pasting snippets and snapping windows.",
-                    statusLabel: state.app.launcher.autoPaste.isAccessibilityTrusted ? "Granted" : "Not Granted",
+                    title: L10n.tr("Accessibility"),
+                    subtitle: L10n.tr("Required for auto-pasting snippets and snapping windows."),
+                    statusLabel: state.app.launcher.autoPaste.isAccessibilityTrusted ? L10n.tr("Granted") : L10n.tr("Not Granted"),
                     granted: state.app.launcher.autoPaste.isAccessibilityTrusted,
                     settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
                 )
@@ -1098,8 +1106,8 @@ struct PermissionsTrustSettings: View {
                 permissionRow(
                     symbol: "mic.fill",
                     tint: .orange,
-                    title: "Microphone",
-                    subtitle: "Used for on-device voice workflow dictation.",
+                    title: L10n.tr("Microphone"),
+                    subtitle: L10n.tr("Used for on-device voice workflow dictation."),
                     statusLabel: VoiceInputService.microphoneStatusLabel,
                     granted: VoiceInputService.microphoneGranted,
                     settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
@@ -1108,61 +1116,62 @@ struct PermissionsTrustSettings: View {
                 permissionRow(
                     symbol: "waveform",
                     tint: .purple,
-                    title: "Speech Recognition",
-                    subtitle: "Transcribes spoken workflows locally on your Mac.",
+                    title: L10n.tr("Speech Recognition"),
+                    subtitle: L10n.tr("Transcribes spoken workflows locally on your Mac."),
                     statusLabel: VoiceInputService.speechStatusLabel,
                     granted: VoiceInputService.speechGranted,
                     settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
                 )
             }
 
-            Section("Local Trust") {
+            Section(L10n.tr("Local Trust")) {
                 let trustedCount = state.workflows.filter { state.app.launcher.pluginStore.isTrusted($0) }.count
                 let allTrusted = trustedCount == state.workflows.count
-                LabeledContent("Verified Workflows") {
+                LabeledContent(L10n.tr("Verified Workflows")) {
                     SettingsStatusIndicator(
-                        label: "\(trustedCount) of \(state.workflows.count) verified",
+                        label: L10n.fmt("%@ of %@ verified", trustedCount.formatted(), state.workflows.count.formatted()),
                         tint: allTrusted ? .green : .orange
                     )
-                    .help("Each workflow is verified locally with a SHA-256 fingerprint before running.")
+                    .help(L10n.tr("Each workflow is verified locally with a SHA-256 fingerprint before running."))
                 }
-                LabeledContent("Privacy Boundary") {
-                    Text("Workflows and clipboard history are human-triggered only")
+                LabeledContent(L10n.tr("Privacy Boundary")) {
+                    Text(L10n.tr("Workflows and clipboard history are human-triggered only"))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
                 }
             }
 
-            Section("OS Control") {
+            Section(L10n.tr("OS Control")) {
                 let control = state.app.control
-                LabeledContent("Active Session") {
+                LabeledContent(L10n.tr("Active Session")) {
                     if let grant = control.activeGrant {
                         HStack(spacing: PerglassesTokens.previewActionsSpacing) {
                             SettingsStatusIndicator(
-                                label: "\(grant.appName) (\(grant.mode == .interactive ? "Interactive" : "Safe"))",
+                                label: L10n.fmt("%@ (%@)", grant.appName, grant.mode == .interactive ? L10n.tr("Interactive") : L10n.tr("Safe")),
                                 tint: .orange
                             )
-                            Button("Revoke") { control.revokeAll(reason: "settings_revoke") }
+                            Button(L10n.tr("Revoke")) { control.revokeAll(reason: "settings_revoke") }
                                 .controlSize(.small)
                         }
                     } else {
                         HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                            Text("None")
+                            Text(L10n.tr("None"))
                                 .font(.system(size: PerglassesTokens.fontCaption))
                                 .foregroundStyle(.secondary)
                             SettingsShortcutPill(text: "⌃⌥⌘.")
-                                .help("Emergency revoke shortcut")
+                                .help(L10n.tr("Emergency revoke shortcut"))
                         }
                     }
                 }
-                LabeledContent("Helper Verification") {
+                LabeledContent(L10n.tr("Helper Verification")) {
                     Text(verbatim: "Apple Team \(ControlXPCConstants.teamID)")
                         .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
                         .foregroundStyle(.secondary)
+                        .ltrPinned()
                 }
-                LabeledContent("Protected Apps") {
-                    Text("Claviger, Keychain, Passwords, SecurityAgent, Terminal shells")
+                LabeledContent(L10n.tr("Protected Apps")) {
+                    Text(L10n.tr("Claviger, Keychain, Passwords, SecurityAgent, Terminal shells"))
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
@@ -1189,7 +1198,7 @@ struct PermissionsTrustSettings: View {
                     Text(title)
                         .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
                     SettingsStatusIndicator(
-                        label: status.label,
+                        label: status.localizedLabel,
                         tint: status.isGranted ? .green : (status.isBlocked ? .red : .secondary)
                     )
                 }
@@ -1201,7 +1210,7 @@ struct PermissionsTrustSettings: View {
             Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
             HStack(spacing: PerglassesTokens.settingsControlSpacing) {
                 if status.isBlocked {
-                    Button("Open Settings…") {
+                    Button(L10n.tr("Open Settings…")) {
                         if let url = URL(string: settingsURL) {
                             NSWorkspace.shared.open(url)
                         }
@@ -1211,7 +1220,7 @@ struct PermissionsTrustSettings: View {
                 Toggle("", isOn: isOn)
                     .labelsHidden()
                     .toggleStyle(.switch)
-                    .accessibilityLabel("Enable \(title) search")
+                    .accessibilityLabel(L10n.fmt("Enable %@ search", title))
             }
         }
         .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
@@ -1239,7 +1248,7 @@ struct PermissionsTrustSettings: View {
             Toggle("", isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
-                .accessibilityLabel("Enable \(title)")
+                .accessibilityLabel(L10n.fmt("Enable %@", title))
         }
         .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
     }
@@ -1271,7 +1280,7 @@ struct PermissionsTrustSettings: View {
                     tint: granted ? .green : .orange
                 )
                 if !granted {
-                    Button("Open Settings…") {
+                    Button(L10n.tr("Open Settings…")) {
                         if let url = URL(string: settingsURL) {
                             NSWorkspace.shared.open(url)
                         }
@@ -1292,9 +1301,9 @@ struct IndexingSettings: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Index Scope", selection: $state.indexingSegment) {
-                Text("Document Folders").tag(0)
-                Text("Code Search").tag(1)
+            Picker(L10n.tr("Index Scope"), selection: $state.indexingSegment) {
+                Text(L10n.tr("Document Folders")).tag(0)
+                Text(L10n.tr("Code Search")).tag(1)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -1320,9 +1329,9 @@ struct AIStorageSettings: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("AI & Storage", selection: $state.aiStorageSegment) {
-                Text("AI Synthesis").tag(0)
-                Text("Storage").tag(1)
+            Picker(L10n.tr("AI & Storage"), selection: $state.aiStorageSegment) {
+                Text(L10n.tr("AI Synthesis")).tag(0)
+                Text(L10n.tr("Storage")).tag(1)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -1362,8 +1371,8 @@ private enum QuickKeyEditTarget: Identifiable {
 
     var kindLabel: String {
         switch self {
-        case .workflow: return "Workflow"
-        case .shortcut: return "Apple Shortcut"
+        case .workflow: return L10n.tr("Workflow")
+        case .shortcut: return L10n.tr("Apple Shortcut")
         }
     }
 
@@ -1392,20 +1401,21 @@ private struct QuickKeyEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
             VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                Text("Quick Key for \(target.title)")
+                Text(L10n.fmt("Quick Key for %@", target.title))
                     .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
-                Text("Type this 2–4 letter code in Quick Search (with optional trailing input) to rank this \(target.kindLabel.lowercased()) #1.")
+                Text(L10n.fmt("Type this 2–4 letter code in Quick Search (with optional trailing input) to rank this %@ #1.", target.kindLabel))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
             }
 
             Form {
                 TextField(
-                    "Quick Key",
+                    L10n.tr("Quick Key"),
                     text: $aliasInput,
-                    prompt: Text(verbatim: "e.g. em, nr, sm")
+                    prompt: Text(verbatim: L10n.tr("e.g. em, nr, sm"))
                 )
                 .textFieldStyle(.roundedBorder)
+                .ltrPinned()
                 .onSubmit { submit() }
             }
             .formStyle(.grouped)
@@ -1418,7 +1428,7 @@ private struct QuickKeyEditorSheet: View {
 
             HStack(spacing: PerglassesTokens.previewActionsSpacing) {
                 if !target.currentAlias.isEmpty {
-                    Button("Clear Quick Key", role: .destructive) {
+                    Button(L10n.tr("Clear Quick Key"), role: .destructive) {
                         if let err = onSave("") {
                             errorMessage = err
                         } else {
@@ -1427,9 +1437,9 @@ private struct QuickKeyEditorSheet: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Button("Cancel") { dismiss() }
+                Button(L10n.tr("Cancel")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Save") { submit() }
+                Button(L10n.tr("Save")) { submit() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             }

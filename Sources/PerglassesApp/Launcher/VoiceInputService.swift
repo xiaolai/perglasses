@@ -13,7 +13,7 @@ enum VoiceDictationLocale: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .auto: "System Default"
+        case .auto: L10n.tr("System Default")
         case .english: "English"
         case .chinese: "中文"
         }
@@ -48,10 +48,10 @@ final class VoiceInputService {
 
     static var microphoneStatusLabel: String {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized: "Granted"
-        case .denied, .restricted: "Denied"
-        case .notDetermined: "Not Requested"
-        @unknown default: "Unknown"
+        case .authorized: L10n.tr("Granted")
+        case .denied, .restricted: L10n.tr("Denied")
+        case .notDetermined: L10n.tr("Not Requested")
+        @unknown default: L10n.tr("Unknown")
         }
     }
 
@@ -61,10 +61,10 @@ final class VoiceInputService {
 
     static var speechStatusLabel: String {
         switch SFSpeechRecognizer.authorizationStatus() {
-        case .authorized: "Granted"
-        case .denied, .restricted: "Denied"
-        case .notDetermined: "Not Requested"
-        @unknown default: "Unknown"
+        case .authorized: L10n.tr("Granted")
+        case .denied, .restricted: L10n.tr("Denied")
+        case .notDetermined: L10n.tr("Not Requested")
+        @unknown default: L10n.tr("Unknown")
         }
     }
 

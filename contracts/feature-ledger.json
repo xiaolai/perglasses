@@ -985,7 +985,7 @@
             { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "PluginsWorkflowsSettings" },
             { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "PackConfigModal" },
             { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "WebSearchesConfigView" },
-            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "Button(\"Configure…\")" },
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "Button(L10n.tr(\"Configure…\"))" },
             { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "SettingsIconBadge" },
             { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "SettingsShortcutPill" },
             { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "SettingsStatusIndicator" },
@@ -2227,35 +2227,56 @@
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
-      "tests": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/LocalizationCompletenessTests.swift", "symbol": "catalogHasCompleteNineLocaleCoverage" },
+        { "file": "Tests/PerglassesLauncherTests/LocalizationCompletenessTests.swift", "symbol": "infoPlistDeclaresAllTier1Locales" },
+        { "file": "Tests/PerglassesLauncherTests/LocalizationCompletenessTests.swift", "symbol": "rtlSupportAndIsolation" },
+        { "file": "Tests/PerglassesLauncherTests/LocalizationCompletenessTests.swift", "symbol": "formatSpecifierValidation" },
+        { "file": "Tests/PerglassesLauncherTests/LocalizationCompletenessTests.swift", "symbol": "localeFormattersWorkAcrossLocales" }
+      ],
       "surfaces": {
         "spotlight_panel": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 3 P2 (G12): localize Search Panel placeholders, headers, and Quick Actions via Localizable.xcstrings with full RTL mirroring and LTR-isolated paths/code.",
-          "tracking_task": "SPOTLIGHT-G12"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/DesignSystem/Localization.swift", "symbol": "enum L10n" },
+            { "file": "Sources/PerglassesApp/DesignSystem/Localization.swift", "symbol": "func ltrPinned" },
+            { "file": "Sources/PerglassesLauncher/LocalizationSupport.swift", "symbol": "enum RTLTextSupport" },
+            { "file": "Sources/PerglassesLauncher/LocalizationSupport.swift", "symbol": "enum LocaleFormatters" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "ltrPinned" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "L10n.tr" }
+          ]
         },
         "main_window": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 3 P2 (G12): localize Main Window toolbar, preview inspector, and empty states with RTL-safe leading/trailing layout.",
-          "tracking_task": "SPOTLIGHT-G12"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Search/SearchWindow.swift", "symbol": "L10n.tr" },
+            { "file": "Sources/PerglassesApp/DeepSearch/DeepSearch.swift", "symbol": "L10n.tr" },
+            { "file": "Sources/PerglassesApp/DesignSystem/Components.swift", "symbol": "L10n.tr" }
+          ]
         },
         "settings_ui": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 3 P2 (G12): externalize all Settings, Onboarding, and Menu Bar copy into Localizable.xcstrings across tier-1 locales (en, zh-Hans, zh-Hant, ja, ko, de, fr, es, ar).",
-          "tracking_task": "SPOTLIGHT-G12"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "L10n.tr" },
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "L10n.tr" },
+            { "file": "Sources/PerglassesApp/Settings/LauncherEditors.swift", "symbol": "L10n.tr" },
+            { "file": "Sources/PerglassesApp/Onboarding/Onboarding.swift", "symbol": "L10n.tr" },
+            { "file": "Sources/PerglassesApp/MenuBar/StatusMenu.swift", "symbol": "L10n.tr" }
+          ]
         },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "CLI and JSON-RPC protocols stay canonical machine-readable English." },
         "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "XPC broker error codes stay canonical machine-readable constants." },
         "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "MCP tool schemas and responses stay canonical English." },
         "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "XAG backend streaming protocol stays canonical JSON." },
         "packaging_dist": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 3 P2 (G12): add .process(\"Resources\") to PerglassesApp in Package.swift and verify compiled .lproj strings bundle cleanly in scripts/build.sh.",
-          "tracking_task": "SPOTLIGHT-G12"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Package.swift", "symbol": "defaultLocalization" },
+            { "file": "Resources/Info.plist", "symbol": "CFBundleLocalizations" },
+            { "file": "Sources/PerglassesApp/Resources/Localizable.xcstrings", "symbol": "sourceLanguage" },
+            { "file": "scripts/build.sh", "symbol": "xcstringstool" },
+            { "file": "scripts/verify-i18n.py", "symbol": "TIER1_LOCALES" }
+          ]
         }
       }
     }

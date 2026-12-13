@@ -35,11 +35,13 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
-        window.title = "Welcome to Perglasses"
+        window.title = L10n.tr("Welcome to Perglasses")
         window.isReleasedWhenClosed = false
         window.delegate = self
         state.close = { [weak self] in self?.close() }
-        window.contentView = NSHostingView(rootView: OnboardingView(state: state))
+        let host = NSHostingView(rootView: OnboardingView(state: state).appLayoutDirection())
+        host.userInterfaceLayoutDirection = L10n.appKitLayoutDirection
+        window.contentView = host
         window.center()
         self.window = window
         return window
@@ -190,7 +192,7 @@ final class OnboardingState {
     }
 
     func skipFolders(from window: NSWindow?) {
-        app.pickFolders(for: window, prompt: "Skip") { [weak self] picked in
+        app.pickFolders(for: window, prompt: L10n.tr("Skip")) { [weak self] picked in
             guard !picked.isEmpty else { return }
             self?.folders.skip(picked)
         }
@@ -261,7 +263,7 @@ struct OnboardingView: View {
                     .lineLimit(1)
             }
             if state.step != .welcome, state.step != .ready {
-                Button("Back") { state.back() }
+                Button(L10n.tr("Back")) { state.back() }
             }
             Button(continueTitle) { state.next() }
                 .keyboardShortcut(.defaultAction)
@@ -274,26 +276,26 @@ struct OnboardingView: View {
 
     private var continueTitle: String {
         switch state.step {
-        case .welcome: "Get Started"
-        case .folders: state.folders.roots.isEmpty ? "Continue" : "Start Indexing"
-        case .code: "Continue"
-        case .shortcut: "Continue"
-        case .ready: "Done"
+        case .welcome: L10n.tr("Get Started")
+        case .folders: state.folders.roots.isEmpty ? L10n.tr("Continue") : L10n.tr("Start Indexing")
+        case .code: L10n.tr("Continue")
+        case .shortcut: L10n.tr("Continue")
+        case .ready: L10n.tr("Done")
         }
     }
 
     private var codeSummary: String {
-        guard !state.codeFolders.roots.isEmpty else { return "Check the folders with your code" }
-        guard state.codeFolders.estimatesDone else { return "Looking at your code…" }
+        guard !state.codeFolders.roots.isEmpty else { return L10n.tr("Check the folders with your code") }
+        guard state.codeFolders.estimatesDone else { return L10n.tr("Looking at your code…") }
         let seconds = state.codeFolders.totalSeconds
-        return (seconds < 1 ? "Under a second" : "About \(roughDuration(seconds))")
-            + ", \(roughBytes(state.codeFolders.totalBytes))"
+        let time = seconds < 1 ? L10n.tr("Under a second") : L10n.fmt("About %@", roughDuration(seconds))
+        return L10n.fmt("%@, %@", time, roughBytes(state.codeFolders.totalBytes))
     }
 
     private var foldersSummary: String {
-        guard !state.folders.roots.isEmpty else { return "Choose at least one folder" }
-        guard state.folders.estimatesDone else { return "Looking at your folders…" }
-        return "First pass: about \(roughDuration(state.folders.totalSeconds))"
+        guard !state.folders.roots.isEmpty else { return L10n.tr("Choose at least one folder") }
+        guard state.folders.estimatesDone else { return L10n.tr("Looking at your folders…") }
+        return L10n.fmt("First pass: about %@", roughDuration(state.folders.totalSeconds))
     }
 }
 
@@ -312,7 +314,7 @@ private struct StepDots: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Step \(current + 1) of \(count)")
+        .accessibilityLabel(L10n.fmt("Step %lld of %lld", current + 1, count))
     }
 }
 
@@ -325,23 +327,23 @@ struct DownloadStatus: View {
             switch download.phase {
             case .ready:
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                Text("Model ready")
+                Text(L10n.tr("Model ready"))
             case .failed(let message):
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Text(message).lineLimit(1)
-                Button("Try Again") { download.start() }.controlSize(.small)
-                Button("Use Files…") { download.chooseFiles(for: NSApp.keyWindow) }
+                Button(L10n.tr("Try Again")) { download.start() }.controlSize(.small)
+                Button(L10n.tr("Use Files…")) { download.chooseFiles(for: NSApp.keyWindow) }
                     .controlSize(.small)
-                    .help("Downloaded the model's two files somewhere else? Choose them here.")
+                    .help(L10n.tr("Downloaded the model's two files somewhere else? Choose them here."))
             case .needed:
                 Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
-                Text("Model not downloaded")
-                Button("Download") { download.start() }.controlSize(.small)
+                Text(L10n.tr("Model not downloaded"))
+                Button(L10n.tr("Download")) { download.start() }.controlSize(.small)
             default:
                 ProgressView(value: download.fraction)
                     .progressViewStyle(.circular)
                     .controlSize(.small)
-                Text("Downloading the model · \(download.progressText)")
+                Text(L10n.fmt("Downloading the model · %@", download.progressText))
                     .lineLimit(1)
             }
         }
@@ -362,17 +364,17 @@ private struct WelcomeStep: View {
             Text("Perglasses")
                 .font(.system(size: PerglassesTokens.fontOnboardingHero, weight: .bold))
                 .padding(.top, PerglassesTokens.onboardingWelcomeTitleTop)
-            Text("Find files by what’s inside.")
+            Text(L10n.tr("Find files by what’s inside."))
                 .font(.system(size: PerglassesTokens.fontTitle3Medium))
                 .foregroundStyle(.secondary)
                 .padding(.top, PerglassesTokens.onboardingWelcomeSubtitleTop)
             VStack(alignment: .leading, spacing: PerglassesTokens.onboardingWelcomeFeaturesSpacing) {
-                Feature(symbol: "camera.viewfinder", title: "Screenshots and photos",
-                        example: "“that payment error”, “the zebra”, “whiteboard from Tuesday”")
-                Feature(symbol: "doc.text", title: "PDFs and documents",
-                        example: "“the clause about pets in the lease”, “flight receipt”")
-                Feature(symbol: "waveform", title: "Moments inside audio and video",
-                        example: "“where they talk about sleep”, “the part with the drums”")
+                Feature(symbol: "camera.viewfinder", title: L10n.tr("Screenshots and photos"),
+                        example: L10n.tr("“that payment error”, “the zebra”, “whiteboard from Tuesday”"))
+                Feature(symbol: "doc.text", title: L10n.tr("PDFs and documents"),
+                        example: L10n.tr("“the clause about pets in the lease”, “flight receipt”"))
+                Feature(symbol: "waveform", title: L10n.tr("Moments inside audio and video"),
+                        example: L10n.tr("“where they talk about sleep”, “the part with the drums”"))
             }
             .padding(.top, PerglassesTokens.onboardingWelcomeFeaturesTop)
             HStack(alignment: .top, spacing: PerglassesTokens.onboardingWelcomeLockSpacing) {
@@ -380,9 +382,7 @@ private struct WelcomeStep: View {
                     .font(.system(size: PerglassesTokens.fontTitle3))
                     .foregroundStyle(.secondary)
                     .frame(width: PerglassesTokens.onboardingWelcomeLockIconWidth)
-                Text("Everything is indexed and searched on this Mac. Perglasses downloads its AI model (865 MB) once; "
-                     + "after that it works offline, and nothing you index ever leaves your Mac. Next, Perglasses looks "
-                     + "through your usual folders to say how long each would take; nothing is indexed until you choose.")
+                Text(L10n.tr("Everything is indexed and searched on this Mac. Perglasses downloads its AI model (865 MB) once; after that it works offline, and nothing you index ever leaves your Mac. Next, Perglasses looks through your usual folders to say how long each would take; nothing is indexed until you choose."))
                     .font(.system(size: PerglassesTokens.fontSubhead))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -438,12 +438,11 @@ private struct FoldersStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.onboardingFoldersSpacing) {
-            StepTitle(title: "What should Perglasses search?",
-                      subtitle: "Pick folders, or open one to pick some of its subfolders. You can change this "
-                          + "anytime in Settings.")
+            StepTitle(title: L10n.tr("What should Perglasses search?"),
+                      subtitle: L10n.tr("Pick folders, or open one to pick some of its subfolders. You can change this anytime in Settings."))
             ScrollView {
                 VStack(spacing: PerglassesTokens.folderListSpacing) {
-                    FolderList(choices: state.folders, addTitle: "Add Folder…") {
+                    FolderList(choices: state.folders, addTitle: L10n.tr("Add Folder…")) {
                         state.addFolders(from: NSApp.keyWindow)
                     }
                     SkipChoices(state: state)
@@ -452,8 +451,7 @@ private struct FoldersStep: View {
             .scrollBounceBehavior(.basedOnSize)
             HStack(alignment: .top, spacing: PerglassesTokens.onboardingSkipRowSpacing) {
                 Image(systemName: "info.circle").foregroundStyle(.secondary)
-                Text("macOS will ask before Perglasses can read folders like Desktop, Documents and Downloads. "
-                     + "Perglasses only reads files: it never changes, moves or uploads them.")
+                Text(L10n.tr("macOS will ask before Perglasses can read folders like Desktop, Documents and Downloads. Perglasses only reads files: it never changes, moves or uploads them."))
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(.system(size: PerglassesTokens.fontCaption))
@@ -477,7 +475,7 @@ private struct SkipChoices: View {
                             .resizable()
                             .frame(width: PerglassesTokens.onboardingSkipRowIconSize,
                                    height: PerglassesTokens.onboardingSkipRowIconSize)
-                        Text(tildePath(folder)).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: tildePath(folder)).lineLimit(1).truncationMode(.middle).ltrPinned()
                         Spacer()
                         Button {
                             state.folders.unskip(folder)
@@ -485,25 +483,25 @@ private struct SkipChoices: View {
                             Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
-                        .help("Search this folder again")
+                        .help(L10n.tr("Search this folder again"))
                     }
                     .font(.system(size: PerglassesTokens.fontSubhead))
                 }
                 Button {
                     state.skipFolders(from: NSApp.keyWindow)
                 } label: {
-                    Label("Skip a Folder…", systemImage: "plus")
+                    Label(L10n.tr("Skip a Folder…"), systemImage: "plus")
                 }
                 .controlSize(.small)
                 HStack(spacing: PerglassesTokens.onboardingSkipRowSpacing) {
-                    Text("File types")
-                    TextField("Extensions", text: $state.skippedTypesText, prompt: Text("e.g. heic, txt"))
+                    Text(L10n.tr("File types"))
+                    TextField(L10n.tr("Extensions"), text: $state.skippedTypesText, prompt: Text(verbatim: L10n.tr("e.g. heic, txt")))
                         .labelsHidden()
                         .controlSize(.small)
                         .onSubmit { state.folders.setTypes(state.skippedTypesText) }
                 }
                 .font(.system(size: PerglassesTokens.fontSubhead))
-                Text("Code, keys, certificates, hidden folders, app bundles and caches are always skipped.")
+                Text(L10n.tr("Code, keys, certificates, hidden folders, app bundles and caches are always skipped."))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -511,7 +509,7 @@ private struct SkipChoices: View {
             .padding(.top, PerglassesTokens.onboardingSkipTopPadding)
             .padding(.leading, PerglassesTokens.onboardingSkipLeadingPadding)
         } label: {
-            Text("Skip some folders or file types")
+            Text(L10n.tr("Skip some folders or file types"))
                 .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
                 .foregroundStyle(.secondary)
         }
@@ -530,18 +528,16 @@ private struct CodeStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.onboardingCodeSpacing) {
-            StepTitle(title: "Search your code too?",
-                      subtitle: "Perglasses can find code by what it does: type code: in the search panel, as in "
-                          + "“code: retry with backoff”. It gets an index of its own and never shows up in other "
-                          + "searches. You can turn it on later in Settings → Code.")
-            SwitchRow(title: "Search my code", detail: "Off unless you turn it on.", isOn: $state.searchCode)
+            StepTitle(title: L10n.tr("Search your code too?"),
+                      subtitle: L10n.tr("Perglasses can find code by what it does: type code: in the search panel, as in “code: retry with backoff”. It gets an index of its own and never shows up in other searches. You can turn it on later in Settings → Code."))
+            SwitchRow(title: L10n.tr("Search my code"), detail: L10n.tr("Off unless you turn it on."), isOn: $state.searchCode)
                 .padding(PerglassesTokens.onboardingCodePadding)
                 .background(RoundedRectangle(cornerRadius: PerglassesTokens.onboardingCodeCornerRadius, style: .continuous)
                     .fill(Color.primary.opacity(PerglassesTokens.onboardingCardFillOpacity)))
             if state.searchCode {
                 ScrollView {
                     VStack(spacing: PerglassesTokens.folderListSpacing) {
-                        FolderList(choices: state.codeFolders, addTitle: "Add Folder…") {
+                        FolderList(choices: state.codeFolders, addTitle: L10n.tr("Add Folder…")) {
                             state.addCodeFolders(from: NSApp.keyWindow)
                         }
                         CodeFolderNote().padding(.top, PerglassesTokens.onboardingCodeNoteTopPadding)
@@ -549,8 +545,8 @@ private struct CodeStep: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 HStack {
-                    Text("Open code in")
-                    Picker("Open code in", selection: Binding(get: { CodeEditor.chosen(state.model.settings.codeEditor).id },
+                    Text(L10n.tr("Open code in"))
+                    Picker(L10n.tr("Open code in"), selection: Binding(get: { CodeEditor.chosen(state.model.settings.codeEditor).id },
                                                               set: { state.app.setCodeEditor($0) })) {
                         ForEach(CodeEditor.installed) { editor in Text(editor.name).tag(editor.id) }
                         Text(CodeEditor.defaultApp.name).tag(CodeEditor.defaultApp.id)
@@ -574,8 +570,8 @@ private struct ShortcutStep: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            StepTitle(title: "Open Perglasses from anywhere",
-                      subtitle: "Press the shortcut in any app, describe what you're looking for, and press Return.")
+            StepTitle(title: L10n.tr("Open Perglasses from anywhere"),
+                      subtitle: L10n.tr("Press the shortcut in any app, describe what you're looking for, and press Return."))
             ShortcutRecorder(combo: state.model.hotkey, apply: { combo in
                 let problem = state.app.setHotkey(combo)
                 if problem == nil {
@@ -587,10 +583,10 @@ private struct ShortcutStep: View {
                 .padding(.top, PerglassesTokens.onboardingShortcutTopPadding)
             Group {
                 if state.hotkeyWorked {
-                    Label("That's it. It works from any app.", systemImage: "checkmark.circle.fill")
+                    Label(L10n.tr("That's it. It works from any app."), systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                 } else if let hotkey = state.model.hotkey {
-                    Text("Try it now: press \(hotkey.display).")
+                    Text(L10n.fmt("Try it now: press %@.", L10n.ltr(hotkey.display)))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -601,10 +597,10 @@ private struct ShortcutStep: View {
                 HStack(spacing: PerglassesTokens.previewActionsSpacing) {
                     if handoffStatus == .available {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                        Text("⌘Space is free")
+                        Text(L10n.tr("⌘Space is free"))
                             .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
                             .foregroundStyle(.green)
-                        Button("Claim ⌘Space") {
+                        Button(L10n.tr("Claim ⌘Space")) {
                             if let combo = KeyCombo("cmd+space"), state.app.setHotkey(combo) == nil {
                                 waitingForHandoff = false
                                 handoffStatus = SpotlightHandoff.status(currentHotkey: state.model.hotkey)
@@ -620,11 +616,11 @@ private struct ShortcutStep: View {
                             Image(systemName: "info.circle.fill").foregroundStyle(.orange)
                         }
                         Text(waitingForHandoff
-                             ? "Untick Spotlight’s ⌘Space to claim automatically…"
-                             : "Want ⌘Space? Disable Spotlight’s shortcut first.")
+                             ? L10n.tr("Untick Spotlight’s ⌘Space to claim automatically…")
+                             : L10n.tr("Want ⌘Space? Disable Spotlight’s shortcut first."))
                             .font(.system(size: PerglassesTokens.fontCaption))
                             .foregroundStyle(.secondary)
-                        Button("Keyboard Shortcuts…") {
+                        Button(L10n.tr("Keyboard Shortcuts…")) {
                             waitingForHandoff = true
                             SpotlightHandoff.openKeyboardShortcutsSettings()
                         }
@@ -635,15 +631,15 @@ private struct ShortcutStep: View {
             }
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: PerglassesTokens.onboardingShortcutTipsSpacing) {
-                    Text("IN THE SEARCH PANEL")
+                    Text(L10n.tr("IN THE SEARCH PANEL"))
                         .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
                         .tracking(PerglassesTokens.onboardingShortcutTipsTracking)
                         .foregroundStyle(.secondary)
-                    KeyTip(caps: ["↩"], text: "Open the file")
-                    KeyTip(caps: ["⌘", "↩"], text: "Show it in Finder")
-                    KeyTip(caps: ["Space"], text: "Quick Look, after arrowing to a result")
-                    KeyTip(caps: ["⌘", "C"], text: "Copy the file, to paste anywhere")
-                    KeyTip(caps: ["esc"], text: "Close")
+                    KeyTip(caps: ["↩"], text: L10n.tr("Open the file"))
+                    KeyTip(caps: ["⌘", "↩"], text: L10n.tr("Show it in Finder"))
+                    KeyTip(caps: ["Space"], text: L10n.tr("Quick Look, after arrowing to a result"))
+                    KeyTip(caps: ["⌘", "C"], text: L10n.tr("Copy the file, to paste anywhere"))
+                    KeyTip(caps: ["esc"], text: L10n.tr("Close"))
                 }
                 Spacer(minLength: 0)
             }
@@ -696,7 +692,7 @@ private struct ReadyStep: View {
                 .font(.system(size: PerglassesTokens.fontOnboardingSeal))
                 .foregroundStyle(Brand.gradient)
                 .padding(.top, PerglassesTokens.onboardingReadySealTop)
-            Text("You're all set")
+            Text(L10n.tr("You're all set"))
                 .font(.system(size: PerglassesTokens.fontOnboardingReady, weight: .bold))
                 .padding(.top, PerglassesTokens.onboardingReadyTitleTop)
             Text(progressNote)
@@ -707,7 +703,7 @@ private struct ReadyStep: View {
                 .frame(maxWidth: PerglassesTokens.onboardingFeatureMaxWidth)
                 .padding(.top, PerglassesTokens.onboardingReadySubtitleTop)
             VStack(alignment: .leading, spacing: PerglassesTokens.onboardingReadyCardSpacing) {
-                SwitchRow(title: "Open Perglasses when you log in", detail: "So the shortcut always works.",
+                SwitchRow(title: L10n.tr("Open Perglasses when you log in"), detail: L10n.tr("So the shortcut always works."),
                           isOn: $state.launchAtLogin)
                 Divider()
                 SwitchRow(title: AppSettings.batteryTitle, detail: AppSettings.batteryDetail,
@@ -720,7 +716,7 @@ private struct ReadyStep: View {
             .padding(.top, PerglassesTokens.onboardingReadyCardTop)
             HStack(spacing: PerglassesTokens.onboardingReadyNoteSpacing) {
                 Image(systemName: "sparkle.magnifyingglass")
-                Text("Perglasses lives in the menu bar, which shows how indexing is going.")
+                Text(L10n.tr("Perglasses lives in the menu bar, which shows how indexing is going."))
             }
             .font(.system(size: PerglassesTokens.fontSubhead))
             .foregroundStyle(.secondary)
@@ -731,15 +727,12 @@ private struct ReadyStep: View {
 
     private var progressNote: String {
         let seconds = state.folders.totalSeconds, later = state.folders.totalLaterSeconds
-        let time = seconds > 0 ? " (about \(roughDuration(seconds)) on this Mac)" : ""
-        let rest = later >= 30 ? " Long PDFs and documents get their first pages in that time, and the rest "
-            + "afterwards (about \(roughDuration(later)) more)." : ""
+        let time = seconds > 0 ? L10n.fmt(" (about %@ on this Mac)", roughDuration(seconds)) : ""
+        let rest = later >= 30 ? " " + L10n.fmt("Long PDFs and documents get their first pages in that time, and the rest afterwards (about %@ more).", roughDuration(later)) : ""
         if state.download.isReady {
-            return "Perglasses is reading your folders\(time), newest files first. You can search right away; "
-                + "results fill in as it goes." + rest
+            return L10n.fmt("Perglasses is reading your folders%@, newest files first. You can search right away; results fill in as it goes.", time) + rest
         }
-        return "Perglasses starts reading your folders\(time) once the model has downloaded "
-            + "(\(state.download.progressText)). Until then, search finds files by name." + rest
+        return L10n.fmt("Perglasses starts reading your folders%@ once the model has downloaded (%@). Until then, search finds files by name.", time, state.download.progressText) + rest
     }
 }
 

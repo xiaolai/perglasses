@@ -99,58 +99,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mainMenu = NSMenu()
 
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Perglasses", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+        appMenu.addItem(withTitle: L10n.tr("About Perglasses"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(ActionMenuItem("Settings…", key: ",") { [weak app] in app?.showSettings() })
+        appMenu.addItem(ActionMenuItem(L10n.tr("Settings…"), key: ",") { [weak app] in app?.showSettings() })
         if app.updates.enabled {
-            appMenu.addItem(ActionMenuItem("Check for Updates…") { [weak app] in app?.updates.checkNow() })
+            appMenu.addItem(ActionMenuItem(L10n.tr("Check for Updates…")) { [weak app] in app?.updates.checkNow() })
         }
         appMenu.addItem(.separator())
-        let servicesMenu = NSMenu(title: "Services")
-        let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+        let servicesMenu = NSMenu(title: L10n.tr("Services"))
+        let servicesItem = NSMenuItem(title: L10n.tr("Services"), action: nil, keyEquivalent: "")
         servicesItem.submenu = servicesMenu
         appMenu.addItem(servicesItem)
         NSApp.servicesMenu = servicesMenu
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide Perglasses", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        let hideOthers = NSMenuItem(title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)),
+        appMenu.addItem(withTitle: L10n.tr("Hide Perglasses"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = NSMenuItem(title: L10n.tr("Hide Others"), action: #selector(NSApplication.hideOtherApplications(_:)),
                                     keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(hideOthers)
-        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)),
+        appMenu.addItem(withTitle: L10n.tr("Show All"), action: #selector(NSApplication.unhideAllApplications(_:)),
                         keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(ActionMenuItem("Close Window", key: "q") { [weak app] in
+        appMenu.addItem(ActionMenuItem(L10n.tr("Close Window"), key: "q") { [weak app] in
             app?.closeFrontmostWindowForCmdQ()
         })
-        appMenu.addItem(ActionMenuItem("Quit Perglasses") {
+        appMenu.addItem(ActionMenuItem(L10n.tr("Quit Perglasses")) {
             AppDelegate.requestExplicitQuit()
         })
 
-        let fileMenu = NSMenu(title: "File")
-        fileMenu.addItem(ActionMenuItem("New Search", key: "n") { [weak app] in app?.showSearchWindow(query: "") })
-        fileMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let fileMenu = NSMenu(title: L10n.tr("File"))
+        fileMenu.addItem(ActionMenuItem(L10n.tr("New Search"), key: "n") { [weak app] in app?.showSearchWindow(query: "") })
+        fileMenu.addItem(withTitle: L10n.tr("Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        let editMenu = NSMenu(title: L10n.tr("Edit"))
+        editMenu.addItem(withTitle: L10n.tr("Undo"), action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: L10n.tr("Redo"), action: Selector(("redo:")), keyEquivalent: "Z")
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: L10n.tr("Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: L10n.tr("Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: L10n.tr("Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: L10n.tr("Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 
-        let viewMenu = NSMenu(title: "View")
+        let viewMenu = NSMenu(title: L10n.tr("View"))
         viewMenu.delegate = viewMenuController
         viewMenu.autoenablesItems = false
         viewMenuController.populate(viewMenu)
 
-        let windowMenu = NSMenu(title: "Window")
-        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        let windowMenu = NSMenu(title: L10n.tr("Window"))
+        windowMenu.addItem(withTitle: L10n.tr("Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: L10n.tr("Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowMenu.addItem(.separator())
-        windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)),
+        windowMenu.addItem(withTitle: L10n.tr("Bring All to Front"), action: #selector(NSApplication.arrangeInFront(_:)),
                            keyEquivalent: "")
         NSApp.windowsMenu = windowMenu
 
@@ -181,7 +181,7 @@ private final class ViewMenuController: NSObject, NSMenuDelegate {
         let currentFilter = search?.filter
         let isCode = search?.isCode ?? false
 
-        let preview = ActionMenuItem(showsPreview ? "Hide Preview" : "Show Preview", key: "p") { [weak app] in
+        let preview = ActionMenuItem(showsPreview ? L10n.tr("Hide Preview") : L10n.tr("Show Preview"), key: "p") { [weak app] in
             app?.searchWindow?.search.showsPreview.toggle()
         }
         preview.keyEquivalentModifierMask = [.command, .option]
@@ -189,7 +189,7 @@ private final class ViewMenuController: NSObject, NSMenuDelegate {
         menu.addItem(preview)
         menu.addItem(.separator())
 
-        let all = ActionMenuItem("All", key: "1") { [weak app] in
+        let all = ActionMenuItem(L10n.tr("All"), key: "1") { [weak app] in
             app?.searchWindow?.search.selectScope(nil)
         }
         all.state = (currentFilter == nil && !isCode) ? .on : .off
@@ -197,7 +197,7 @@ private final class ViewMenuController: NSObject, NSMenuDelegate {
         menu.addItem(all)
 
         for (offset, kind) in ResultGroupKind.files.enumerated() {
-            let item = ActionMenuItem(kind.title, key: "\(offset + 2)") { [weak app] in
+            let item = ActionMenuItem(kind.localizedTitle, key: "\(offset + 2)") { [weak app] in
                 app?.searchWindow?.search.selectScope(kind)
             }
             item.state = (currentFilter == kind && !isCode) ? .on : .off
@@ -206,7 +206,7 @@ private final class ViewMenuController: NSObject, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        let code = ActionMenuItem("Code", key: "6") { [weak app] in
+        let code = ActionMenuItem(L10n.tr("Code"), key: "6") { [weak app] in
             app?.searchWindow?.search.selectScope(.code)
         }
         code.state = isCode ? .on : .off

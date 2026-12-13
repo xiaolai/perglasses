@@ -39,11 +39,11 @@ enum PanelScope: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .images: "Images"
-        case .documents: "Documents"
-        case .video: "Video"
-        case .audio: "Audio"
-        case .code: "Code"
+        case .images: L10n.tr("Images")
+        case .documents: L10n.tr("Documents")
+        case .video: L10n.tr("Video")
+        case .audio: L10n.tr("Audio")
+        case .code: L10n.tr("Code")
         }
     }
 
@@ -2235,6 +2235,7 @@ final class SearchPanelController {
         let window = SearchPanelWindow()
         let hosting = SearchPanelHostingView(rootView: SearchPanelView(controller: self))
         hosting.sizingOptions = []
+        hosting.userInterfaceLayoutDirection = L10n.appKitLayoutDirection
         hosting.isExpanded = { [weak self] in self?.showsResultsCard ?? false }
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()

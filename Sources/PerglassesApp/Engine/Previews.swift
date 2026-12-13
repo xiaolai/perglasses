@@ -140,12 +140,12 @@ struct PreviewPane: View {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([row.url])
                 } label: {
-                    Text(row.folder).lineLimit(1).truncationMode(.head)
+                    Text(verbatim: row.folder).lineLimit(1).truncationMode(.head).ltrPinned()
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: PerglassesTokens.fontCaption))
                 .foregroundStyle(.secondary)
-                .help("Show in Finder")
+                .help(L10n.tr("Show in Finder"))
                 Text(row.details)
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
@@ -170,7 +170,7 @@ struct PreviewActions: View {
         HStack(spacing: PerglassesTokens.previewActionsSpacing) {
             Button(row.openTitle, action: open)
                 .keyboardShortcut(.defaultAction)
-            Button("Show in Finder", action: reveal)
+            Button(L10n.tr("Show in Finder"), action: reveal)
         }
         .controlSize(controlSize)
     }
@@ -292,7 +292,7 @@ struct AudioMoment: View {
                         .foregroundStyle(Color.accentColor)
                 }
                 .buttonStyle(.plain)
-                .help(row.loc.map { "Play from \(ResultRow.clock($0))" } ?? "Play")
+                .help(row.loc.map { L10n.fmt("Play from %@", ResultRow.clock($0)) } ?? L10n.tr("Play"))
             }
             if let loc = row.loc {
                 VStack(spacing: PerglassesTokens.previewAudioTimelineSpacing) {
@@ -301,8 +301,9 @@ struct AudioMoment: View {
                                   playhead: playback.isCurrent(row) ? playback.time : nil)
                             .frame(maxWidth: PerglassesTokens.previewAudioBarMaxWidth)
                     }
-                    Text(playback.isCurrent(row) ? "\(ResultRow.clock(playback.time)) – playing from "
-                         + ResultRow.clock(loc) : span(from: loc))
+                    Text(playback.isCurrent(row)
+                         ? L10n.fmt("%@ – playing from %@", ResultRow.clock(playback.time), ResultRow.clock(loc))
+                         : span(from: loc))
                         .font(.system(size: PerglassesTokens.fontCaption).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -316,8 +317,10 @@ struct AudioMoment: View {
     /// "0:25 – 0:55 of 3:12"
     private func span(from start: Double) -> String {
         let end = row.locEnd ?? start + 30
-        let total = row.duration.map { " of " + ResultRow.clock($0) } ?? ""
-        return ResultRow.clock(start) + " – " + ResultRow.clock(end) + total
+        if let duration = row.duration {
+            return L10n.fmt("%@ – %@ of %@", ResultRow.clock(start), ResultRow.clock(end), ResultRow.clock(duration))
+        }
+        return "\(ResultRow.clock(start)) – \(ResultRow.clock(end))"
     }
 }
 
@@ -364,8 +367,8 @@ struct PlayButton: View {
                                                lineWidth: PerglassesTokens.previewPlayStrokeWidth))
         }
         .buttonStyle(.plain)
-        .help(row.moment.map { "Play from \(ResultRow.clock($0))" } ?? "Play")
-        .accessibilityLabel(row.moment.map { "Play from \(ResultRow.clock($0))" } ?? "Play")
+        .help(row.moment.map { L10n.fmt("Play from %@", ResultRow.clock($0)) } ?? L10n.tr("Play"))
+        .accessibilityLabel(row.moment.map { L10n.fmt("Play from %@", ResultRow.clock($0)) } ?? L10n.tr("Play"))
     }
 }
 
@@ -406,7 +409,7 @@ struct Passage: View {
         guard let part = row.loc.map(Int.init), let parts = row.info["chunks"].flatMap(Int.init), parts > 1 else {
             return nil
         }
-        return "Part \(part) of \(parts)"
+        return L10n.fmt("Part %lld of %lld", part, parts)
     }
 
     /// Up to ~900 characters from just before the first marked word, the words marked like a search in Preview.
@@ -476,6 +479,7 @@ struct CodeLines: View {
                 if let target = focusOffset ?? firstMarked, target > 3 { proxy.scrollTo(target - 2, anchor: .top) }
             }
         }
+        .ltrPinned()
         .background(RoundedRectangle(cornerRadius: PerglassesTokens.previewCornerRadius, style: .continuous)
             .fill(Color.primary.opacity(PerglassesTokens.previewCodeFillOpacity)))
         .overlay(alignment: .bottomTrailing) {

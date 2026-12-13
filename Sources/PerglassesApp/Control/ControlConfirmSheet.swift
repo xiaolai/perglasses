@@ -21,7 +21,7 @@ struct ControlConfirmSheetView: View {
                     .font(.largeTitle)
                     .foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: PerglassesTokens.panelRowTitleSpacing) {
-                    Text("Confirm Interactive Action")
+                    Text(L10n.tr("Confirm Interactive Action"))
                         .font(.headline)
                     Text(request.reason.displayTitle)
                         .font(.caption.weight(.semibold))
@@ -31,12 +31,13 @@ struct ControlConfirmSheetView: View {
             }
 
             VStack(alignment: .leading, spacing: PerglassesTokens.panelRowTitleMetaSpacing) {
-                LabeledContent("Target App") {
-                    Text("\(request.appName) (\(request.bundleID))")
+                LabeledContent(L10n.tr("Target App")) {
+                    Text(verbatim: "\(request.appName) (\(request.bundleID))")
                         .font(.callout.monospaced())
                         .foregroundStyle(.secondary)
+                        .ltrPinned()
                 }
-                LabeledContent("Requested Action") {
+                LabeledContent(L10n.tr("Requested Action")) {
                     Text(request.actionSummary)
                         .font(.callout.weight(.medium))
                 }
@@ -44,19 +45,19 @@ struct ControlConfirmSheetView: View {
             .padding(PerglassesTokens.confirmSheetCardPadding)
             .background(.quaternary.opacity(PerglassesTokens.confirmSheetTintOpacity), in: RoundedRectangle(cornerRadius: PerglassesTokens.confirmSheetCardRadius))
 
-            Text("All automated OS-Control actions are suspended while this sheet is open. Approval applies once to this exact action only.")
+            Text(L10n.tr("All automated OS-Control actions are suspended while this sheet is open. Approval applies once to this exact action only."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
-                Text("Press ⌃⌥⌘. anytime to revoke all grants")
+                Text(L10n.tr("Press ⌃⌥⌘. anytime to revoke all grants"))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                 Spacer()
-                Button("Cancel", role: .cancel, action: onCancel)
+                Button(L10n.tr("Cancel"), role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                Button("Approve Once", role: .destructive, action: onApproveOnce)
+                Button(L10n.tr("Approve Once"), role: .destructive, action: onApproveOnce)
                     .buttonStyle(.borderedProminent)
             }
         }
@@ -89,9 +90,10 @@ final class ControlConfirmSheetController {
                 onComplete(true)
             }
         )
-        let host = NSHostingController(rootView: view)
+        let host = NSHostingController(rootView: view.appLayoutDirection())
+        host.view.userInterfaceLayoutDirection = L10n.appKitLayoutDirection
         let win = NSPanel(contentViewController: host)
-        win.title = "Perglasses Security Confirmation"
+        win.title = L10n.tr("Perglasses Security Confirmation")
         win.styleMask = [.titled, .fullSizeContentView]
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true

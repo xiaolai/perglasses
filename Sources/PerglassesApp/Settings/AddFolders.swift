@@ -39,8 +39,8 @@ final class AddFoldersController {
         // Snapshot runs never put an open panel on screen (-debugChoices picks folders instead).
         guard suggestions.isEmpty, !AppController.offscreen else { return present(choices, on: window) }
         let pickMessage = code
-            ? "Choose code folders for Perglasses to search."
-            : "Choose folders for Perglasses to search."
+            ? L10n.tr("Choose code folders for Perglasses to search.")
+            : L10n.tr("Choose folders for Perglasses to search.")
         app.pickFolders(for: window, message: pickMessage) { [weak self] picked in
             guard let self else { return }
             guard !picked.isEmpty else {
@@ -57,9 +57,11 @@ final class AddFoldersController {
                                   pick: { [weak self] in self?.pick() },
                                   cancel: { [weak self] in self?.end() },
                                   add: { [weak self] in self?.add() })
-        let sheet = NSWindow(contentViewController: NSHostingController(rootView: view))
+        let host = NSHostingController(rootView: view.appLayoutDirection())
+        host.view.userInterfaceLayoutDirection = L10n.appKitLayoutDirection
+        let sheet = NSWindow(contentViewController: host)
         sheet.styleMask = [.titled]
-        sheet.title = code ? "Code Folders" : "Add Folders"
+        sheet.title = code ? L10n.tr("Code Folders") : L10n.tr("Add Folders")
         self.sheet = sheet
         choices.startEstimates()
         log("add folders: \(choices.rows.count) to choose from")
@@ -69,8 +71,8 @@ final class AddFoldersController {
 
     private func pick() {
         let pickMessage = code
-            ? "Choose code folders for Perglasses to search."
-            : "Choose folders for Perglasses to search."
+            ? L10n.tr("Choose code folders for Perglasses to search.")
+            : L10n.tr("Choose folders for Perglasses to search.")
         app.pickFolders(for: sheet, message: pickMessage) { [weak self] picked in
             guard !picked.isEmpty else { return }
             self?.choices?.add(picked)
@@ -113,17 +115,14 @@ private struct AddFoldersView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: PerglassesTokens.addFoldersContentSpacing) {
                 if choices.code {
-                    StepTitle(title: "Search your code",
-                              subtitle: "Pick the folders that hold your projects; open one to pick among its repos. "
-                                  + "Perglasses reads each once, then what changes. Code is searched on its own: type "
-                                  + "code: in the search panel.")
+                    StepTitle(title: L10n.tr("Search your code"),
+                              subtitle: L10n.tr("Pick the folders that hold your projects; open one to pick among its repos. Perglasses reads each once, then what changes. Code is searched on its own: type code: in the search panel."))
                 } else {
-                    StepTitle(title: "Add folders to search",
-                              subtitle: "Perglasses reads a new folder once, then keeps up with what changes in it. "
-                                  + "Open a folder to pick some of its subfolders.")
+                    StepTitle(title: L10n.tr("Add folders to search"),
+                              subtitle: L10n.tr("Perglasses reads a new folder once, then keeps up with what changes in it. Open a folder to pick some of its subfolders."))
                 }
                 ScrollView {
-                    FolderList(choices: choices, addTitle: "Choose Another Folder…", add: pick)
+                    FolderList(choices: choices, addTitle: L10n.tr("Choose Another Folder…"), add: pick)
                     if choices.code { CodeFolderNote().padding(.top, PerglassesTokens.addFoldersNoteTopPadding) }
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -138,9 +137,9 @@ private struct AddFoldersView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: PerglassesTokens.addFoldersFooterTrailingSpacer)
-                Button("Cancel", action: cancel)
+                Button(L10n.tr("Cancel"), action: cancel)
                     .keyboardShortcut(.cancelAction)
-                Button("Add", action: add)
+                Button(L10n.tr("Add"), action: add)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!choices.changesSomething)
             }
@@ -152,15 +151,17 @@ private struct AddFoldersView: View {
     }
 
     private var summary: String {
-        guard choices.changesSomething else { return "Check the folders to add" }
-        guard choices.estimatesDone else { return "Looking at the folders…" }
-        let time = choices.totalSeconds < 1 ? "under a second" : "about \(roughDuration(choices.totalSeconds))"
+        guard choices.changesSomething else { return L10n.tr("Check the folders to add") }
+        guard choices.estimatesDone else { return L10n.tr("Looking at the folders…") }
+        let time = choices.totalSeconds < 1 ? L10n.tr("under a second") : L10n.fmt("about %@", roughDuration(choices.totalSeconds))
         if choices.code {
-            return "Adds \(time) of indexing and \(roughBytes(choices.totalBytes))"
+            return L10n.fmt("Adds %@ of indexing and %@", time, roughBytes(choices.totalBytes))
         }
         let later = choices.totalLaterSeconds
-        return "Adds \(time) of indexing"
-            + (later >= 30 ? ", and \(roughDuration(later)) more for long files" : "")
+        if later >= 30 {
+            return L10n.fmt("Adds %@ of indexing, and %@ more for long files", time, roughDuration(later))
+        }
+        return L10n.fmt("Adds %@ of indexing", time)
     }
 }
 
@@ -168,8 +169,7 @@ private struct AddFoldersView: View {
 struct CodeFolderNote: View {
     var body: some View {
         Label {
-            Text("Code search reads source files, notebooks and a repo's own docs. It skips what git ignores, vendored "
-                 + "and generated code, data files, and anything that looks like a key or a password.")
+            Text(L10n.tr("Code search reads source files, notebooks and a repo's own docs. It skips what git ignores, vendored and generated code, data files, and anything that looks like a key or a password."))
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: "info.circle")

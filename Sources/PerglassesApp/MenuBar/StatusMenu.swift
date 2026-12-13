@@ -144,50 +144,51 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let header = NSMenuItem()
-        let view = NSHostingView(rootView: MenuStatusView(model: model, activeGrant: control.activeGrant))
+        let view = NSHostingView(rootView: MenuStatusView(model: model, activeGrant: control.activeGrant).appLayoutDirection())
+        view.userInterfaceLayoutDirection = L10n.appKitLayoutDirection
         view.frame.size = view.fittingSize
         header.view = view
         menu.addItem(header)
         if let grant = control.activeGrant {
-            menu.addItem(ActionMenuItem("Revoke \(grant.appName) Control (⌃⌥⌘.)") { [weak self] in
+            menu.addItem(ActionMenuItem(L10n.fmt("Revoke %@ Control (⌃⌥⌘.)", grant.appName)) { [weak self] in
                 self?.control.revokeAll(reason: "menubar_revoke")
             })
         }
         menu.addItem(.separator())
         if let version = model.updateAvailable {
-            menu.addItem(ActionMenuItem("Update to Perglasses \(version)…") { [weak self] in self?.onCheckForUpdates?() })
+            menu.addItem(ActionMenuItem(L10n.fmt("Update to Perglasses %@…", version)) { [weak self] in self?.onCheckForUpdates?() })
             menu.addItem(.separator())
         }
 
         if !model.hasFolders {
-            menu.addItem(ActionMenuItem("Choose Folders to Search…") { [weak self] in self?.onChooseFolders() })
+            menu.addItem(ActionMenuItem(L10n.tr("Choose Folders to Search…")) { [weak self] in self?.onChooseFolders() })
         }
-        let search = ActionMenuItem("Search…") { [weak self] in self?.onSearch() }
+        let search = ActionMenuItem(L10n.tr("Search…")) { [weak self] in self?.onSearch() }
         if let hotkey = model.hotkey, let (key, modifiers) = hotkey.menuEquivalent {
             search.keyEquivalent = key
             search.keyEquivalentModifierMask = modifiers
         }
         menu.addItem(search)
-        menu.addItem(ActionMenuItem("Open Perglasses") { [weak self] in self?.onOpenWindow() })
+        menu.addItem(ActionMenuItem(L10n.tr("Open Perglasses")) { [weak self] in self?.onOpenWindow() })
         if model.hasFolders {
             menu.addItem(.separator())
             let paused = model.status.paused
-            menu.addItem(ActionMenuItem(paused ? "Resume Indexing" : "Pause Indexing") { [weak self] in
+            menu.addItem(ActionMenuItem(paused ? L10n.tr("Resume Indexing") : L10n.tr("Pause Indexing")) { [weak self] in
                 self?.onPauseChanged(!paused)
             })
         }
         switch model.download.phase {
         case .failed, .needed:
-            menu.addItem(ActionMenuItem("Download the Model") { [weak self] in self?.model.download.start() })
+            menu.addItem(ActionMenuItem(L10n.tr("Download the Model")) { [weak self] in self?.model.download.start() })
         default:
             break
         }
         menu.addItem(.separator())
-        menu.addItem(ActionMenuItem("Settings…", key: ",") { [weak self] in self?.onSettings() })
+        menu.addItem(ActionMenuItem(L10n.tr("Settings…"), key: ",") { [weak self] in self?.onSettings() })
         if onCheckForUpdates != nil, model.updateAvailable == nil {
-            menu.addItem(ActionMenuItem("Check for Updates…") { [weak self] in self?.onCheckForUpdates?() })
+            menu.addItem(ActionMenuItem(L10n.tr("Check for Updates…")) { [weak self] in self?.onCheckForUpdates?() })
         }
-        menu.addItem(ActionMenuItem("Quit Perglasses") { AppDelegate.requestExplicitQuit() })
+        menu.addItem(ActionMenuItem(L10n.tr("Quit Perglasses")) { AppDelegate.requestExplicitQuit() })
     }
 
     /// The menu as text, for the -debugMenu launch argument (menus can't be clicked from a script).
@@ -224,8 +225,8 @@ struct MenuStatusView: View {
                         .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
                         .foregroundStyle(.orange)
                     Text(isPaused
-                         ? "Control Paused: \(grant.appName) (\(grant.pausedReason?.replacingOccurrences(of: "_", with: " ") ?? "paused"))"
-                         : "Control Active: \(grant.appName) (\(grant.mode.rawValue))")
+                         ? L10n.fmt("Control Paused: %@ (%@)", grant.appName, grant.pausedReason?.replacingOccurrences(of: "_", with: " ") ?? L10n.tr("paused"))
+                         : L10n.fmt("Control Active: %@ (%@)", grant.appName, grant.mode.rawValue))
                         .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
                         .foregroundStyle(.orange)
                         .lineLimit(1)
@@ -254,13 +255,13 @@ struct MenuStatusView: View {
     private var detail: String? {
         if model.download.isActive { return model.download.progressText }
         if case .failed(let message) = model.download.phase { return message }
-        guard model.hasFolders else { return "Pick the folders it should search." }
+        guard model.hasFolders else { return L10n.tr("Pick the folders it should search.") }
         let missing = Set(model.status.missingRoots), unreadable = Set(model.status.unreadableRoots)
         let names = model.settings.roots.map { root in
-            root.lastPathComponent + (missing.contains(root.path) ? " (not connected)"
-                                      : unreadable.contains(root.path) ? " (no access)" : "")
+            root.lastPathComponent + (missing.contains(root.path) ? " (\(L10n.tr("not connected")))"
+                                      : unreadable.contains(root.path) ? " (\(L10n.tr("no access")))" : "")
         }
-        return "In " + names.joined(separator: ", ")
+        return L10n.fmt("In %@", names.joined(separator: ", "))
     }
 }
 

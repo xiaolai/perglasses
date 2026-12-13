@@ -360,8 +360,8 @@ struct DeepSearchContentView: View {
         if !search.deepHasSubmitted {
             EmptyState(
                 symbol: "point.3.connected.trianglepath.dotted",
-                title: "Deep Search",
-                message: "Ask a multi-hop question across your files, then press Return to trace an evidence chain."
+                title: L10n.tr("Deep Search"),
+                message: L10n.tr("Ask a multi-hop question across your files, then press Return to trace an evidence chain.")
             )
         } else if let error = search.deepErrorMessage, search.deepRows.isEmpty {
             DeepSearchFallbackView(
@@ -372,7 +372,7 @@ struct DeepSearchContentView: View {
         } else if search.deepIsRunning, search.deepRows.isEmpty, search.deepHops.isEmpty {
             VStack(spacing: PerglassesTokens.emptyStateSpacing) {
                 ProgressView().controlSize(.small)
-                Text("Tracing evidence across your index…")
+                Text(L10n.tr("Tracing evidence across your index…"))
                     .font(.system(size: PerglassesTokens.fontBody))
                     .foregroundStyle(.secondary)
             }
@@ -380,8 +380,8 @@ struct DeepSearchContentView: View {
         } else if !search.deepIsRunning, search.deepRows.isEmpty {
             EmptyState(
                 symbol: "point.3.connected.trianglepath.dotted",
-                title: "No evidence found for “\(search.query.trimmingCharacters(in: .whitespaces))”",
-                message: "Try rephrasing your question or switch to standard single-hop search."
+                title: L10n.fmt("No evidence found for “%@”", search.query.trimmingCharacters(in: .whitespaces)),
+                message: L10n.tr("Try rephrasing your question or switch to standard single-hop search.")
             )
         } else {
             ScrollViewReader { proxy in
@@ -437,9 +437,9 @@ private struct DeepRelationsHeader: View {
     private var hopSummary: String {
         let count = search.deepHops.count
         if search.deepIsRunning {
-            return count == 0 ? "Starting Deep Search…" : "Hop \(count) of 3…"
+            return count == 0 ? L10n.tr("Starting Deep Search…") : L10n.fmt("Hop %lld of 3…", count)
         }
-        return count == 1 ? "1 hop" : "\(count) hops"
+        return count == 1 ? L10n.tr("1 hop") : L10n.fmt("%@ hops", count.formatted())
     }
 
     var body: some View {
@@ -449,7 +449,7 @@ private struct DeepRelationsHeader: View {
                     VStack(alignment: .leading, spacing: PerglassesTokens.deepPillIconSpacing) {
                         ForEach(search.deepHops) { hop in
                             HStack(spacing: PerglassesTokens.deepPillSpacing) {
-                                Text("Hop \(hop.id)")
+                                Text(L10n.fmt("Hop %lld", hop.id))
                                     .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
@@ -458,7 +458,7 @@ private struct DeepRelationsHeader: View {
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
-                                Text("\(hop.hitCount) hits")
+                                Text(L10n.fmt("%@ hits", hop.hitCount.formatted()))
                                     .font(.system(size: PerglassesTokens.fontMicro))
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
@@ -498,7 +498,7 @@ private struct DeepRelationsHeader: View {
                         .font(.system(size: PerglassesTokens.fontSubhead, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
                 }
-                Text("Evidence Chain")
+                Text(L10n.tr("Evidence Chain"))
                     .font(.system(size: PerglassesTokens.fontSubhead, weight: .semibold))
                 Text(hopSummary)
                     .font(.system(size: PerglassesTokens.fontCaption))
@@ -506,13 +506,13 @@ private struct DeepRelationsHeader: View {
                     .monospacedDigit()
                 Spacer(minLength: 0)
                 if !search.deepConfirmedRelations.isEmpty {
-                    Label("\(search.deepConfirmedRelations.count) Confirmed", systemImage: "checkmark.circle.fill")
+                    Label(L10n.fmt("%@ Confirmed", search.deepConfirmedRelations.count.formatted()), systemImage: "checkmark.circle.fill")
                         .font(.system(size: PerglassesTokens.fontMicro, weight: .medium))
                         .foregroundStyle(.green)
                         .monospacedDigit()
                 }
                 if !search.deepUnresolvedRelations.isEmpty {
-                    Label("\(search.deepUnresolvedRelations.count) Unresolved", systemImage: "questionmark.circle")
+                    Label(L10n.fmt("%@ Unresolved", search.deepUnresolvedRelations.count.formatted()), systemImage: "questionmark.circle")
                         .font(.system(size: PerglassesTokens.fontMicro, weight: .medium))
                         .foregroundStyle(.orange)
                         .monospacedDigit()
@@ -572,7 +572,7 @@ private struct DeepFallbackBanner: View {
                 .foregroundStyle(.primary)
                 .lineLimit(2)
             Spacer(minLength: 0)
-            Button("Standard Search", action: onStandardSearch)
+            Button(L10n.tr("Standard Search"), action: onStandardSearch)
                 .controlSize(.small)
         }
         .padding(.horizontal, PerglassesTokens.deepBannerHorizontalPadding)
@@ -623,13 +623,14 @@ private struct DeepEvidenceCard: View {
                     if let place = row.place {
                         PlaceBadge(text: place)
                     }
-                    Text(row.folder)
+                    Text(verbatim: row.folder)
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(selected
                                          ? selectionText.opacity(PerglassesTokens.codeRowSelectedFolderOpacity)
                                          : .secondary)
                         .lineLimit(1)
                         .truncationMode(.head)
+                        .ltrPinned()
                 }
                 if let excerpt = row.excerpt {
                     Text(highlighted(excerpt, size: PerglassesTokens.fontCaption))
@@ -658,7 +659,7 @@ private struct DeepEvidenceCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Evidence \(rank), \(row.kind.title), \(row.name), \(row.reason)")
+        .accessibilityLabel(L10n.fmt("Evidence %lld, %@, %@, %@", rank, row.kind.localizedTitle, row.name, row.reason))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: row.openTitle, open)
     }
@@ -674,7 +675,7 @@ struct DeepSearchFallbackView: View {
             Image(systemName: "wifi.slash")
                 .font(.system(size: PerglassesTokens.fontAudioSymbol, weight: .medium))
                 .foregroundStyle(.secondary)
-            Text("Deep Search Unavailable")
+            Text(L10n.tr("Deep Search Unavailable"))
                 .font(.system(size: PerglassesTokens.fontTitle3, weight: .semibold))
             Text(message)
                 .font(.system(size: PerglassesTokens.fontBody))
@@ -682,9 +683,9 @@ struct DeepSearchFallbackView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: PerglassesTokens.deepFallbackMaxWidth)
             HStack(spacing: PerglassesTokens.deepFallbackActionsSpacing) {
-                Button("Switch to Standard Search", action: onStandardSearch)
+                Button(L10n.tr("Switch to Standard Search"), action: onStandardSearch)
                     .keyboardShortcut(.defaultAction)
-                Button("Retry", action: onRetry)
+                Button(L10n.tr("Retry"), action: onRetry)
             }
             .padding(.top, PerglassesTokens.deepFallbackActionsTopPadding)
         }

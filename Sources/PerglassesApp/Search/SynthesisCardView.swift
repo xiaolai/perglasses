@@ -15,7 +15,7 @@ struct SynthesisCardView: View {
             if controller.isSynthesizing {
                 HStack(spacing: PerglassesTokens.panelHeaderSpacing) {
                     ProgressView().controlSize(.small)
-                    Text("Compiling intent into a typed Recipe…")
+                    Text(L10n.tr("Compiling intent into a typed Recipe…"))
                         .font(.system(size: PerglassesTokens.fontBody))
                         .foregroundStyle(.secondary)
                 }
@@ -24,9 +24,9 @@ struct SynthesisCardView: View {
                 dryRunPreview(result)
             } else {
                 VStack(alignment: .leading, spacing: PerglassesTokens.synthesisCompactSpacing) {
-                    Text("Ephemeral System-2 Synthesis")
+                    Text(L10n.tr("Ephemeral System-2 Synthesis"))
                         .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
-                    Text("Describe what you want in plain English (e.g. “uppercase selection”, “snap left half”, “move file to ~/Desktop”), then press ↩ to run once or ⌘P to promote into a 0-token Reflex.")
+                    Text(L10n.tr("Describe what you want in plain English (e.g. “uppercase selection”, “snap left half”, “move file to ~/Desktop”), then press ↩ to run once or ⌘P to promote into a 0-token Reflex."))
                         .font(.system(size: PerglassesTokens.fontBody))
                         .foregroundStyle(.secondary)
                 }
@@ -42,11 +42,11 @@ struct SynthesisCardView: View {
             Image(systemName: "sparkles")
                 .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
-            Text("Context:")
+            Text(L10n.tr("Context:"))
                 .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
                 .foregroundStyle(.secondary)
             if controller.capturedContext.pillSummaries.isEmpty {
-                Text("None")
+                Text(L10n.tr("None"))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.tertiary)
             } else {
@@ -78,7 +78,7 @@ struct SynthesisCardView: View {
                     .lineLimit(1)
                 tierBadge(result.dryRunPlan.effectiveTier)
                 if result.recipe.usesAI {
-                    Text("AI")
+                    Text(L10n.tr("AI"))
                         .font(.system(size: PerglassesTokens.fontMicro, weight: .bold))
                         .foregroundStyle(Color.purple)
                         .padding(.horizontal, PerglassesTokens.synthesisAIBadgePaddingH)
@@ -121,7 +121,7 @@ struct SynthesisCardView: View {
                             }
                             Spacer(minLength: 0)
                             if step.isUndoable {
-                                Text("Undoable")
+                                Text(L10n.tr("Undoable"))
                                     .font(.system(size: PerglassesTokens.fontMicro))
                                     .foregroundStyle(.secondary)
                             }
@@ -148,13 +148,13 @@ struct SynthesisCardView: View {
             }
 
             HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                Button("Run Once (↩)") {
+                Button(L10n.tr("Run Once (↩)")) {
                     controller.runSynthesizedRecipeOnce()
                 }
                 .controlSize(.small)
                 .buttonStyle(.borderedProminent)
 
-                Button(controller.showingPromoteStrip ? "Save & Pin Reflex (⌘P)" : "Promote to Reflex (⌘P)") {
+                Button(controller.showingPromoteStrip ? L10n.tr("Save & Pin Reflex (⌘P)") : L10n.tr("Promote to Reflex (⌘P)")) {
                     if controller.showingPromoteStrip {
                         controller.commitPromoteSynthesizedRecipe()
                     } else {
@@ -164,29 +164,30 @@ struct SynthesisCardView: View {
                 .controlSize(.small)
 
                 if controller.showingPromoteStrip {
-                    Button("Cancel") {
+                    Button(L10n.tr("Cancel")) {
                         controller.showingPromoteStrip = false
                     }
                     .controlSize(.small)
                 }
 
                 Spacer(minLength: 0)
-                Text("SHA-256: \(String(result.recipe.canonicalDigest().prefix(12)))…")
+                Text(verbatim: "SHA-256: \(String(result.recipe.canonicalDigest().prefix(12)))…")
                     .font(.system(size: PerglassesTokens.fontMicro, design: .monospaced))
                     .foregroundStyle(.tertiary)
+                    .ltrPinned()
             }
         }
     }
 
     private func promoteStrip(_ result: SynthesisResult) -> some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.synthesisCompactSpacing) {
-            Text("Promote to 0-Token Reflex (pins SHA-256 to recipes/\(result.recipe.id).json)")
+            Text(L10n.fmt("Promote to 0-Token Reflex (pins SHA-256 to recipes/%@.json)", L10n.ltr(result.recipe.id)))
                 .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
                 .foregroundStyle(.secondary)
             HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                TextField("Reflex Name", text: $controller.promoteName)
+                TextField(L10n.tr("Reflex Name"), text: $controller.promoteName)
                     .textFieldStyle(.roundedBorder)
-                TextField("Keyword (optional)", text: $controller.promoteKeyword)
+                TextField(L10n.tr("Keyword (optional)"), text: $controller.promoteKeyword)
                     .textFieldStyle(.roundedBorder)
                 ShortcutRecorder(
                     combo: controller.promoteHotkeySpec.flatMap(KeyCombo.init),
@@ -215,7 +216,7 @@ struct SynthesisCardView: View {
         case .t2DestructiveOrExternal: .orange
         case .t3InteractiveOSUI: .red
         }
-        return Text(tier.badgeTitle)
+        return Text(tier.localizedBadgeTitle)
             .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
             .foregroundStyle(color)
             .padding(.horizontal, PerglassesTokens.synthesisPillHorizontalPadding)
@@ -255,10 +256,10 @@ struct AdaptiveRecipeImportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.synthesisSpacing) {
             HStack {
-                Text("Adaptive Recipe Import (.perglasses.md / .json)")
+                Text(L10n.tr("Adaptive Recipe Import (.perglasses.md / .json)"))
                     .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
                 Spacer()
-                Button("Paste Clipboard") {
+                Button(L10n.tr("Paste Clipboard")) {
                     let pb = NSPasteboard.general
                     let types = (pb.types ?? []).map(\.rawValue)
                     let front = NSWorkspace.shared.frontmostApplication
@@ -267,7 +268,7 @@ struct AdaptiveRecipeImportSheet: View {
                         frontmostBundleID: front?.bundleIdentifier,
                         frontmostAppName: front?.localizedName
                     ) {
-                        parseError = "Clipboard is concealed/protected and cannot be pasted."
+                        parseError = L10n.tr("Clipboard is concealed/protected and cannot be pasted.")
                         return
                     }
                     if let str = pb.string(forType: .string) {
@@ -276,7 +277,7 @@ struct AdaptiveRecipeImportSheet: View {
                     }
                 }
                 .controlSize(.small)
-                Button("Choose File…") {
+                Button(L10n.tr("Choose File…")) {
                     let panel = NSOpenPanel()
                     panel.canChooseFiles = true
                     panel.canChooseDirectories = false
@@ -292,6 +293,7 @@ struct AdaptiveRecipeImportSheet: View {
             TextEditor(text: $rawInput)
                 .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
                 .frame(minHeight: PerglassesTokens.synthesisImportEditorHeight)
+                .ltrPinned()
                 .onChange(of: rawInput) { _, _ in recomputeDiff() }
 
             if let parseError {
@@ -304,12 +306,12 @@ struct AdaptiveRecipeImportSheet: View {
                         Text(diff.adaptedRecipe.name)
                             .font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
                         Spacer()
-                        Text(diff.capabilityTier.badgeTitle)
+                        Text(diff.capabilityTier.localizedBadgeTitle)
                             .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
                             .foregroundStyle(.secondary)
                     }
                     if diff.changes.isEmpty {
-                        Text("Ready for this Mac — zero path, app, or hotkey conflicts.")
+                        Text(L10n.tr("Ready for this Mac — zero path, app, or hotkey conflicts."))
                             .font(.system(size: PerglassesTokens.fontCaption))
                             .foregroundStyle(.secondary)
                     } else {
@@ -320,8 +322,9 @@ struct AdaptiveRecipeImportSheet: View {
                                         Text(change.field)
                                             .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
                                             .foregroundStyle(.secondary)
-                                        Text("\(change.originalValue) → \(change.adaptedValue)")
+                                        Text(verbatim: "\(change.originalValue) → \(change.adaptedValue)")
                                             .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                                            .ltrPinned()
                                     }
                                     .padding(PerglassesTokens.synthesisStepCardPadding)
                                     .background(
@@ -343,9 +346,9 @@ struct AdaptiveRecipeImportSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(L10n.tr("Cancel")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Approve & Pin SHA-256") {
+                Button(L10n.tr("Approve & Pin SHA-256")) {
                     guard let diff else { return }
                     if let err = onApproveAndPin(diff.adaptedRecipe.pinningApproval()) {
                         parseError = err

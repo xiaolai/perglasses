@@ -23,7 +23,7 @@ struct Keycaps: View {
     var body: some View {
         HStack(spacing: size * PerglassesTokens.keycapSpacingRatio) {
             ForEach(Array(caps.enumerated()), id: \.offset) { _, cap in
-                Text(cap)
+                Text(verbatim: cap)
                     .font(.system(size: size, weight: .medium, design: .rounded))
                     .frame(minWidth: size * PerglassesTokens.keycapMinWidthRatio)
                     .padding(.horizontal, size * PerglassesTokens.keycapHorizontalRatio)
@@ -34,6 +34,7 @@ struct Keycaps: View {
                         .strokeBorder(Color.primary.opacity(PerglassesTokens.keycapStrokeOpacity), lineWidth: PerglassesTokens.hairlineWidth))
             }
         }
+        .ltrPinned()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(caps.joined(separator: " "))
     }
@@ -61,7 +62,7 @@ struct SpotlightProvenanceBadge: View {
     let selected: Bool
 
     var body: some View {
-        Text("Mac")
+        Text(L10n.tr("Mac"))
             .font(.system(size: PerglassesTokens.fontMicro, weight: .medium))
             .foregroundStyle(selected
                 ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor)
@@ -74,7 +75,7 @@ struct SpotlightProvenanceBadge: View {
                     .opacity(PerglassesTokens.clipboardShortcutBadgeSelectedOpacity))
                 : AnyShapeStyle(.quaternary)))
             .fixedSize()
-            .help("Found across this Mac via Spotlight metadata")
+            .help(L10n.tr("Found across this Mac via Spotlight metadata"))
     }
 }
 
@@ -109,7 +110,8 @@ struct MomentBar: View {
             }
         }
         .frame(height: PerglassesTokens.momentBarHeight)
-        .accessibilityLabel("At \(ResultRow.clock(start)) of \(ResultRow.clock(duration))")
+        .ltrPinned()
+        .accessibilityLabel(L10n.fmt("At %@ of %@", ResultRow.clock(start), ResultRow.clock(duration)))
     }
 }
 
@@ -159,14 +161,14 @@ extension ResultGroupKind {
     /// "1 image", "25 documents", "6 audio files"
     func counted(_ count: Int) -> String {
         let one = count == 1
-        let noun = switch self {
-        case .images: one ? "image" : "images"
-        case .documents: one ? "document" : "documents"
-        case .audio: one ? "audio file" : "audio files"
-        case .video: one ? "video" : "videos"
-        case .code: one ? "code file" : "code files"
+        let num = count.formatted()
+        return switch self {
+        case .images: one ? L10n.fmt("%@ image", num) : L10n.fmt("%@ images", num)
+        case .documents: one ? L10n.fmt("%@ document", num) : L10n.fmt("%@ documents", num)
+        case .audio: one ? L10n.fmt("%@ audio file", num) : L10n.fmt("%@ audio files", num)
+        case .video: one ? L10n.fmt("%@ video", num) : L10n.fmt("%@ videos", num)
+        case .code: one ? L10n.fmt("%@ code file", num) : L10n.fmt("%@ code files", num)
         }
-        return "\(count.formatted()) \(noun)"
     }
 }
 
@@ -223,11 +225,11 @@ struct ShortcutRecorder: View {
                         Button {
                             setRecording(false, restoreFocus: true)
                         } label: {
-                            Text("Press shortcut…")
+                            Text(L10n.tr("Press shortcut…"))
                                 .font(.body)
                         }
                         .buttonStyle(.borderedProminent)
-                        .accessibilityLabel("Recording a new shortcut, press keys or Escape to cancel")
+                        .accessibilityLabel(L10n.tr("Recording a new shortcut, press keys or Escape to cancel"))
 
                         Button {
                             setRecording(false, restoreFocus: true)
@@ -236,21 +238,28 @@ struct ShortcutRecorder: View {
                         }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
-                        .help("Cancel recording (Esc)")
-                        .accessibilityLabel("Cancel recording shortcut")
+                        .help(L10n.tr("Cancel recording (Esc)"))
+                        .accessibilityLabel(L10n.tr("Cancel recording shortcut"))
                     }
                 } else {
                     HStack(spacing: PerglassesTokens.shortcutSpacing) {
                         Button {
                             setRecording(true)
                         } label: {
-                            Text(combo?.display ?? "Record Shortcut")
-                                .font(.body.monospacedDigit())
+                            Group {
+                                if let display = combo?.display {
+                                    Text(verbatim: display)
+                                        .ltrPinned()
+                                } else {
+                                    Text(L10n.tr("Record Shortcut"))
+                                }
+                            }
+                            .font(.body.monospacedDigit())
                         }
                         .buttonStyle(.bordered)
                         .focused($isButtonFocused)
-                        .help("Click to record a new shortcut")
-                        .accessibilityLabel("Shortcut \(combo?.display ?? "none"), click to change")
+                        .help(L10n.tr("Click to record a new shortcut"))
+                        .accessibilityLabel(L10n.fmt("Shortcut %@, click to change", combo?.display ?? L10n.tr("none")))
 
                         if combo != nil, let onClear {
                             Button {
@@ -260,8 +269,8 @@ struct ShortcutRecorder: View {
                             }
                             .buttonStyle(.borderless)
                             .foregroundStyle(.secondary)
-                            .help("Clear shortcut")
-                            .accessibilityLabel("Clear shortcut")
+                            .help(L10n.tr("Clear shortcut"))
+                            .accessibilityLabel(L10n.tr("Clear shortcut"))
                         }
                     }
                 }
@@ -295,7 +304,7 @@ struct ShortcutRecorder: View {
                                                                                                .numericPad])
         if Int(event.keyCode) == kVK_Escape, flags.isEmpty { return setRecording(false, restoreFocus: true) }
         guard let combo = KeyCombo(keyCode: event.keyCode, flags: flags) else {
-            problem = "Use ⌘, ⌥ or ⌃ with a key"
+            problem = L10n.tr("Use ⌘, ⌥ or ⌃ with a key")
             return
         }
         if let why = apply(combo) {

@@ -64,6 +64,25 @@ cp LICENSE "$APP/Contents/Resources/LICENSE"
 cp Resources/Acknowledgements.txt "$APP/Contents/Resources/Acknowledgements.txt"
 cp Resources/AppIcon/perglasses-tray.png Resources/AppIcon/perglasses-tray-dim.png Resources/AppIcon/perglasses-tray-paused.png "$APP/Contents/Resources/"   # the menubar's logo
 
+# Bundle SwiftPM resource bundle + compiled .lproj Localizable.strings tables directly in Contents/Resources
+# so BOTH Bundle.module AND macOS AppKit/SwiftUI (-AppleLanguages, RTL layoutDirection) resolve all 9 locales.
+if [[ -d "$BIN_DIR/Perglasses_PerglassesApp.bundle" ]]; then
+  ditto "$BIN_DIR/Perglasses_PerglassesApp.bundle" "$APP/Contents/Resources/Perglasses_PerglassesApp.bundle"
+fi
+XCSTRINGS="Sources/PerglassesApp/Resources/Localizable.xcstrings"
+if [[ -f "$XCSTRINGS" ]]; then
+  xcrun xcstringstool compile "$PWD/$XCSTRINGS" --output-directory "$PWD/$APP/Contents/Resources" \
+    --language en --language zh-Hans --language zh-Hant --language ja --language ko \
+    --language de --language fr --language es --language ar
+  for loc in en zh-Hans zh-Hant ja ko de fr es ar; do
+    if [[ ! -f "$APP/Contents/Resources/$loc.lproj/Localizable.strings" ]]; then
+      echo "FAIL: missing compiled localization table $APP/Contents/Resources/$loc.lproj/Localizable.strings" >&2
+      exit 1
+    fi
+  done
+  echo "Bundled compiled Localizable.strings for 9 locales (en, zh-Hans, zh-Hant, ja, ko, de, fr, es, ar)"
+fi
+
 # Bundle XAG multi-hop Deep Search Python runtime into Contents/Resources/xag/ when available
 # (via PERGLASSES_XAG_DIR env override or sibling xag/main checkout from repo or .wt/ worktree).
 XAG_SRC="${PERGLASSES_XAG_DIR:-}"
