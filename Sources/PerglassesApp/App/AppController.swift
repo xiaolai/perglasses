@@ -105,11 +105,11 @@ final class AppController {
         download.onReady = { [weak self] in self?.engine.modelArrived() }
         engine.start()
         let settings = model.settings
-        if !settings.onboarded, settings.roots.isEmpty {
+        if showWindow, !settings.onboarded, settings.roots.isEmpty {
             showOnboarding()
         } else {
-            // Set up already (the go-ahead came with onboarding), so a missing model just downloads.
-            if !download.isReady { download.start() }
+            // Normal launch stays quietly in the menu bar tray; download starts if already onboarded/configured.
+            if (settings.onboarded || !settings.roots.isEmpty), !download.isReady { download.start() }
             if showWindow { showSearchWindow() }
         }
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {

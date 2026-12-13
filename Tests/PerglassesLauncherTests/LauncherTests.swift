@@ -492,4 +492,24 @@ import PerglassesCore
         #expect(panelSrc.contains("hosting.layoutSubtreeIfNeeded()"))
         #expect(panelSrc.contains("live.focusSearchField(self.field)"))
     }
+
+    @Test func appLaunchesQuietlyInMenuBarTrayOnly() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appSrc = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PerglassesApp/App/App.swift"),
+            encoding: .utf8
+        )
+        #expect(appSrc.contains("app.setActivationPolicy(.accessory)"))
+        #expect(appSrc.contains("app.start(showWindow: false)"))
+        #expect(!appSrc.contains("app?.showSearchWindow()"))
+
+        let controllerSrc = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PerglassesApp/App/AppController.swift"),
+            encoding: .utf8
+        )
+        #expect(controllerSrc.contains("if showWindow, !settings.onboarded, settings.roots.isEmpty"))
+    }
 }

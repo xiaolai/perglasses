@@ -43,8 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("launch pid \(getpid()): roots \(settings.roots.map { tildePath($0.path) }) · "
             + "index \(tildePath(settings.indexDirectory.path)) · models \(tildePath(settings.modelsDirectory.path))")
         let (atLogin, why) = Launch.atLogin()   // while the open-application event is still the current one
-        let showWindow = !atLogin && !DebugHooks.drivesUI
-        log("launch: \(atLogin ? "at login" : "opened by hand") (\(why))\(showWindow ? ", showing the window" : "")")
+        log("launch: \(atLogin ? "at login" : "opened by hand") (\(why)), residing quietly in menu bar")
 
         let app = AppController(settings: settings)
         self.app = app
@@ -52,13 +51,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let viewMenuController = ViewMenuController(app: app)
         self.viewMenuController = viewMenuController
         NSApp.mainMenu = Self.makeMainMenu(app, viewMenuController: viewMenuController)
-        app.start(showWindow: showWindow)
+        app.start(showWindow: false)
         DebugHooks.run(app)
     }
 
-    /// Opening the app again (from Finder or Spotlight) while it runs: show its window.
+    /// Re-opening the app from Finder/Launchpad while already running: summon Quick Search instead of Main Window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { app?.showSearchWindow() }
+        if !flag { app?.panel.show() }
         return true
     }
 
