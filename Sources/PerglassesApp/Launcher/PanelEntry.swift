@@ -215,8 +215,7 @@ enum PanelEntry: Identifiable, Equatable {
         switch self {
         case let .app(item, running):
             if item.isSystemSetting { return "System Settings" }
-            return running ? "Running · \(tildePath(item.url.deletingLastPathComponent().path))"
-                : tildePath(item.url.deletingLastPathComponent().path)
+            return running ? "Application · Running" : "Application"
         case let .calculation(res): return res.expression
         case let .allSnippets(count):
             return count == 1 ? "Browse 1 saved snippet ↩" : "Browse \(count) saved snippets ↩"
@@ -231,7 +230,7 @@ enum PanelEntry: Identifiable, Equatable {
             }
             return base
         case let .recipe(item):
-            var parts = [item.computedTier().badgeTitle, "\(item.steps.count) step\(item.steps.count == 1 ? "" : "s")"]
+            var parts = ["Workflow", "\(item.steps.count) step\(item.steps.count == 1 ? "" : "s")"]
             if let kw = item.keyword, !kw.isEmpty { parts.append(kw) }
             if let hk = item.hotkey, let combo = KeyCombo(hk) { parts.append(combo.display) }
             return parts.joined(separator: " · ")
@@ -254,10 +253,12 @@ enum PanelEntry: Identifiable, Equatable {
             }
             return host
         case let .dictionary(entry): return String(entry.definition.prefix(100))
-        case let .path(entry): return tildePath(entry.url.deletingLastPathComponent().path)
+        case let .path(entry):
+            let parent = entry.url.deletingLastPathComponent().lastPathComponent
+            return parent.isEmpty || parent == "/" ? "Macintosh HD" : parent
         case let .textTransform(res): return res.title
-        case let .scriptResult(entry): return "Human script · \(entry.manifest.keyword)"
-        case let .file(row): return row.folder
+        case let .scriptResult(entry): return "Workflow · \(entry.manifest.keyword)"
+        case let .file(row): return row.parentFolderName
         }
     }
 

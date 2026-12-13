@@ -53,6 +53,17 @@ struct ResultRow: Identifiable, Equatable {
     /// The file name shown left-to-right as Finder displays it.
     var title: String { name }
 
+    /// Concise parent folder name for Spotlight-style result rows (full path lives in inspector & ⌘-held footer).
+    var parentFolderName: String {
+        let parentURL = url.deletingLastPathComponent()
+        let homePath = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let parentPath = parentURL.standardizedFileURL.path
+        if parentPath == homePath { return "Home" }
+        let last = parentURL.lastPathComponent
+        if last.isEmpty || last == "/" { return "Macintosh HD" }
+        return last
+    }
+
     /// The words keyword search found in the excerpt (marked « »), as they're written there.
     var foundWords: [String] {
         guard let excerpt else { return [] }

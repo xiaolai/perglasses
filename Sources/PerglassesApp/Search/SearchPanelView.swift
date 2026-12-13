@@ -218,6 +218,7 @@ struct SearchPanelView: View {
             Text(statusText)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .truncationMode(.middle)
             Spacer(minLength: PerglassesTokens.panelEmptySpacing)
             Text(keysText)
                 .foregroundStyle(.tertiary)
@@ -283,6 +284,9 @@ struct SearchPanelView: View {
 
     private var statusText: String {
         if let note = controller.note { return note }
+        if controller.isCommandHeld, let url = controller.selectedEntry?.fileURL {
+            return tildePath(url.path)
+        }
         if case .actions = controller.mode { return "Action Palette" }
         if controller.mode == .synthesis { return "Ephemeral System-2 · Zero chat history" }
         if controller.mode == .clipboard {
@@ -425,21 +429,24 @@ private struct InstantEntryRow: View {
     let shortcutBadge: String?
 
     var body: some View {
-        HStack(spacing: PerglassesTokens.panelRowSpacing) {
+        let subtitle = entry.subtitle
+        HStack(alignment: .center, spacing: PerglassesTokens.panelRowSpacing) {
             rowIcon
             VStack(alignment: .leading, spacing: PerglassesTokens.panelRowTitleSpacing) {
                 Text(entry.title)
-                    .font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
+                    .font(.system(size: PerglassesTokens.panelRowTitleFontSize, weight: .regular))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(entry.subtitle)
-                    .font(.system(size: PerglassesTokens.fontCaption))
-                    .foregroundStyle(selected
-                        ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor)
-                            .opacity(PerglassesTokens.panelSelectionDetailOpacity))
-                        : AnyShapeStyle(.secondary))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: PerglassesTokens.panelRowSubtitleFontSize, weight: .regular))
+                        .foregroundStyle(selected
+                            ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor)
+                                .opacity(PerglassesTokens.panelSelectionDetailOpacity))
+                            : AnyShapeStyle(.secondary))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             Spacer(minLength: 0)
             if case let .recipe(recipe) = entry, recipe.usesAI {
@@ -475,6 +482,7 @@ private struct InstantEntryRow: View {
         }
         .padding(.horizontal, PerglassesTokens.panelRowHorizontalPadding)
         .padding(.vertical, PerglassesTokens.panelRowVerticalPadding)
+        .frame(minHeight: PerglassesTokens.panelRowMinHeight)
         .background(
             RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
                 .fill(selected ? Color(nsColor: .selectedContentBackgroundColor) : Color.clear)
@@ -495,30 +503,30 @@ private struct InstantEntryRow: View {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: PerglassesTokens.launcherRowIconBoxSide, height: PerglassesTokens.launcherRowIconBoxSide)
+                    .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
             }
         case let .clipboard(item):
             if let appIcon = BundleIconCache.icon(for: item.sourceBundleID) {
                 Image(nsImage: appIcon)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: PerglassesTokens.launcherRowIconBoxSide, height: PerglassesTokens.launcherRowIconBoxSide)
+                    .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
             } else {
                 symbolBox(entry.symbolName)
             }
         case let .symbol(sym):
             Text(sym.glyph)
                 .font(.system(size: PerglassesTokens.launcherRowGlyphFontSize, weight: .medium))
-                .frame(width: PerglassesTokens.launcherRowIconBoxSide, height: PerglassesTokens.launcherRowIconBoxSide)
+                .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
                 .background(
-                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherRowIconCornerRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: PerglassesTokens.panelRowIconCornerRadius, style: .continuous)
                         .fill(Color.primary.opacity(PerglassesTokens.launcherBadgeFillOpacity))
                 )
         case let .path(p):
             Image(nsImage: NSWorkspace.shared.icon(forFile: p.url.path))
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(width: PerglassesTokens.launcherRowIconBoxSide, height: PerglassesTokens.launcherRowIconBoxSide)
+                .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
         default:
             symbolBox(entry.symbolName)
         }
@@ -528,9 +536,9 @@ private struct InstantEntryRow: View {
         Image(systemName: name)
             .font(.system(size: PerglassesTokens.launcherRowIconFontSize, weight: .medium))
             .foregroundStyle(selected ? Color(nsColor: .alternateSelectedControlTextColor) : Color.accentColor)
-            .frame(width: PerglassesTokens.launcherRowIconBoxSide, height: PerglassesTokens.launcherRowIconBoxSide)
+            .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
             .background(
-                RoundedRectangle(cornerRadius: PerglassesTokens.launcherRowIconCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: PerglassesTokens.panelRowIconCornerRadius, style: .continuous)
                     .fill(selected
                           ? Color.white.opacity(PerglassesTokens.launcherBadgeFillOpacity)
                           : Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
@@ -570,10 +578,19 @@ private struct EntryPreviewPane: View {
                     VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
                         Text(item.name)
                             .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
-                        Text(item.bundleID ?? tildePath(item.url.path))
-                            .font(.system(size: PerglassesTokens.fontCaption))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        if let bundleID = item.bundleID {
+                            Text(bundleID)
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        if !item.isSystemSetting {
+                            Text(tildePath(item.url.path))
+                                .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                        }
                         if isRunning {
                             Text("Running")
                                 .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
@@ -961,26 +978,29 @@ private struct ActionPaletteView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.panelListRowSpacing) {
             GroupHeader(title: "Actions for \(target.title)")
+                .padding(.horizontal, PerglassesTokens.panelListHorizontalPadding)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: PerglassesTokens.panelListRowSpacing) {
                     ForEach(target.paletteActions) { action in
                         let selected = action.id == controller.selectedAction?.id
-                        HStack(spacing: PerglassesTokens.panelRowSpacing) {
+                        HStack(alignment: .center, spacing: PerglassesTokens.panelRowSpacing) {
                             Image(systemName: action.symbol)
                                 .font(.system(size: PerglassesTokens.launcherActionIconSize, weight: .medium))
-                                .frame(width: PerglassesTokens.launcherRowIconBoxSide, height: PerglassesTokens.launcherRowIconBoxSide)
+                                .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
                             VStack(alignment: .leading, spacing: PerglassesTokens.panelRowTitleSpacing) {
                                 Text(controller.pendingConfirmAction == action.kind
                                      ? "Press Return again to confirm \(action.title)"
                                      : action.title)
-                                    .font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
-                                Text(action.subtitle)
-                                    .font(.system(size: PerglassesTokens.fontCaption))
-                                    .foregroundStyle(selected
-                                        ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor)
-                                            .opacity(PerglassesTokens.panelSelectionDetailOpacity))
-                                        : AnyShapeStyle(.secondary))
-                                    .lineLimit(1)
+                                    .font(.system(size: PerglassesTokens.panelRowTitleFontSize, weight: .regular))
+                                if !action.subtitle.isEmpty {
+                                    Text(action.subtitle)
+                                        .font(.system(size: PerglassesTokens.panelRowSubtitleFontSize, weight: .regular))
+                                        .foregroundStyle(selected
+                                            ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor)
+                                                .opacity(PerglassesTokens.panelSelectionDetailOpacity))
+                                            : AnyShapeStyle(.secondary))
+                                        .lineLimit(1)
+                                }
                             }
                             Spacer(minLength: 0)
                             if let hint = action.shortcutHint {
@@ -993,6 +1013,7 @@ private struct ActionPaletteView: View {
                         }
                         .padding(.horizontal, PerglassesTokens.panelRowHorizontalPadding)
                         .padding(.vertical, PerglassesTokens.panelRowVerticalPadding)
+                        .frame(minHeight: PerglassesTokens.panelRowMinHeight)
                         .background(
                             RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
                                 .fill(selected ? Color(nsColor: .selectedContentBackgroundColor) : Color.clear)
@@ -1000,6 +1021,7 @@ private struct ActionPaletteView: View {
                         .foregroundStyle(selected
                             ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor))
                             : AnyShapeStyle(.primary))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) {
                             controller.selectAction(action)
@@ -1106,7 +1128,7 @@ struct GroupHeader: View {
 
     var body: some View {
         Text(title.uppercased())
-            .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+            .font(.system(size: PerglassesTokens.panelGroupHeaderFontSize, weight: .semibold))
             .tracking(PerglassesTokens.panelGroupHeaderTracking)
             .foregroundStyle(.secondary)
             .padding(.horizontal, PerglassesTokens.panelGroupHeaderHorizontalPadding)
@@ -1123,39 +1145,40 @@ private struct PanelRow: View {
     var onOpen: () -> Void = {}
 
     var body: some View {
-        HStack(spacing: PerglassesTokens.panelRowSpacing) {
-            ThumbnailView(url: row.url, side: PerglassesTokens.panelThumbnailSide, iconOnly: row.kind == .code)
+        HStack(alignment: .center, spacing: PerglassesTokens.panelRowSpacing) {
+            ThumbnailView(url: row.url, side: PerglassesTokens.panelRowIconSide, iconOnly: row.kind == .code)
             VStack(alignment: .leading, spacing: PerglassesTokens.panelRowTitleSpacing) {
                 HStack(spacing: PerglassesTokens.panelRowTitleMetaSpacing) {
                     Text(row.title)
-                        .font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
+                        .font(.system(size: PerglassesTokens.panelRowTitleFontSize, weight: .regular))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if let place = row.place { PlaceBadge(text: place) }
                 }
                 if let excerpt = row.excerpt, row.matchedWords, row.kind != .code {
-                    Text(highlighted(excerpt, size: PerglassesTokens.fontCaption))
-                        .font(.system(size: PerglassesTokens.fontCaption))
+                    Text(highlighted(excerpt, size: PerglassesTokens.panelRowSubtitleFontSize))
+                        .font(.system(size: PerglassesTokens.panelRowSubtitleFontSize, weight: .regular))
                         .foregroundStyle(selected
                             ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor)
                                 .opacity(PerglassesTokens.panelSelectionDetailOpacity))
                             : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                 } else {
-                    Text(row.folder)
-                        .font(.system(size: PerglassesTokens.fontCaption))
+                    Text(row.parentFolderName)
+                        .font(.system(size: PerglassesTokens.panelRowSubtitleFontSize, weight: .regular))
                         .foregroundStyle(selected
                             ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor)
                                 .opacity(PerglassesTokens.panelSelectionDetailOpacity))
                             : AnyShapeStyle(.secondary))
                         .lineLimit(1)
-                        .truncationMode(.head)
+                        .truncationMode(.tail)
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, PerglassesTokens.panelRowHorizontalPadding)
         .padding(.vertical, PerglassesTokens.panelRowVerticalPadding)
+        .frame(minHeight: PerglassesTokens.panelRowMinHeight)
         .background(
             RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
                 .fill(selected ? Color(nsColor: .selectedContentBackgroundColor) : Color.clear)

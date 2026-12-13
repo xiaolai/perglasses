@@ -177,6 +177,82 @@ import PerglassesCore
         #expect(refreshed.match("strasse").first?.name == "Straße")
     }
 
+    @Test func looseFuzzyAndNonPreferredForeignLocalesDoNotProduceGarbageHitsForList() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PerglassesListPrecision-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Exact reproduction of the 4 false-positive macOS system apps that previously matched "list":
+        // 1. Stickies: Czech "Lístečky" & Slovenian "Listki" in InfoPlist.loctable
+        try createMockApp(
+            in: dir,
+            bundleFilename: "Stickies.app",
+            bundleID: "com.apple.Stickies",
+            displayName: "Stickies",
+            loctable: [
+                "en": ["CFBundleDisplayName": "Stickies", "CFBundleName": "Stickies"],
+                "cs": ["CFBundleName": "Lístečky"],
+                "sl": ["CFBundleName": "Listki"],
+                "zh_CN": ["CFBundleDisplayName": "便笺"],
+            ]
+        )
+        // 2. Ticket Viewer: Czech "Prohlížeč lístků" & Slovak "Prehliadač lístkov" in InfoPlist.loctable
+        try createMockApp(
+            in: dir,
+            bundleFilename: "Ticket Viewer.app",
+            bundleID: "com.apple.Ticket-Viewer",
+            displayName: "Ticket Viewer",
+            loctable: [
+                "en": ["CFBundleDisplayName": "Ticket Viewer"],
+                "cs": ["CFBundleDisplayName": "Prohlížeč lístků"],
+                "sk": ["CFBundleDisplayName": "Prehliadač lístkov"],
+            ]
+        )
+        // 3. Wireless Diagnostics: scattered subsequence "wire[l]ess d[i]agno[st]ics"
+        try createMockApp(
+            in: dir,
+            bundleFilename: "Wireless Diagnostics.app",
+            bundleID: "com.apple.WiFiDiagnostics",
+            displayName: "Wireless Diagnostics"
+        )
+        // 4. Folder Actions Setup: scattered subsequence "fo[l]der act[i]on[s] se[t]up"
+        try createMockApp(
+            in: dir,
+            bundleFilename: "Folder Actions Setup.app",
+            bundleID: "com.apple.FolderActionsSetup",
+            displayName: "Folder Actions Setup"
+        )
+        // 5. Legitimate app that SHOULD match "list"
+        try createMockApp(
+            in: dir,
+            bundleFilename: "Checklist.app",
+            bundleID: "example.checklist",
+            displayName: "Checklist"
+        )
+        // 6. Legitimate tight word-anchored fuzzy & acronym apps
+        try createMockApp(in: dir, bundleFilename: "Safari.app", bundleID: "com.apple.Safari", displayName: "Safari")
+        try createMockApp(in: dir, bundleFilename: "Finder.app", bundleID: "com.apple.finder", displayName: "Finder")
+
+        let catalog = AppCatalog(roots: [dir], includeSystemSettings: true)
+        let listMatches = catalog.match("list")
+        let matchedNames = Set(listMatches.map(\.name))
+
+        #expect(!matchedNames.contains("Stickies"))
+        #expect(!matchedNames.contains("Ticket Viewer"))
+        #expect(!matchedNames.contains("Wireless Diagnostics"))
+        #expect(!matchedNames.contains("Folder Actions Setup"))
+        #expect(listMatches.first?.name == "Checklist")
+
+        // Tight word-anchored fuzzy still matches real abbreviations like "sfr" -> Safari, "fndr" -> Finder
+        #expect(catalog.match("sfr").first?.name == "Safari")
+        #expect(catalog.match("fndr").first?.name == "Finder")
+        // Exact foreign-locale match still works (e.g. typing full Slovenian "listki" finds Stickies)
+        #expect(catalog.match("listki").first?.name == "Stickies")
+        // Chinese preferred-locale Pinyin on Stickies still works
+        #expect(catalog.match("bianjian").first?.name == "Stickies")
+    }
+
     @Test func appCatalogQueryLatencyIsSubHalfMillisecond() throws {
         // Build a synthetic catalog of 120 realistic multilingual apps and benchmark average query latency.
         let dir = FileManager.default.temporaryDirectory

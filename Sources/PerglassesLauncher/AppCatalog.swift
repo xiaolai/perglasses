@@ -12,6 +12,9 @@ public struct AppItem: Identifiable, Equatable, Sendable {
     /// All discovered localized & canonical names (`InfoPlist.loctable`, `*.lproj/InfoPlist.strings`,
     /// `FileManager.displayName`, `CFBundleDisplayName`, `CFBundleName`, bundle filename).
     public let localizedNames: [String]
+    /// Folded Latin-script localized names from non-preferred system locales (exact full-name match only so
+    /// unrelated foreign words like Czech "Lístečky" or Slovak "Prehliadač lístkov" never hijack partial English queries).
+    public let exactOnlyLatinFoldedNames: Set<String>
     /// Precomputed multilingual search keys (folded, Pinyin/Romaji, initials, Hangul Choseong) for `<0.5 ms` matching.
     public let searchKeys: MultilingualSearchNormalizer.CombinedSearchKeys
 
@@ -22,7 +25,8 @@ public struct AppItem: Identifiable, Equatable, Sendable {
         url: URL,
         acronyms: String,
         isSystemSetting: Bool = false,
-        localizedNames: [String] = []
+        localizedNames: [String] = [],
+        exactOnlyLatinNames: [String] = []
     ) {
         self.id = id
         self.name = name
@@ -39,6 +43,16 @@ public struct AppItem: Identifiable, Equatable, Sendable {
             }
         }
         self.localizedNames = deduped
+        var exactFolded = Set<String>()
+        for candidate in exactOnlyLatinNames {
+            let folded = MultilingualSearchNormalizer.fold(candidate.trimmingCharacters(in: .whitespacesAndNewlines))
+            if !folded.isEmpty {
+                exactFolded.insert(folded)
+                let compact = MultilingualSearchNormalizer.compactAlphaNumeric(folded)
+                if !compact.isEmpty { exactFolded.insert(compact) }
+            }
+        }
+        self.exactOnlyLatinFoldedNames = exactFolded
         let baseKeys = MultilingualSearchNormalizer.combinedSearchKeys(primaryName: name, aliases: deduped)
         if !acronyms.isEmpty && !baseKeys.initials.contains(acronyms.lowercased()) {
             self.searchKeys = MultilingualSearchNormalizer.CombinedSearchKeys(
@@ -195,7 +209,8 @@ public final class AppCatalog: @unchecked Sendable {
         for candidate in [displayName, systemDisplayName, bundleDisplayName, bundleName, rawName].compactMap({ $0 }) {
             if !candidate.isEmpty { aliases.append(candidate) }
         }
-        aliases.append(contentsOf: Self.readLocalizedBundleNames(at: url))
+        let localized = Self.readLocalizedBundleNames(at: url)
+        aliases.append(contentsOf: localized.preferred)
 
         return AppItem(
             id: url.standardizedFileURL.path,
@@ -204,24 +219,80 @@ public final class AppCatalog: @unchecked Sendable {
             url: url,
             acronyms: Self.acronym(of: displayName),
             isSystemSetting: false,
-            localizedNames: aliases
+            localizedNames: aliases,
+            exactOnlyLatinNames: localized.exactOnlyLatin
         )
     }
 
-    /// Reads localized app display names across ALL installed locales of an `.app` bundle:
+    struct LocalizedBundleNames: Sendable {
+        let preferred: [String]
+        let exactOnlyLatin: [String]
+    }
+
+    /// Base language codes (e.g. `"en"`, `"zh"`) active in the user's macOS `Locale.preferredLanguages`,
+    /// always including `"en"` as the canonical macOS app language.
+    private static func preferredLanguageBases() -> Set<String> {
+        var bases: Set<String> = ["en", "base"]
+        for identifier in Locale.preferredLanguages {
+            let base = baseLanguageCode(of: identifier)
+            if !base.isEmpty { bases.insert(base) }
+        }
+        return bases
+    }
+
+    private static func baseLanguageCode(of localeIdentifier: String) -> String {
+        let lowered = localeIdentifier.lowercased()
+        if let idx = lowered.firstIndex(where: { $0 == "-" || $0 == "_" }) {
+            return String(lowered[..<idx])
+        }
+        return lowered
+    }
+
+    /// True when the string contains any non-Latin script scalar (Han, Kana, Hangul, Arabic, Hebrew,
+    /// Cyrillic, Greek, Thai, Devanagari, etc.) so global multilingual & transliteration queries always work.
+    private static func containsNonLatinScript(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if v < 0x0250 { continue }                         // ASCII + Latin-1 + Latin Extended-A/B
+            if (0x1E00...0x1EFF).contains(v) { continue }      // Latin Extended Additional (Vietnamese, etc.)
+            if (0x2000...0x206F).contains(v) { continue }      // General punctuation / quotes / dashes
+            if (0x0300...0x036F).contains(v) { continue }      // Combining diacritical marks
+            return true
+        }
+        return false
+    }
+
+    /// Reads localized app display names across installed locales of an `.app` bundle:
     /// 1. `Contents/Resources/InfoPlist.loctable` (modern macOS system apps: Notes, System Settings, Safari, etc.)
     /// 2. `Contents/Resources/*.lproj/InfoPlist.strings` (third-party apps: WeChat, KakaoTalk, etc.)
-    static func readLocalizedBundleNames(at appURL: URL) -> [String] {
+    ///
+    /// Preferred-locale names and non-Latin-script names (Chinese, Japanese, Korean, Arabic, Hebrew, etc.)
+    /// receive full prefix/word-boundary/transliteration matching. Non-preferred foreign Latin-script names
+    /// (e.g., Czech "Lístečky" or Slovenian "Listki" on Stickies, Czech "Prohlížeč lístků" on Ticket Viewer)
+    /// are routed to `exactOnlyLatin` so typing a full foreign name like "notizen" still finds Notes without
+    /// partial English queries like "list" producing unrelated foreign-locale garbage hits.
+    static func readLocalizedBundleNames(at appURL: URL) -> LocalizedBundleNames {
         let fm = FileManager.default
         let resourcesURL = appURL.appendingPathComponent("Contents/Resources", isDirectory: true)
-        var names: [String] = []
-        var seen = Set<String>()
+        let activeBases = preferredLanguageBases()
+        var preferred: [String] = []
+        var exactOnlyLatin: [String] = []
+        var seenPreferred = Set<String>()
+        var seenExactOnly = Set<String>()
 
-        func appendName(_ value: Any?) {
+        func appendName(_ value: Any?, localeKey: String) {
             guard let str = value as? String else { return }
             let trimmed = stripAppExtension(str.trimmingCharacters(in: .whitespacesAndNewlines))
-            if !trimmed.isEmpty, seen.insert(trimmed).inserted {
-                names.append(trimmed)
+            guard !trimmed.isEmpty else { return }
+            let base = baseLanguageCode(of: localeKey)
+            if activeBases.contains(base) || containsNonLatinScript(trimmed) {
+                if seenPreferred.insert(trimmed).inserted {
+                    preferred.append(trimmed)
+                }
+            } else {
+                if seenExactOnly.insert(trimmed).inserted {
+                    exactOnlyLatin.append(trimmed)
+                }
             }
         }
 
@@ -229,27 +300,28 @@ public final class AppCatalog: @unchecked Sendable {
         let loctableURL = resourcesURL.appendingPathComponent("InfoPlist.loctable")
         if fm.fileExists(atPath: loctableURL.path),
            let loctable = NSDictionary(contentsOf: loctableURL) as? [String: [String: Any]] {
-            for (_, localeEntries) in loctable {
-                appendName(localeEntries["CFBundleDisplayName"])
-                appendName(localeEntries["CFBundleName"])
+            for (localeKey, localeEntries) in loctable {
+                appendName(localeEntries["CFBundleDisplayName"], localeKey: localeKey)
+                appendName(localeEntries["CFBundleName"], localeKey: localeKey)
             }
         }
 
         // 2. Classic *.lproj/InfoPlist.strings (third-party bundles and custom localizations)
         if let entries = try? fm.contentsOfDirectory(atPath: resourcesURL.path) {
             for entry in entries where entry.hasSuffix(".lproj") {
+                let localeKey = String(entry.dropLast(6))
                 let stringsURL = resourcesURL
                     .appendingPathComponent(entry, isDirectory: true)
                     .appendingPathComponent("InfoPlist.strings")
                 if fm.fileExists(atPath: stringsURL.path),
                    let dict = NSDictionary(contentsOf: stringsURL) as? [String: Any] {
-                    appendName(dict["CFBundleDisplayName"])
-                    appendName(dict["CFBundleName"])
+                    appendName(dict["CFBundleDisplayName"], localeKey: localeKey)
+                    appendName(dict["CFBundleName"], localeKey: localeKey)
                 }
             }
         }
 
-        return names
+        return LocalizedBundleNames(preferred: preferred, exactOnlyLatin: exactOnlyLatin)
     }
 
     private static func stripAppExtension(_ name: String) -> String {
@@ -321,6 +393,15 @@ public final class AppCatalog: @unchecked Sendable {
             }
         }
 
+        // 3b. Non-preferred foreign Latin-script localized names: exact full-name match ONLY
+        // (e.g. "notizen" -> Notes, while "list" never partially matches Czech "Lístečky" or Slovak "Prehliadač lístkov").
+        if !item.exactOnlyLatinFoldedNames.isEmpty {
+            if item.exactOnlyLatinFoldedNames.contains(q)
+                || (!qc.isEmpty && item.exactOnlyLatinFoldedNames.contains(qc)) {
+                consider(95)
+            }
+        }
+
         // 4. Transliterated Latin forms (Pinyin, Japanese Romaji, Korean Revised Romanization)
         if query.isASCIIAlphaNumeric {
             for latin in keys.latinCompact {
@@ -328,8 +409,6 @@ public final class AppCatalog: @unchecked Sendable {
                     consider(96)
                 } else if latin.hasPrefix(qc) {
                     consider(90 - Double(latin.count - qc.count) * 0.1)
-                } else if qc.count >= 3 && latin.contains(qc) {
-                    consider(70)
                 }
             }
             for spaced in keys.latinSpaced {
@@ -359,23 +438,105 @@ public final class AppCatalog: @unchecked Sendable {
             consider(68)
         }
 
-        // 7. Subsequence fuzzy match (e.g. "sfr" -> "Safari", "vsc" -> "Visual Studio Code").
-        // Scoped to the primary display name (and tight-ratio Latin transliterations starting with the same letter)
-        // so scattered characters across 40+ foreign InfoPlist.loctable strings never create false-positive noise.
+        // 7. Tight word-anchored subsequence match on primary display name only (e.g. "sfr" -> "Safari", "fndr" -> "Finder").
+        // Rejects scattered mid-word subsequences across unrelated multi-word names (e.g. "list" -> "Wireless Diagnostics"
+        // or "Folder Actions Setup").
         if best == nil {
-            if let fuzzy = fuzzySubsequence(query: q, target: keys.primaryFolded) {
+            if let fuzzy = tightWordSubsequence(query: q, target: keys.primaryFolded) {
                 consider(fuzzy)
-            }
-            if query.isASCIIAlphaNumeric, qc.count >= 3, let firstChar = qc.first {
-                for latin in keys.latinCompact where latin.first == firstChar && latin.count <= qc.count * 2 {
-                    if let fuzzy = fuzzySubsequence(query: qc, target: latin) {
-                        consider(fuzzy - 2.0)
-                    }
-                }
             }
         }
 
         return best
+    }
+
+    /// Strict word-anchored subsequence matcher for primary app display names:
+    /// - Requires `query.count >= 3` and single-token query (no spaces).
+    /// - First query character MUST land on a word start (`index 0` or after a separator).
+    /// - Each subsequent character MUST either occur within 2 skipped characters inside the SAME word
+    ///   OR jump directly to the start of a later word (never jumping mid-word across spaces).
+    /// - Single-word matches must span at most `2 * query.count` characters (`"sfr"` -> `"safari"`, `"fndr"` -> `"finder"`).
+    private static func tightWordSubsequence(query: String, target: String) -> Double? {
+        guard query.count >= 3, !query.contains(" "), query.count <= target.count else { return nil }
+        let qChars = Array(query)
+        let tChars = Array(target)
+
+        func isAlphaNum(_ ch: Character) -> Bool {
+            ch.isLetter || ch.isNumber
+        }
+
+        var isWordStart = Array(repeating: false, count: tChars.count)
+        for i in 0..<tChars.count {
+            isWordStart[i] = isAlphaNum(tChars[i]) && (i == 0 || !isAlphaNum(tChars[i - 1]))
+        }
+
+        var bestScore: Double?
+
+        for start in 0..<tChars.count where isWordStart[start] && tChars[start] == qChars[0] {
+            var pos = start
+            var lastMatched = start
+            var crossedWords = false
+            var consecutive = 1
+            var maxConsecutive = 1
+            var matchedAll = true
+
+            for qi in 1..<qChars.count {
+                let needed = qChars[qi]
+                var nextMatch: Int?
+
+                // 1. Prefer a compact intra-word match (at most 2 skipped characters before any word separator).
+                var skipped = 0
+                var cursor = pos + 1
+                while cursor < tChars.count && isAlphaNum(tChars[cursor]) && skipped <= 2 {
+                    if tChars[cursor] == needed {
+                        nextMatch = cursor
+                        break
+                    }
+                    skipped += 1
+                    cursor += 1
+                }
+
+                // 2. Otherwise allow jumping cleanly to the start of a subsequent word.
+                if nextMatch == nil {
+                    var scan = pos + 1
+                    while scan < tChars.count {
+                        if isWordStart[scan] && tChars[scan] == needed {
+                            nextMatch = scan
+                            crossedWords = true
+                            break
+                        }
+                        scan += 1
+                    }
+                }
+
+                guard let found = nextMatch else {
+                    matchedAll = false
+                    break
+                }
+                if found == pos + 1 {
+                    consecutive += 1
+                    maxConsecutive = max(maxConsecutive, consecutive)
+                } else {
+                    consecutive = 1
+                }
+                pos = found
+                lastMatched = found
+            }
+
+            guard matchedAll else { continue }
+            let span = lastMatched - start + 1
+            if !crossedWords && span > qChars.count * 2 {
+                continue
+            }
+            let bonus = (start == 0 ? 10.0 : 4.0) + Double(maxConsecutive) * 3.0
+            let lengthPenalty = Double(tChars.count - qChars.count) * 0.25
+            let score = max(35.0, 52.0 + bonus - lengthPenalty)
+            if bestScore == nil || score > bestScore! {
+                bestScore = score
+            }
+        }
+
+        return bestScore
     }
 
     private static func fuzzySubsequence(query: String, target: String) -> Double? {

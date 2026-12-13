@@ -122,6 +122,7 @@ final class SearchPanelController {
     private(set) var phase = SearchPhase.empty
     private(set) var isCode = false
     private(set) var note: String?
+    private(set) var isCommandHeld = false
     private(set) var pendingConfirmCommand: SystemCommandKind?
     private(set) var pendingConfirmAction: PanelAction.Kind?
     private(set) var capturedContext = ContextPacket()
@@ -153,6 +154,7 @@ final class SearchPanelController {
     @ObservationIgnored private var meaningTask: Task<Void, Never>?
     @ObservationIgnored private var synthesisTask: Task<Void, Never>?
     @ObservationIgnored private var keyMonitor: Any?
+    @ObservationIgnored private var flagsMonitor: Any?
     @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var resignObserver: NSObjectProtocol?
     @ObservationIgnored private var panelResignKeyObserver: NSObjectProtocol?
@@ -846,6 +848,12 @@ final class SearchPanelController {
             guard let self, self.isVisible, self.owns(event) else { return event }
             return self.handle(event) ? nil : event
         }
+        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self, self.isVisible else { return event }
+            let held = event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command)
+            if self.isCommandHeld != held { self.isCommandHeld = held }
+            return event
+        }
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             guard let self, let field, event.window === field.window else { return event }
             if field.bounds.contains(field.convert(event.locationInWindow, from: nil)) { navigated = false }
@@ -898,9 +906,11 @@ final class SearchPanelController {
     }
 
     private func removeKeyMonitor() {
-        for monitor in [keyMonitor, mouseMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
+        for monitor in [keyMonitor, flagsMonitor, mouseMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         keyMonitor = nil
+        flagsMonitor = nil
         mouseMonitor = nil
+        if isCommandHeld { isCommandHeld = false }
         for observer in [resignObserver, panelResignKeyObserver, keyWindowObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(observer)
         }
