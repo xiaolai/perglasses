@@ -1910,20 +1910,35 @@
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
-      "tests": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/FrecencyAndHotkeyTests.swift", "symbol": "queryScopedFrecencyPromotesLearnedPickImmediatelyAndIsolatesPrefixes" },
+        { "file": "Tests/PerglassesLauncherTests/FrecencyAndHotkeyTests.swift", "symbol": "queryScopedFrecencyFoldsMultilingualQueriesDecaysAndPersists" },
+        { "file": "Tests/PerglassesLauncherTests/FrecencyAndHotkeyTests.swift", "symbol": "legacyFrecencyDatabaseMigratesNonDestructively" },
+        { "file": "Tests/PerglassesLauncherTests/FrecencyAndHotkeyTests.swift", "symbol": "spotlightHotkeyInspectorDetectsConflictsReleaseAndClaim" },
+        { "file": "Tests/PerglassesLauncherTests/FrecencyAndHotkeyTests.swift", "symbol": "doubleCommandTapDetectorFiresOnlyOnStrictBareCommandDoubleTap" }
+      ],
       "surfaces": {
         "spotlight_panel": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 1 P0 (G5): query_affinity (query_prefix -> item_id) learning in FrecencyStore and optional Double-Tap ⌘ fallback trigger.",
-          "tracking_task": "SPOTLIGHT-G5"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/FrecencyStore.swift", "symbol": "query_affinity" },
+            { "file": "Sources/PerglassesLauncher/FrecencyStore.swift", "symbol": "rankingBoost" },
+            { "file": "Sources/PerglassesLauncher/AppCatalog.swift", "symbol": "rankingBoost" },
+            { "file": "Sources/PerglassesLauncher/HotkeySupport.swift", "symbol": "DoubleCommandTapDetector" },
+            { "file": "Sources/PerglassesApp/App/Hotkey.swift", "symbol": "DoubleCommandTapMonitor" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "rerankFileHitsWithQueryAffinity" }
+          ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Query-scoped launcher ranking and global hotkey handoff apply to the Spotlight panel and Settings." },
         "settings_ui": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 1 P0 (G5): Keyboard Shortcuts deep-link with 0.5s CopySymbolicHotKeys live auto-claim polling and Double-Tap ⌘ toggle.",
-          "tracking_task": "SPOTLIGHT-G5"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/HotkeySupport.swift", "symbol": "SpotlightHotkeyInspector" },
+            { "file": "Sources/PerglassesApp/App/AppSettings.swift", "symbol": "doubleTapCommandEnabled" },
+            { "file": "Sources/PerglassesApp/App/AppController.swift", "symbol": "setDoubleTapCommandEnabled" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "pollSpotlightHandoff" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "Double-Tap ⌘ to open Quick Search" }
+          ]
         },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "Human desktop launcher ranking and hotkey handoff only." },
         "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control XPC involvement." },

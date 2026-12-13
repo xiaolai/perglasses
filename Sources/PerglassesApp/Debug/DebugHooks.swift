@@ -89,6 +89,21 @@ enum DebugHooks {
             return runOnboarding(app)
         }
         let isSnapshotRun = defaults.string(forKey: "debugSnapshot") != nil || defaults.string(forKey: "debugMenuView") != nil
+        if let handoffMode = defaults.string(forKey: "debugHandoffStatus"), isSnapshotRun {
+            switch handoffMode.lowercased() {
+            case "available":
+                SpotlightHandoff.previewStatusOverride = .available
+            case "claimed":
+                SpotlightHandoff.previewStatusOverride = .claimedByPerglasses
+            case "spotlight", "conflict":
+                SpotlightHandoff.previewStatusOverride = .takenBySpotlight
+            case "waiting":
+                SpotlightHandoff.previewStatusOverride = .takenBySpotlight
+                app.settingsWindow.state.waitingForSpotlightHandoff = true
+            default:
+                break
+            }
+        }
         if let grantApp = defaults.string(forKey: "debugMintGrant"), !grantApp.isEmpty, isSnapshotRun {
             let bid = grantApp == "Finder" ? "com.apple.finder" : grantApp
             let paused = defaults.string(forKey: "debugPauseReason")

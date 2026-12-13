@@ -17,6 +17,7 @@ final class AppController {
     let launcher: LauncherServices
     let control = ControlClient()
     let hotkeys = HotkeyCenter()
+    let doubleTapMonitor = DoubleCommandTapMonitor()
     let updates: Updates
     private let power: PowerPolicy
     private let schedule: IndexSchedule
@@ -85,6 +86,15 @@ final class AppController {
             log(model.hotkey == nil ? "hotkey \(combo.display) is taken by another app" : "hotkey \(combo.display)")
         } else {
             log("hotkey: can't read \"\(model.settings.hotkey)\" (try cmd+shift+space)")
+        }
+
+        doubleTapMonitor.onTrigger = { [weak self] in
+            guard let self else { return }
+            if let hotkeyTester { hotkeyTester() } else { panel.toggle() }
+        }
+        if model.settings.doubleTapCommandEnabled {
+            doubleTapMonitor.start()
+            log("hotkey: double-tap ⌘ enabled")
         }
 
         if let clipCombo = KeyCombo(model.settings.clipboardHotkey) {
@@ -508,6 +518,17 @@ final class AppController {
         )
     }
 
+    func setDoubleTapCommandEnabled(_ enabled: Bool) {
+        AppSettings.save(doubleTapCommandEnabled: enabled)
+        model.settings.doubleTapCommandEnabled = enabled
+        if enabled {
+            doubleTapMonitor.start()
+        } else {
+            doubleTapMonitor.stop()
+        }
+        log("hotkey: double-tap ⌘ \(enabled ? "on" : "off")")
+    }
+
     @discardableResult
     func setLauncherSyncDirectory(_ url: URL) -> String? {
         let resolved = AppSettings.folderURL(url.path)
@@ -523,6 +544,7 @@ final class AppController {
 
     /// The shortcut recorder is listening (the hotkey steps aside so pressing it reaches the recorder).
     func hotkeyRecording(_ on: Bool) {
+        doubleTapMonitor.setPaused(on)
         if on {
             hotkeys.suspend()
         } else {

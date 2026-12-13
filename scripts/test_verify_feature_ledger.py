@@ -45,7 +45,7 @@ class FeatureLedgerVerifierTests(unittest.TestCase):
         )
         self.assertTrue(ok, f"Expected pass, got errors: {errors}")
         self.assertEqual(stats["capabilities"], 51)
-        self.assertEqual(stats["capability_counts"], {"shipped": 41, "partial": 2, "missing": 8})
+        self.assertEqual(stats["capability_counts"], {"shipped": 42, "partial": 2, "missing": 7})
         self.assertEqual(stats["cli_count"], 11)
         self.assertEqual(stats["mcp_count"], 7)
         self.assertEqual(stats["xpc_count"], 9)

@@ -124,6 +124,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        state.waitingForSpotlightHandoff = false
         addSheet.end()
         codeSheet.end()
         window?.contentViewController = nil
@@ -152,11 +153,14 @@ final class SettingsState {
     var clipboardPaused = false
     var defaultCurrency = "USD"
     var liveFXRatesEnabled = true
+    var doubleTapCommandEnabled = false
     var fxRateAttribution = "Offline reference rate"
     private(set) var clipboardCount = 0
     private(set) var clipboardBlobBytes: Int64 = 0
     private(set) var handoffStatus: SpotlightHandoff.Status = .available
+    var waitingForSpotlightHandoff = false
     var handoffMessage: String?
+    var handoffSuccessNote: String?
     var importSummary: String?
     var snippets: [SnippetItem] = []
     var actions: [LauncherAction] = []
@@ -192,11 +196,15 @@ final class SettingsState {
         clipboardPaused = app.model.settings.clipboardPaused
         defaultCurrency = app.model.settings.defaultCurrency
         liveFXRatesEnabled = app.model.settings.liveFXRatesEnabled
+        doubleTapCommandEnabled = app.model.settings.doubleTapCommandEnabled
         fxRateAttribution = app.launcher.currencyRates.snapshot.attributionText
         let clipStats = app.launcher.clipboard?.stats() ?? (count: 0, blobBytes: 0)
         clipboardCount = clipStats.count
         clipboardBlobBytes = clipStats.blobBytes
         handoffStatus = SpotlightHandoff.status(currentHotkey: app.model.hotkey)
+        if handoffStatus == .claimedByPerglasses {
+            waitingForSpotlightHandoff = false
+        }
         snippets = app.launcher.dataStore.snippets
         actions = app.launcher.dataStore.actions
         webSearches = app.launcher.dataStore.webSearches
@@ -226,6 +234,44 @@ final class SettingsState {
 
     /// Ready to be drawn (debug snapshots wait for this).
     var isLoaded: Bool { summaries != nil }
+
+    /// Live-polls macOS `com.apple.symbolichotkeys` (key `64`) + `CopySymbolicHotKeys`.
+    /// When the user opened Keyboard Shortcuts from Perglasses and disables Spotlight's `⌘Space`,
+    /// Perglasses automatically claims `⌘Space` without requiring a restart.
+    func pollSpotlightHandoff() {
+        let nextStatus = SpotlightHandoff.status(currentHotkey: app.model.hotkey)
+        if handoffStatus != nextStatus {
+            handoffStatus = nextStatus
+        }
+        if nextStatus == .claimedByPerglasses {
+            waitingForSpotlightHandoff = false
+            handoffMessage = nil
+        } else if waitingForSpotlightHandoff, nextStatus == .available {
+            claimCommandSpace(automatic: true)
+        }
+    }
+
+    func openKeyboardShortcutsForHandoff() {
+        waitingForSpotlightHandoff = true
+        handoffMessage = nil
+        handoffSuccessNote = nil
+        SpotlightHandoff.openKeyboardShortcutsSettings()
+    }
+
+    func claimCommandSpace(automatic: Bool = false) {
+        guard let combo = KeyCombo("cmd+space") else { return }
+        if let err = app.setHotkey(combo) {
+            handoffMessage = err
+            handoffSuccessNote = nil
+        } else {
+            handoffMessage = nil
+            waitingForSpotlightHandoff = false
+            handoffSuccessNote = automatic
+                ? "⌘Space was freed and claimed automatically."
+                : "⌘Space is now active for Quick Search."
+        }
+        handoffStatus = SpotlightHandoff.status(currentHotkey: app.model.hotkey)
+    }
 }
 
 /// Native macOS 27 Sidebar Settings shell (`NavigationSplitView` + grouped detail forms).
@@ -836,37 +882,35 @@ private struct GeneralSettings: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
-                    ShortcutRecorder(combo: state.model.hotkey, apply: { state.app.setHotkey($0) },
-                                     listening: { state.app.hotkeyRecording($0) },
-                                     alignment: .trailing)
-                }
-                if state.handoffStatus != .claimedByPerglasses {
-                    HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
-                        Image(systemName: state.handoffStatus == .available ? "checkmark.circle.fill" : "info.circle.fill")
-                            .foregroundStyle(state.handoffStatus == .available ? Color.green : Color.orange)
-                        Text(state.handoffStatus == .available
-                             ? "⌘Space is free to claim as your launcher shortcut."
-                             : "Disable Spotlight’s ⌘Space in Keyboard Shortcuts to claim it.")
-                            .font(.system(size: PerglassesTokens.fontCaption))
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        if state.handoffStatus == .available {
-                            Button("Claim ⌘Space") {
-                                if let combo = KeyCombo("cmd+space") {
-                                    state.handoffMessage = state.app.setHotkey(combo)
-                                    Task { await state.refresh() }
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                        } else {
-                            Button("Keyboard Shortcuts…") {
-                                SpotlightHandoff.openKeyboardShortcutsSettings()
-                            }
-                            .controlSize(.small)
+                    ShortcutRecorder(combo: state.model.hotkey, apply: { combo in
+                        let problem = state.app.setHotkey(combo)
+                        if problem == nil {
+                            state.handoffMessage = nil
+                            state.handoffSuccessNote = nil
+                            state.pollSpotlightHandoff()
                         }
-                    }
+                        return problem
+                    },
+                    listening: { state.app.hotkeyRecording($0) },
+                    alignment: .trailing)
                 }
+                spotlightHandoffRow
+                if let message = state.handoffMessage {
+                    Text(message)
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.red)
+                }
+                SettingsToggleRow(
+                    title: "Double-Tap ⌘ to open Quick Search",
+                    subtitle: "Press and release ⌘ twice quickly (<320 ms) without other keys or clicks. Normal shortcuts like ⌘C and ⌘V are ignored.",
+                    isOn: Binding(
+                        get: { state.doubleTapCommandEnabled },
+                        set: { on in
+                            state.doubleTapCommandEnabled = on
+                            state.app.setDoubleTapCommandEnabled(on)
+                        }
+                    )
+                )
             }
             Section("Converter") {
                 Picker("Default currency", selection: Binding(
@@ -927,6 +971,79 @@ private struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+        .task(id: state.tab) {
+            guard state.tab == .general else { return }
+            state.pollSpotlightHandoff()
+            while !Task.isCancelled {
+                let delayMs = state.waitingForSpotlightHandoff
+                    ? PerglassesTokens.spotlightHandoffPollActiveMs
+                    : PerglassesTokens.spotlightHandoffPollIdleMs
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                guard !Task.isCancelled else { break }
+                state.pollSpotlightHandoff()
+            }
+        }
+        .onDisappear {
+            state.waitingForSpotlightHandoff = false
+        }
+    }
+
+    @ViewBuilder
+    private var spotlightHandoffRow: some View {
+        switch state.handoffStatus {
+        case .claimedByPerglasses:
+            HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text(state.handoffSuccessNote ?? "⌘Space is active for Quick Search.")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+        case .available:
+            HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("⌘Space is free — Claim ⌘Space")
+                    .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                    .foregroundStyle(.green)
+                Spacer(minLength: 0)
+                Button("Claim ⌘Space") {
+                    state.claimCommandSpace(automatic: false)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+                .controlSize(.small)
+            }
+        case .takenBySpotlight, .takenByOther:
+            HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
+                if state.waitingForSpotlightHandoff {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(.orange)
+                }
+                Text(handoffConflictPrompt)
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("Keyboard Shortcuts…") {
+                    state.openKeyboardShortcutsForHandoff()
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private var handoffConflictPrompt: String {
+        if state.waitingForSpotlightHandoff {
+            return "Listening for ⌘Space… untick Spotlight in Keyboard Shortcuts to claim it automatically."
+        }
+        if case let .takenByOther(conflict) = state.handoffStatus {
+            return "\(conflict). Free ⌘Space in Keyboard Shortcuts to claim it."
+        }
+        return "Disable Spotlight’s ⌘Space in Keyboard Shortcuts to claim it automatically."
     }
 }
 

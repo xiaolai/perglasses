@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import PerglassesLauncher
 
 /// A key combination like "cmd+shift+space", as written in defaults (`hotkey`) or on the command line.
 nonisolated struct KeyCombo: Equatable, Hashable, Sendable {
@@ -153,6 +154,9 @@ nonisolated struct KeyCombo: Equatable, Hashable, Sendable {
     /// The macOS shortcut this combination would collide with, if it's one that's switched on (System Settings →
     /// Keyboard → Keyboard Shortcuts): macOS gets those keys first, so a hotkey there would never fire.
     var systemConflict: String? {
+        if spec == "cmd+space" {
+            return SpotlightHotkeyInspector.liveCommandSpaceConflict()
+        }
         var list: Unmanaged<CFArray>?
         guard CopySymbolicHotKeys(&list) == noErr,
               let entries = list?.takeRetainedValue() as? [[String: Any]] else { return nil }
@@ -372,6 +376,90 @@ final class GlobalHotkey {
     }
 
     fileprivate func fire() { action() }
+}
+
+/// Optional bare-Command (`⌘`) double-tap trigger backed by `DoubleCommandTapDetector`.
+///
+/// Observes both global and local `.flagsChanged`, `.keyDown`, and mouse-down events AND consults
+/// `CGEventSource.secondsSinceLastEventType` so `⌘C`/`⌘V` chords and `⌘`-clicks never misfire even
+/// without Input Monitoring permission. Strictly opt-in (starts only when enabled in Settings).
+final class DoubleCommandTapMonitor {
+    private var detector = DoubleCommandTapDetector()
+    nonisolated(unsafe) private var globalMonitor: Any?   // touched only on the main thread and in deinit
+    nonisolated(unsafe) private var localMonitor: Any?
+    private var isPaused = false
+    var onTrigger: (() -> Void)?
+
+    var isRunning: Bool { globalMonitor != nil || localMonitor != nil }
+
+    func start() {
+        guard !isRunning else { return }
+        detector.reset()
+        let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.handle(event) }
+        }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.handle(event) }
+            return event
+        }
+    }
+
+    func stop() {
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        globalMonitor = nil
+        localMonitor = nil
+        detector.reset()
+    }
+
+    func setPaused(_ paused: Bool) {
+        isPaused = paused
+        detector.reset()
+    }
+
+    deinit {
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+    }
+
+    private func handle(_ event: NSEvent) {
+        guard !isPaused else { return }
+        switch event.type {
+        case .keyDown:
+            detector.handleInterveningKeyDown()
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            detector.handleInterveningMouseDown()
+        case .flagsChanged:
+            let now = ProcessInfo.processInfo.systemUptime
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let commandDown = flags.contains(.command)
+            let otherModifiersDown = !flags.intersection([.shift, .option, .control]).isEmpty
+
+            let keyDownAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+            let lastKeyDownAt: TimeInterval? = keyDownAge.isFinite && keyDownAge >= 0 ? (now - keyDownAge) : nil
+
+            let leftMouseAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
+            let rightMouseAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .rightMouseDown)
+            let minMouseAge = min(
+                leftMouseAge.isFinite && leftMouseAge >= 0 ? leftMouseAge : .greatestFiniteMagnitude,
+                rightMouseAge.isFinite && rightMouseAge >= 0 ? rightMouseAge : .greatestFiniteMagnitude
+            )
+            let lastMouseDownAt: TimeInterval? = minMouseAge < .greatestFiniteMagnitude ? (now - minMouseAge) : nil
+
+            if detector.handleFlagsChanged(
+                commandDown: commandDown,
+                otherModifiersDown: otherModifiersDown,
+                at: now,
+                lastSystemKeyDownAt: lastKeyDownAt,
+                lastSystemMouseDownAt: lastMouseDownAt
+            ) {
+                onTrigger?()
+            }
+        default:
+            break
+        }
+    }
 }
 
 /// Carbon delivers hotkey events on the main thread.

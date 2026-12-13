@@ -569,13 +569,21 @@ private struct CodeStep: View {
 
 private struct ShortcutStep: View {
     let state: OnboardingState
+    @State private var handoffStatus: SpotlightHandoff.Status = .available
+    @State private var waitingForHandoff = false
 
     var body: some View {
         VStack(spacing: 0) {
             StepTitle(title: "Open Perglasses from anywhere",
                       subtitle: "Press the shortcut in any app, describe what you're looking for, and press Return.")
-            ShortcutRecorder(combo: state.model.hotkey, apply: { state.app.setHotkey($0) },
-                             listening: { state.app.hotkeyRecording($0) })
+            ShortcutRecorder(combo: state.model.hotkey, apply: { combo in
+                let problem = state.app.setHotkey(combo)
+                if problem == nil {
+                    handoffStatus = SpotlightHandoff.status(currentHotkey: state.model.hotkey)
+                    waitingForHandoff = false
+                }
+                return problem
+            }, listening: { state.app.hotkeyRecording($0) })
                 .padding(.top, PerglassesTokens.onboardingShortcutTopPadding)
             Group {
                 if state.hotkeyWorked {
@@ -589,6 +597,42 @@ private struct ShortcutStep: View {
             .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
             .padding(.top, PerglassesTokens.onboardingShortcutFeedbackTop)
             .animation(.default, value: state.hotkeyWorked)
+            if handoffStatus != .claimedByPerglasses {
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    if handoffStatus == .available {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text("⌘Space is free")
+                            .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                            .foregroundStyle(.green)
+                        Button("Claim ⌘Space") {
+                            if let combo = KeyCombo("cmd+space"), state.app.setHotkey(combo) == nil {
+                                waitingForHandoff = false
+                                handoffStatus = SpotlightHandoff.status(currentHotkey: state.model.hotkey)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.green)
+                        .controlSize(.small)
+                    } else {
+                        if waitingForHandoff {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "info.circle.fill").foregroundStyle(.orange)
+                        }
+                        Text(waitingForHandoff
+                             ? "Untick Spotlight’s ⌘Space to claim automatically…"
+                             : "Want ⌘Space? Disable Spotlight’s shortcut first.")
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(.secondary)
+                        Button("Keyboard Shortcuts…") {
+                            waitingForHandoff = true
+                            SpotlightHandoff.openKeyboardShortcutsSettings()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .padding(.top, PerglassesTokens.onboardingShortcutFeedbackTop)
+            }
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: PerglassesTokens.onboardingShortcutTipsSpacing) {
                     Text("IN THE SEARCH PANEL")
@@ -608,6 +652,24 @@ private struct ShortcutStep: View {
                 .fill(Color.primary.opacity(PerglassesTokens.onboardingCardFillOpacity)))
             .frame(maxWidth: PerglassesTokens.onboardingShortcutCardMaxWidth, alignment: .leading)
             .padding(.top, PerglassesTokens.onboardingShortcutCardTop)
+        }
+        .task {
+            handoffStatus = SpotlightHandoff.status(currentHotkey: state.model.hotkey)
+            while !Task.isCancelled {
+                let delayMs = waitingForHandoff
+                    ? PerglassesTokens.spotlightHandoffPollActiveMs
+                    : PerglassesTokens.spotlightHandoffPollIdleMs
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                guard !Task.isCancelled else { break }
+                let next = SpotlightHandoff.status(currentHotkey: state.model.hotkey)
+                handoffStatus = next
+                if waitingForHandoff, next == .available, let combo = KeyCombo("cmd+space") {
+                    if state.app.setHotkey(combo) == nil {
+                        waitingForHandoff = false
+                        handoffStatus = .claimedByPerglasses
+                    }
+                }
+            }
         }
     }
 }

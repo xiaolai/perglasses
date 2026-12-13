@@ -558,6 +558,8 @@ nonisolated enum PerglassesTokens {
     static let launcherHandoffBannerPadding: CGFloat = 10
     static let launcherHandoffBannerCornerRadius: CGFloat = 8
     static let launcherHandoffBannerOpacity: Double = 0.1
+    static let spotlightHandoffPollActiveMs: Int = 750
+    static let spotlightHandoffPollIdleMs: Int = 1200
     static let clipboardShortcutBadgeHorizontalPadding: CGFloat = 5
     static let clipboardShortcutBadgeVerticalPadding: CGFloat = 2
     static let clipboardShortcutBadgeCornerRadius: CGFloat = 4

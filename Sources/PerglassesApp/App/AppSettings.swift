@@ -57,6 +57,8 @@ nonisolated struct AppSettings: Sendable {
     var defaultCurrency: String
     /// When true, `CurrencyRateStore` lazily refreshes daily exchange rates in the background (at most once per 24h; zero keystroke network calls).
     var liveFXRatesEnabled: Bool
+    /// Opt-in secondary trigger: bare double-tap `⌘` (<320 ms, zero intervening keys/clicks) opens Quick Search. Default OFF.
+    var doubleTapCommandEnabled: Bool
 
     static let defaultHotkey = "cmd+shift+space"
     static let defaultClipboardHotkey = "cmd+opt+v"
@@ -129,7 +131,8 @@ nonisolated struct AppSettings: Sendable {
             spotlightFallbackEnabled: defaults.object(forKey: "spotlightFallbackEnabled") == nil
                 || defaults.bool(forKey: "spotlightFallbackEnabled"),
             defaultCurrency: Converter.resolvedDefaultCurrency(defaults.string(forKey: "defaultCurrency")),
-            liveFXRatesEnabled: defaults.object(forKey: "liveFXRatesEnabled") == nil || defaults.bool(forKey: "liveFXRatesEnabled"))
+            liveFXRatesEnabled: defaults.object(forKey: "liveFXRatesEnabled") == nil || defaults.bool(forKey: "liveFXRatesEnabled"),
+            doubleTapCommandEnabled: defaults.bool(forKey: "doubleTapCommandEnabled"))
     }
 
     /// A list of folders: a plist array, or paths joined with ":" (the form launch arguments use).
@@ -207,6 +210,10 @@ nonisolated struct AppSettings: Sendable {
 
     static func save(liveFXRatesEnabled: Bool) {
         defaults.set(liveFXRatesEnabled, forKey: "liveFXRatesEnabled")
+    }
+
+    static func save(doubleTapCommandEnabled: Bool) {
+        defaults.set(doubleTapCommandEnabled, forKey: "doubleTapCommandEnabled")
     }
 
     /// Expands "~" and resolves symlinks, so crawled paths match the paths FSEvents reports.

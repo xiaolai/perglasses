@@ -207,7 +207,7 @@ public final class AppCatalog: @unchecked Sendable {
         scored.reserveCapacity(16)
         for item in snapshot {
             guard let base = Self.matchScore(query: prepared, item: item) else { continue }
-            let freqBoost = frecency.map { min($0.score(for: item.id) * 8.0, 40.0) } ?? 0
+            let freqBoost = frecency?.rankingBoost(for: item.id, query: rawQuery) ?? 0
             // Slightly prefer real apps over System Settings panes on exact ties.
             let tieAdjust = item.isSystemSetting ? -1.0 : 0.0
             scored.append((item, base + freqBoost + tieAdjust))

@@ -7,32 +7,23 @@ import ImageIO
 import os
 import UniformTypeIdentifiers
 
-/// Live `CopySymbolicHotKeys` read-back for macOS Spotlight `⌘Space` handoff.
+/// Live `com.apple.symbolichotkeys` (key `64`) + `CopySymbolicHotKeys` read-back for macOS Spotlight `⌘Space` handoff.
 enum SpotlightHandoff {
-    enum Status: Equatable {
-        case takenBySpotlight
-        case takenByOther(String)
-        case claimedByPerglasses
-        case available
-    }
+    typealias Status = SpotlightHotkeyStatus
+
+    /// Snapshot-only preview override set by DebugHooks for visual verification of handoff states.
+    static var previewStatusOverride: Status?
 
     static func status(currentHotkey: KeyCombo?) -> Status {
-        if currentHotkey?.spec == "cmd+space" {
-            return .claimedByPerglasses
+        if let previewStatusOverride {
+            return previewStatusOverride
         }
-        guard let cmdSpace = KeyCombo("cmd+space") else { return .available }
-        if let conflict = cmdSpace.systemConflict {
-            if conflict.localizedCaseInsensitiveContains("Spotlight") {
-                return .takenBySpotlight
-            }
-            return .takenByOther(conflict)
-        }
-        return .available
+        return SpotlightHotkeyInspector.liveStatus(currentHotkeySpec: currentHotkey?.spec)
     }
 
     static func openKeyboardShortcutsSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
-            NSWorkspace.shared.open(url)
+        if !NSWorkspace.shared.open(SpotlightHotkeyInspector.keyboardShortcutsDeepLinkURL) {
+            NSWorkspace.shared.open(SpotlightHotkeyInspector.keyboardSettingsFallbackURL)
         }
     }
 }
@@ -442,32 +433,50 @@ final class LauncherServices {
 
         // 5. Snippets (when starting with `;` or exact keyword match)
         if trimmed.hasPrefix(";") {
-            for snip in dataStore.matchSnippets(trimmed, limit: 6) {
+            let matchedSnippets = sortByFrecency(
+                dataStore.matchSnippets(trimmed, limit: 6),
+                query: trimmed,
+                itemID: { "snip:\($0.id)" }
+            )
+            for snip in matchedSnippets {
                 entries.append(.snippet(snip))
             }
         }
 
         // 5.5. Personal `.pgflow` Workflows + Promoted Reflex Recipes (0-token System-1 lane)
         var seenFlowIDs: Set<String> = []
+        var matchedRecipes: [RecipeIR] = []
         for flow in pluginStore.matchWorkflows(trimmed, limit: 6) {
             seenFlowIDs.insert(flow.id)
-            entries.append(.recipe(pluginStore.approvedRecipeIR(for: flow)))
+            matchedRecipes.append(pluginStore.approvedRecipeIR(for: flow))
         }
         for recipe in recipeStore.match(trimmed, limit: 6) where !seenFlowIDs.contains(recipe.id) {
+            matchedRecipes.append(recipe)
+        }
+        for recipe in sortByFrecency(matchedRecipes, query: trimmed, itemID: { "recipe:\($0.id)" }) {
             entries.append(.recipe(recipe))
         }
 
         // 6. Declarative Hotkey/Keyword Actions (`actions.json`)
-        for (action, arg) in dataStore.matchActions(trimmed, limit: 6) {
+        let matchedActions = sortByFrecency(
+            dataStore.matchActions(trimmed, limit: 6),
+            query: trimmed,
+            itemID: { "action:\($0.0.id)" }
+        )
+        for (action, arg) in matchedActions {
             entries.append(.action(action, argument: arg))
         }
 
         // 7. Native Window Management commands (Window Tiling pack)
         if pluginStore.isPackEnabled(.windowTiling), trimmed.count >= 2 {
-            let matchedWindows = WindowAction.allCases.filter { win in
-                win.title.lowercased().contains(lower)
-                    || win.keywords.contains(where: { $0.contains(lower) || lower.hasPrefix($0) })
-            }
+            let matchedWindows = sortByFrecency(
+                WindowAction.allCases.filter { win in
+                    win.title.lowercased().contains(lower)
+                        || win.keywords.contains(where: { $0.contains(lower) || lower.hasPrefix($0) })
+                },
+                query: trimmed,
+                itemID: { "win:\($0.rawValue)" }
+            )
             for win in matchedWindows.prefix(4) {
                 entries.append(.windowAction(win))
             }
@@ -475,10 +484,14 @@ final class LauncherServices {
 
         // 8. Native System Commands
         if trimmed.count >= 2 {
-            let matchedCommands = SystemCommandKind.allCases.filter { cmd in
-                cmd.title.lowercased().contains(lower)
-                    || cmd.keywords.contains(where: { $0.hasPrefix(lower) })
-            }
+            let matchedCommands = sortByFrecency(
+                SystemCommandKind.allCases.filter { cmd in
+                    cmd.title.lowercased().contains(lower)
+                        || cmd.keywords.contains(where: { $0.hasPrefix(lower) })
+                },
+                query: trimmed,
+                itemID: { "cmd:\($0.rawValue)" }
+            )
             for cmd in matchedCommands.prefix(4) {
                 entries.append(.command(cmd))
             }
@@ -497,6 +510,18 @@ final class LauncherServices {
         }
 
         return entries
+    }
+
+    private func sortByFrecency<T>(_ items: [T], query: String, itemID: (T) -> String) -> [T] {
+        guard items.count > 1, let frecency else { return items }
+        let scored = items.enumerated().map { index, item in
+            (index: index, item: item, boost: frecency.rankingBoost(for: itemID(item), query: query))
+        }
+        guard scored.contains(where: { $0.boost > 0 }) else { return items }
+        return scored.sorted { lhs, rhs in
+            if lhs.boost != rhs.boost { return lhs.boost > rhs.boost }
+            return lhs.index < rhs.index
+        }.map(\.item)
     }
 
     /// Executes a declarative human-only `LauncherAction` (from global hotkey or SearchPanel).

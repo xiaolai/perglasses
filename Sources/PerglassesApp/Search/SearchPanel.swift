@@ -963,7 +963,8 @@ final class SearchPanelController {
         preserveValidSelection: Bool = false
     ) {
         resultsGeneration = forGeneration
-        results = ResultSet(hits, query: query, rowsPerGroup: isCode ? Self.rowsPerGroup * 3 : Self.rowsPerGroup)
+        let rankedHits = rerankFileHitsWithQueryAffinity(hits)
+        results = ResultSet(rankedHits, query: query, rowsPerGroup: isCode ? Self.rowsPerGroup * 3 : Self.rowsPerGroup)
         if !navigated { showWeaker = false }
         let ids = rowIDs
         let keepExisting = (navigated || preserveValidSelection)
@@ -974,6 +975,22 @@ final class SearchPanelController {
         }
         self.phase = phase
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible { updateQuickLook() }
+    }
+
+    private func rerankFileHitsWithQueryAffinity(_ hits: [SearchHit]) -> [SearchHit] {
+        guard !isCode, mode == .unified, hits.count > 1, let frecency = launcher.frecency else { return hits }
+        let activeQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !activeQuery.isEmpty else { return hits }
+        let annotated = hits.enumerated().map { index, hit -> (index: Int, hit: SearchHit, affinity: Double) in
+            let canonicalPath = URL(fileURLWithPath: hit.path).standardizedFileURL.path
+            let affinity = frecency.queryAffinityScore(for: "file:\(canonicalPath)", query: activeQuery)
+            return (index, hit, affinity)
+        }
+        guard annotated.contains(where: { $0.affinity > 0 }) else { return hits }
+        return annotated.sorted { lhs, rhs in
+            if lhs.affinity != rhs.affinity { return lhs.affinity > rhs.affinity }
+            return lhs.index < rhs.index
+        }.map(\.hit)
     }
 
     func toggleWeaker() {
@@ -1303,9 +1320,11 @@ final class SearchPanelController {
 
     func openSelected() {
         guard resultsGeneration == generation, let entry = selectedEntry else { return }
+        let activeQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let frecencyQuery: String? = (mode == .unified && !activeQuery.isEmpty) ? activeQuery : nil
         switch entry {
         case let .app(item, _):
-            launcher.frecency?.recordUse(of: item.id)
+            launcher.frecency?.recordUse(of: item.id, query: frecencyQuery)
             if item.isSystemSetting {
                 NSWorkspace.shared.open(item.url)
             } else {
@@ -1325,13 +1344,14 @@ final class SearchPanelController {
         case let .clipboard(item):
             pasteClipboardItem(item)
         case let .snippet(item):
-            launcher.frecency?.recordUse(of: "snip:\(item.id)")
+            launcher.frecency?.recordUse(of: "snip:\(item.id)", query: frecencyQuery)
             pasteSnippet(item)
         case let .recipe(recipe):
             if !recipe.isApproved || recipe.computedTier() >= .t2DestructiveOrExternal {
                 presentRecipeConfirmation(recipe, context: capturedContext)
                 return
             }
+            launcher.frecency?.recordUse(of: "recipe:\(recipe.id)", query: frecencyQuery)
             let ctx = capturedContext
             let token = launcher.gestureIssuer.issue(forRecipeID: recipe.id)
             hide()
@@ -1355,6 +1375,7 @@ final class SearchPanelController {
                 }
             }
         case let .action(act, arg):
+            launcher.frecency?.recordUse(of: "action:\(act.id)", query: frecencyQuery)
             launcher.executeAction(
                 act,
                 argument: arg,
@@ -1363,6 +1384,7 @@ final class SearchPanelController {
                 feedback: { [weak self] msg in self?.flash(msg) }
             )
         case let .windowAction(winAction):
+            launcher.frecency?.recordUse(of: "win:\(winAction.rawValue)", query: frecencyQuery)
             let target = launcher.autoPaste.targetApplication
             hide()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
@@ -1377,7 +1399,7 @@ final class SearchPanelController {
                 return
             }
             pendingConfirmCommand = nil
-            launcher.frecency?.recordUse(of: "cmd:\(cmd.rawValue)")
+            launcher.frecency?.recordUse(of: "cmd:\(cmd.rawValue)", query: frecencyQuery)
             let msg = launcher.executeCommand(cmd)
             flash(msg)
             hide()
@@ -1391,6 +1413,7 @@ final class SearchPanelController {
                 let next = tildePath(pathEntry.url.path)
                 query = next.hasSuffix("/") ? next : next + "/"
             } else {
+                launcher.frecency?.recordUse(of: "file:\(pathEntry.url.standardizedFileURL.path)", query: frecencyQuery)
                 NSWorkspace.shared.open(pathEntry.url)
                 hide()
             }
@@ -1407,6 +1430,7 @@ final class SearchPanelController {
                 }
             }
         case let .file(row):
+            launcher.frecency?.recordUse(of: "file:\(row.url.standardizedFileURL.path)", query: frecencyQuery)
             engine.open(row)
             hide()
         }
