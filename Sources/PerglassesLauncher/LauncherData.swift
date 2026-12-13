@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - Synced JSON Models (Snippets, IPA/Unicode Symbols, Web Searches, 15-line Human Script Manifest)
@@ -282,19 +283,26 @@ public final class LauncherDataStore: @unchecked Sendable {
 
     /// Ensures every `LauncherAction` has a unique `id` so duplicated Alfred workflows never overwrite each other's hotkeys.
     public static func deduplicateActionIDs(_ items: [LauncherAction]) -> ([LauncherAction], Bool) {
-        var counts: [String: Int] = [:]
+        var reserved = Set(items.map(\.id))
+        var emitted: Set<String> = []
         var changed = false
         var out: [LauncherAction] = []
         out.reserveCapacity(items.count)
         for item in items {
-            let n = (counts[item.id] ?? 0) + 1
-            counts[item.id] = n
-            if n == 1 {
+            if emitted.insert(item.id).inserted {
                 out.append(item)
             } else {
                 changed = true
+                var suffix = 2
+                var candidate = "\(item.id)-\(suffix)"
+                while reserved.contains(candidate) || emitted.contains(candidate) {
+                    suffix += 1
+                    candidate = "\(item.id)-\(suffix)"
+                }
+                reserved.insert(candidate)
+                emitted.insert(candidate)
                 out.append(LauncherAction(
-                    id: "\(item.id)-\(n)",
+                    id: candidate,
                     title: item.title,
                     enabled: item.enabled,
                     hotkey: item.hotkey,
@@ -458,32 +466,72 @@ public final class LauncherDataStore: @unchecked Sendable {
 // MARK: - Non-Secret Alfred Importer
 
 public nonisolated enum AlfredImporter {
+    private static let maxImportFileBytes: Int64 = 2 * 1024 * 1024
+
     private static let secretPatterns = [
-        "sudo_password", "password", "passwd", "secret", "api_key", "apikey",
-        "access_token", "private_key", "bearer ", "sk-", "ghp_",
+        "sudo_password", "password", "passwd", "passphrase", "secret", "credential",
+        "api_key", "apikey", "api-key", "access_token", "auth_token", "private_key",
+        "private key", "bearer ", "sk-", "ghp_", "gho_", "github_pat_",
+        "1password", "claviger", "keychain", "vault",
     ]
 
-    /// Returns `true` if a snippet looks like a secret/credential (e.g. `SUDO_PASSWORD`) and MUST be skipped.
-    public static func isSecretLike(name: String, keyword: String, content: String) -> Bool {
-        let combined = "\(name) \(keyword) \(content)".lowercased()
+    /// Returns `true` if a snippet or workflow looks like a secret/credential (e.g. `SUDO_PASSWORD` or in a `Passwords` collection) and MUST be skipped.
+    public static func isSecretLike(name: String, keyword: String, content: String, category: String = "") -> Bool {
+        let combined = "\(category) \(name) \(keyword) \(content)".lowercased()
         return secretPatterns.contains { combined.contains($0) }
     }
 
+    /// Reads a regular file safely using `O_RDONLY | O_NOFOLLOW` + `fstat` (eliminating lstat->open TOCTOU).
+    private static func readNoFollowRegularFile(_ url: URL, containedIn canonicalRoot: String) -> Data? {
+        let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
+        guard canonical.hasPrefix(canonicalRoot + "/") else { return nil }
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size >= 0 && Int64(st.st_size) <= maxImportFileBytes else {
+            return nil
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        return try? handle.read(upToCount: Int(maxImportFileBytes))
+    }
+
+    private static func isNoFollowDirectory(_ url: URL, containedIn canonicalRoot: String) -> Bool {
+        var st = stat()
+        guard Darwin.lstat(url.path, &st) == 0 else { return false }
+        let mode = st.st_mode & S_IFMT
+        guard mode == S_IFDIR else { return false }
+        let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
+        return canonical == canonicalRoot || canonical.hasPrefix(canonicalRoot + "/")
+    }
+
     /// Imports non-secret snippets from `Alfred.alfredpreferences/snippets/` JSON files.
-    /// NEVER reads Alfred's clipboard DB or secret/password snippets.
+    /// Rejects symlinks / out-of-tree files via `O_NOFOLLOW` + `fstat` and NEVER reads Alfred's clipboard DB or secret/password snippets or collections.
     public static func importSnippets(from alfredPreferencesURL: URL) -> (imported: [SnippetItem], skippedSecrets: Int) {
+        let canonicalRoot = alfredPreferencesURL.resolvingSymlinksInPath().standardizedFileURL.path
         let snippetsDir = alfredPreferencesURL.appendingPathComponent("snippets")
-        guard let enumerator = FileManager.default.enumerator(
-            at: snippetsDir,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        let canonicalSnippets = snippetsDir.resolvingSymlinksInPath().standardizedFileURL.path
+        guard isNoFollowDirectory(snippetsDir, containedIn: canonicalRoot),
+              let enumerator = FileManager.default.enumerator(
+                  at: snippetsDir,
+                  includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+                  options: [.skipsHiddenFiles]
+              ) else {
             return ([], 0)
         }
         var out: [SnippetItem] = []
         var skipped = 0
-        for case let fileURL as URL in enumerator where fileURL.pathExtension.lowercased() == "json" {
-            guard let data = try? Data(contentsOf: fileURL),
+        for case let fileURL as URL in enumerator {
+            // Do not descend into symbolic-link subdirectories
+            var dirStat = stat()
+            if Darwin.lstat(fileURL.path, &dirStat) == 0, (dirStat.st_mode & S_IFMT) == S_IFLNK {
+                enumerator.skipDescendants()
+                continue
+            }
+            guard fileURL.pathExtension.lowercased() == "json",
+                  let data = readNoFollowRegularFile(fileURL, containedIn: canonicalRoot),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let snip = obj["alfredsnippet"] as? [String: Any],
                   let name = snip["name"] as? String,
@@ -491,7 +539,10 @@ public nonisolated enum AlfredImporter {
             let keyword = snip["keyword"] as? String ?? ""
             let uid = snip["uid"] as? String ?? UUID().uuidString
             let category = fileURL.deletingLastPathComponent().lastPathComponent
-            if isSecretLike(name: name, keyword: keyword, content: content) {
+            // Filter against the ENTIRE relative path under snippets/ so nested Passwords/... folders are always caught.
+            let relPath = fileURL.resolvingSymlinksInPath().standardizedFileURL.path
+                .replacingOccurrences(of: canonicalSnippets + "/", with: "")
+            if isSecretLike(name: name, keyword: keyword, content: content, category: "\(category) \(relPath)") {
                 skipped += 1
                 continue
             }
@@ -501,17 +552,19 @@ public nonisolated enum AlfredImporter {
     }
 
     /// Imports safe, non-secret Alfred workflows from `Alfred.alfredpreferences/workflows/*/info.plist`.
-    /// Supports hotkey/keyword triggers wired to clipboard copy/paste, open file/app, open URL, or shell scripts.
-    /// Strictly skips any workflow whose title, keyword, or payload matches `isSecretLike`.
+    /// Rejects symlinks / out-of-tree plists via `O_NOFOLLOW` + `fstat`, rejects unsafe inline `{query}` shell interpolation scripts,
+    /// and strictly skips any workflow whose title, category, description, keyword, or payload matches `isSecretLike`.
     public static func importWorkflows(
         from alfredPreferencesURL: URL
     ) -> (actions: [LauncherAction], skippedSecrets: Int, skippedUnsupported: Int) {
+        let canonicalRoot = alfredPreferencesURL.resolvingSymlinksInPath().standardizedFileURL.path
         let workflowsDir = alfredPreferencesURL.appendingPathComponent("workflows")
-        guard let children = try? FileManager.default.contentsOfDirectory(
-            at: workflowsDir,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard isNoFollowDirectory(workflowsDir, containedIn: canonicalRoot),
+              let children = try? FileManager.default.contentsOfDirectory(
+                  at: workflowsDir,
+                  includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                  options: [.skipsHiddenFiles]
+              ) else {
             return ([], 0, 0)
         }
 
@@ -520,12 +573,16 @@ public nonisolated enum AlfredImporter {
         var skippedUnsupported = 0
 
         for dir in children {
+            guard isNoFollowDirectory(dir, containedIn: canonicalRoot) else { continue }
             let plistURL = dir.appendingPathComponent("info.plist")
-            guard let data = try? Data(contentsOf: plistURL),
+            guard let data = readNoFollowRegularFile(plistURL, containedIn: canonicalRoot),
                   let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
                 continue
             }
             let workflowName = (plist["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? dir.lastPathComponent
+            let workflowDesc = (plist["description"] as? String) ?? ""
+            let workflowBundle = (plist["bundleid"] as? String) ?? ""
+            let workflowCategory = (plist["category"] as? String) ?? ""
             let disabled = (plist["disabled"] as? Bool) ?? false
             guard let objects = plist["objects"] as? [[String: Any]] else {
                 skippedUnsupported += 1
@@ -563,6 +620,7 @@ public nonisolated enum AlfredImporter {
                     continue
                 }
 
+                let triggerMeta = "\(config["title"] as? String ?? "") \(config["subtext"] as? String ?? "")"
                 let downstreamEdges = connections[uid] ?? []
                 for edge in downstreamEdges {
                     guard let destUID = edge["destinationuid"] as? String,
@@ -585,13 +643,18 @@ public nonisolated enum AlfredImporter {
                         mapped = WebSearchTemplate.isValidURLTemplate(urlStr) ? (.openURL, urlStr, false) : nil
                     case "alfred.workflow.action.script":
                         let script = (destConfig["script"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                        mapped = script.isEmpty ? nil : (.runScript, script, false)
+                        // Alfred scriptargtype: 1 == argv ($1), 0 == inline {query} interpolation (unsafe for shell injection).
+                        let argType = destConfig["scriptargtype"] as? Int ?? 0
+                        let usesUnsafeInlineQuery = (argType == 0) && (inputKind != .none || script.contains("{query}"))
+                        mapped = (script.isEmpty || usesUnsafeInlineQuery) ? nil : (.runScript, script, false)
                     default:
                         mapped = nil
                     }
 
                     guard let mapped else { continue }
-                    if isSecretLike(name: workflowName, keyword: keyword ?? "", content: mapped.target) {
+                    let destMeta = "\(destConfig["title"] as? String ?? "") \(destConfig["subtext"] as? String ?? "")"
+                    let meta = "\(workflowCategory) \(workflowDesc) \(workflowBundle) \(triggerMeta) \(destMeta)"
+                    if isSecretLike(name: workflowName, keyword: keyword ?? "", content: mapped.target, category: meta) {
                         skippedSecrets += 1
                         foundInWorkflow = true
                         continue

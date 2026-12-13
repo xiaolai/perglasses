@@ -5,8 +5,9 @@ import SwiftUI
 /// Modal sheet for creating or editing a synced `SnippetItem` (human-only).
 struct SnippetEditorSheet: View {
     let existing: SnippetItem?
+    let onValidateHotkey: (KeyCombo) -> String?
     let onListening: (Bool) -> Void
-    let onSave: (SnippetItem) -> Void
+    let onSave: (SnippetItem) -> String?
     @Environment(\.dismiss) private var dismiss
 
     @State private var name: String
@@ -15,9 +16,16 @@ struct SnippetEditorSheet: View {
     @State private var content: String
     @State private var hotkeySpec: String?
     @State private var autoPaste: Bool
+    @State private var saveError: String?
 
-    init(existing: SnippetItem?, onListening: @escaping (Bool) -> Void, onSave: @escaping (SnippetItem) -> Void) {
+    init(
+        existing: SnippetItem?,
+        onValidateHotkey: @escaping (KeyCombo) -> String? = { _ in nil },
+        onListening: @escaping (Bool) -> Void,
+        onSave: @escaping (SnippetItem) -> String?
+    ) {
         self.existing = existing
+        self.onValidateHotkey = onValidateHotkey
         self.onListening = onListening
         self.onSave = onSave
         _name = State(initialValue: existing?.name ?? "")
@@ -41,6 +49,7 @@ struct SnippetEditorSheet: View {
                     ShortcutRecorder(
                         combo: hotkeySpec.flatMap(KeyCombo.init),
                         apply: { combo in
+                            if let err = onValidateHotkey(combo) { return err }
                             hotkeySpec = combo.spec
                             return nil
                         },
@@ -57,9 +66,16 @@ struct SnippetEditorSheet: View {
                     TextEditor(text: $content)
                         .font(.system(size: PerglassesTokens.fontBody, design: .monospaced))
                         .frame(minHeight: PerglassesTokens.launcherEditorContentHeight)
+                        .accessibilityLabel("Snippet content")
                 }
             }
             .formStyle(.grouped)
+
+            if let saveError {
+                Label(saveError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.red)
+            }
 
             HStack {
                 Spacer()
@@ -76,8 +92,11 @@ struct SnippetEditorSheet: View {
                         hotkey: hotkeySpec,
                         autoPaste: autoPaste
                     )
-                    onSave(item)
-                    dismiss()
+                    if let err = onSave(item) {
+                        saveError = err
+                    } else {
+                        dismiss()
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
@@ -97,8 +116,9 @@ struct SnippetEditorSheet: View {
 /// Modal sheet for creating or editing a declarative `LauncherAction` (`actions.json`, strictly human-only).
 struct ActionEditorSheet: View {
     let existing: LauncherAction?
+    let onValidateHotkey: (KeyCombo) -> String?
     let onListening: (Bool) -> Void
-    let onSave: (LauncherAction) -> Void
+    let onSave: (LauncherAction) -> String?
     @Environment(\.dismiss) private var dismiss
 
     @State private var title: String
@@ -109,9 +129,16 @@ struct ActionEditorSheet: View {
     @State private var actionKind: ActionKind
     @State private var target: String
     @State private var autoPaste: Bool
+    @State private var saveError: String?
 
-    init(existing: LauncherAction?, onListening: @escaping (Bool) -> Void, onSave: @escaping (LauncherAction) -> Void) {
+    init(
+        existing: LauncherAction?,
+        onValidateHotkey: @escaping (KeyCombo) -> String? = { _ in nil },
+        onListening: @escaping (Bool) -> Void,
+        onSave: @escaping (LauncherAction) -> String?
+    ) {
         self.existing = existing
+        self.onValidateHotkey = onValidateHotkey
         self.onListening = onListening
         self.onSave = onSave
         _title = State(initialValue: existing?.title ?? "")
@@ -129,7 +156,7 @@ struct ActionEditorSheet: View {
         case .pasteSnippet: "Text to copy or paste"
         case .openPathOrApp: "/Applications/Notes.app or ~/Documents"
         case .openURL: "https://example.com/?q={query}"
-        case .runScript: "echo \"Hello {query}\""
+        case .runScript: "echo \"Hello $1\""
         case .dictionaryLookup: "Word or {query}"
         case .openPicker: "clipboard, snippets, or symbols"
         }
@@ -158,6 +185,7 @@ struct ActionEditorSheet: View {
                     ShortcutRecorder(
                         combo: hotkeySpec.flatMap(KeyCombo.init),
                         apply: { combo in
+                            if let err = onValidateHotkey(combo) { return err }
                             hotkeySpec = combo.spec
                             return nil
                         },
@@ -172,6 +200,12 @@ struct ActionEditorSheet: View {
                 }
             }
             .formStyle(.grouped)
+
+            if let saveError {
+                Label(saveError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.red)
+            }
 
             HStack {
                 Spacer()
@@ -190,8 +224,11 @@ struct ActionEditorSheet: View {
                         target: target,
                         autoPaste: autoPaste
                     )
-                    onSave(item)
-                    dismiss()
+                    if let err = onSave(item) {
+                        saveError = err
+                    } else {
+                        dismiss()
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)

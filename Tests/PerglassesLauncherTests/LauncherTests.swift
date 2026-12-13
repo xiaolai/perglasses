@@ -512,4 +512,81 @@ import PerglassesCore
         )
         #expect(controllerSrc.contains("if showWindow, !settings.onboarded, settings.roots.isEmpty"))
     }
+
+    @Test func forgeSecurityRegressionsAlfredSymlinksPasswordsDedupAndWindowConfigClamp() throws {
+        // 1. deduplicateActionIDs avoids generating colliding IDs for ["a", "a", "a-2"]
+        let dupes = [
+            LauncherAction(id: "a", title: "1", action: .pasteSnippet, target: "x"),
+            LauncherAction(id: "a", title: "2", action: .pasteSnippet, target: "y"),
+            LauncherAction(id: "a-2", title: "3", action: .pasteSnippet, target: "z"),
+        ]
+        let (healed, changed) = LauncherDataStore.deduplicateActionIDs(dupes)
+        #expect(changed == true)
+        #expect(Set(healed.map(\.id)).count == 3)
+
+        // 2. AlfredImporter filters Passwords collection name, skips symlinks outside tree, and skips unsafe {query} scripts
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("AlfredSec-\(UUID().uuidString)")
+        let passCat = root.appendingPathComponent("snippets/Passwords")
+        let wfInline = root.appendingPathComponent("workflows/user.workflow.inline")
+        let wfArgv = root.appendingPathComponent("workflows/user.workflow.argv")
+        let outsideFile = FileManager.default.temporaryDirectory.appendingPathComponent("outside-\(UUID().uuidString).json")
+        try FileManager.default.createDirectory(at: passCat, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: wfInline, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: wfArgv, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outsideFile)
+        }
+
+        // Neutral snippet inside Passwords collection MUST be skipped
+        let neutralInPass = #"{"alfredsnippet":{"snippet":"abc123","uid":"p1","name":"Server","keyword":";srv"}}"#
+        try Data(neutralInPass.utf8).write(to: passCat.appendingPathComponent("srv.json"))
+        // Symlinked JSON pointing outside root MUST be ignored
+        let safeOutside = #"{"alfredsnippet":{"snippet":"hello","uid":"o1","name":"Outside","keyword":";out"}}"#
+        try Data(safeOutside.utf8).write(to: outsideFile)
+        try FileManager.default.createSymbolicLink(
+            atPath: root.appendingPathComponent("snippets/leak.json").path,
+            withDestinationPath: outsideFile.path
+        )
+        let snipRes = AlfredImporter.importSnippets(from: root)
+        #expect(snipRes.imported.isEmpty)
+        #expect(snipRes.skippedSecrets == 1)
+
+        // Unsafe inline {query} script (scriptargtype=0) skipped; argv script (scriptargtype=1) imported
+        func scriptPlist(name: String, argType: Int, script: String) -> [String: Any] {
+            [
+                "name": name,
+                "disabled": false,
+                "objects": [
+                    ["uid": "T1", "type": "alfred.workflow.input.keyword", "config": ["keyword": "run", "argumenttype": 0]],
+                    ["uid": "S1", "type": "alfred.workflow.action.script", "config": ["script": script, "scriptargtype": argType]],
+                ],
+                "connections": ["T1": [["destinationuid": "S1"]]],
+            ]
+        }
+        try PropertyListSerialization.data(
+            fromPropertyList: scriptPlist(name: "Unsafe Inline", argType: 0, script: "echo {query}"),
+            format: .xml, options: 0
+        ).write(to: wfInline.appendingPathComponent("info.plist"))
+        try PropertyListSerialization.data(
+            fromPropertyList: scriptPlist(name: "Safe Argv", argType: 1, script: "echo \"$1\""),
+            format: .xml, options: 0
+        ).write(to: wfArgv.appendingPathComponent("info.plist"))
+        let wfRes = AlfredImporter.importWorkflows(from: root)
+        #expect(wfRes.actions.count == 1)
+        #expect(wfRes.actions.first?.title == "Safe Argv")
+        #expect(wfRes.skippedUnsupported == 1)
+
+        // 3. WindowShortcutsConfig clamps extreme windowGap on decode (prevents Int trap in Settings)
+        let extremeJSON = #"{"shortcuts":{},"windowGap":1e30,"cycleOnRepeat":true,"ignoredBundleIDs":[]}"#
+        let decoded = try JSONDecoder().decode(WindowShortcutsConfig.self, from: Data(extremeJSON.utf8))
+        #expect(decoded.windowGap == 48)
+
+        // 4. RectangleDefaultsImporter clears unsupported override instead of leaving seeded default active
+        let rectDict: [String: Any] = [
+            "leftHalf": ["keyCode": 9999, "modifierFlags": 1 << 20],
+        ]
+        let parsedRect = RectangleDefaultsImporter.parse(dictionary: rectDict)
+        #expect(parsedRect[WindowAction.leftHalf.rawValue] == nil)
+    }
 }

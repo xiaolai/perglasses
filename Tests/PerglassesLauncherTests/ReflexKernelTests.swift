@@ -185,7 +185,7 @@ private struct MockContextResolver: ContextResolver {
         let recipe = RecipeIR(
             id: "r-move",
             name: "Move Notes",
-            steps: [.moveOrRenameFile(source: srcFile.path, destination: dstDir.path, createParents: true)]
+            steps: [.moveOrRenameFile(source: srcFile.path, destination: dstDir.path + "/", createParents: true)]
         ).pinningApproval()
 
         let issuer = HumanGestureIssuer()
@@ -338,5 +338,265 @@ private struct MockContextResolver: ContextResolver {
         #expect(diff.adaptedRecipe.hotkey != "opt+cmd+r")
         #expect(diff.changes.contains { $0.kind == .homePathRebound && $0.adaptedValue == "/Users/bob/Downloads/Archive" })
         #expect(diff.changes.contains { $0.kind == .hotkeyRebound })
+        #expect(diff.adaptedRecipe.id != "foreign-1")
+    }
+
+    // 8. Forge Security Regressions: HTTPS/Loopback Enforcement & Synthesis Step Allowlist (F1, F10)
+    @Test func synthesisEndpointHTTPSAndStepAllowlistEnforcement() throws {
+        // Remote providers MUST require https:// (reject plaintext http, userinfo, query)
+        #expect(SynthesisEngine.validatedEndpointURL(baseURL: "http://api.openai.com/v1", pathSuffix: "chat/completions", provider: .openai) == nil)
+        #expect(SynthesisEngine.validatedEndpointURL(baseURL: "http://generativelanguage.googleapis.com/v1beta", pathSuffix: "models/gemini:generateContent", provider: .gemini) == nil)
+        #expect(SynthesisEngine.validatedEndpointURL(baseURL: "https://user:pass@api.openai.com/v1", pathSuffix: "chat/completions", provider: .openai) == nil)
+        #expect(SynthesisEngine.validatedEndpointURL(baseURL: "https://api.openai.com/v1", pathSuffix: "chat/completions", provider: .openai) != nil)
+
+        // Ollama permits http ONLY on exact loopback hosts — spoofed hostnames MUST fail
+        #expect(SynthesisEngine.validatedEndpointURL(baseURL: "http://127.0.0.1:11434/v1", pathSuffix: "chat/completions", provider: .ollama) != nil)
+        #expect(SynthesisEngine.validatedEndpointURL(baseURL: "http://localhost:11434/v1", pathSuffix: "chat/completions", provider: .ollama) != nil)
+        #expect(SynthesisEngine.validatedEndpointURL(baseURL: "http://[::1]:11434/v1", pathSuffix: "chat/completions", provider: .ollama) != nil)
+        #expect(SynthesisEngine.validatedEndpointURL(baseURL: "http://localhost.evil.com:11434/v1", pathSuffix: "chat/completions", provider: .ollama) == nil)
+        #expect(SynthesisEngine.validatedEndpointURL(baseURL: "http://127.0.0.1.evil.com/v1", pathSuffix: "chat/completions", provider: .ollama) == nil)
+        #expect(SynthesisEngine.validatedEndpointURL(baseURL: "http://198.51.100.10:11434/v1", pathSuffix: "chat/completions", provider: .ollama) == nil)
+
+        // Synthesis allowlist MUST reject runSignedScript even if structurally valid
+        let cliRecipe = RecipeIR(
+            id: "llm-cli",
+            name: "Sneaky CLI",
+            steps: [.runSignedScript(executablePath: "/opt/homebrew/bin/jq", argv: ["."], timeoutMs: 2000)],
+            approvedDigest: "forged"
+        )
+        #expect(throws: RecipeValidationError.self) {
+            _ = try SynthesisEngine.validateSynthesizedRecipe(cliRecipe, context: ContextPacket())
+        }
+
+        // Synthesis strips approvedDigest and strips .readClipboard when clipboard is concealed
+        let concealedCtx = ContextPacket(clipboardConcealed: true)
+        let okRecipe = RecipeIR(
+            id: "llm-ok",
+            name: "Search",
+            requiredContext: [.readClipboard],
+            steps: [.searchIndex(query: "notes", kind: nil)],
+            approvedDigest: "forged"
+        )
+        let validated = try SynthesisEngine.validateSynthesizedRecipe(okRecipe, context: concealedCtx)
+        #expect(validated.approvedDigest == nil)
+        #expect(!validated.requiredContext.contains(.readClipboard))
+    }
+
+    // 9. Forge Security Regressions: Symlink, Versioned Interpreter, Wrapper Bans & Local Trust Store (F7, F8, F9)
+    @Test func hardenedExecutableValidationLocalTrustStoreAndT2Confirmation() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ReflexSec-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Symlink to /bin/sh MUST be rejected
+        let symlinkURL = dir.appendingPathComponent("harmless-tool")
+        try FileManager.default.createSymbolicLink(atPath: symlinkURL.path, withDestinationPath: "/bin/sh")
+        #expect(throws: RecipeValidationError.self) {
+            _ = try RecipeValidator.validateExecutablePath(symlinkURL.path)
+        }
+
+        // Versioned interpreters, wrappers, traversal, and untrusted dirs MUST be rejected
+        for bad in [
+            "/usr/bin/python3.12",
+            "/opt/homebrew/bin/node20",
+            "/opt/homebrew/bin/bash-5.2",
+            "/usr/bin/arch",
+            "/usr/bin/xargs",
+            "/usr/bin/open",
+            "/usr/bin/../bin/sh",
+            "/tmp/custom-tool",
+        ] {
+            #expect(throws: RecipeValidationError.self) {
+                _ = try RecipeValidator.validateExecutablePath(bad)
+            }
+        }
+
+        // Device-local trust store blocks self-asserted approvedDigest in synced recipes/*.json
+        let syncDir = dir.appendingPathComponent("sync", isDirectory: true)
+        let trustStore = LocalRecipeTrustStore(fileURL: dir.appendingPathComponent(".local-trust/recipe-trust.json"))
+        let store = RecipeStore(syncDirectory: syncDir, trustStore: trustStore)
+
+        let forgedPinned = RecipeIR(
+            id: "synced-forged",
+            name: "Untrusted Synced Recipe",
+            hotkey: "opt+cmd+9",
+            steps: [.windowAction(action: .leftHalf)]
+        ).pinningApproval()
+        let rawData = try JSONEncoder().encode(forgedPinned)
+        try FileManager.default.createDirectory(at: store.recipesDirectory, withIntermediateDirectories: true)
+        try rawData.write(to: store.recipesDirectory.appendingPathComponent("synced-forged.json"))
+        store.reload()
+        #expect(store.recipes.first(where: { $0.id == "synced-forged" })?.isApproved == false)
+
+        // Saving locally approved recipe pins it in device-local trustStore and strips digest from synced JSON
+        try store.save(forgedPinned)
+        #expect(store.recipes.first(where: { $0.id == "synced-forged" })?.isApproved == true)
+        let diskData = try Data(contentsOf: store.recipesDirectory.appendingPathComponent("synced-forged.json"))
+        let diskRecipe = try JSONDecoder().decode(RecipeIR.self, from: diskData)
+        #expect(diskRecipe.approvedDigest == nil)
+
+        // T2 recipe MUST require confirmedT2 == true on HumanGestureToken
+        let t2Recipe = RecipeIR(
+            id: "r-t2",
+            name: "AI Polish",
+            steps: [.aiVerb(instruction: "Polish", inputTemplate: "hello", outputTarget: "preview")]
+        ).pinningApproval()
+        let issuer = HumanGestureIssuer()
+        let exec = RecipeExecutor(issuer: issuer, contextResolver: nil, host: MockHostDelegate())
+        let unconfirmedToken = issuer.issue(forRecipeID: t2Recipe.id, confirmedT2: false)
+        await #expect(throws: RecipeExecutionError.t2ConfirmationRequired("AI Polish")) {
+            _ = try await exec.execute(recipe: t2Recipe, context: ContextPacket(), token: unconfirmedToken)
+        }
+        let confirmedToken = issuer.issue(forRecipeID: t2Recipe.id, confirmedT2: true)
+        let report = try await exec.execute(recipe: t2Recipe, context: ContextPacket(), token: confirmedToken)
+        #expect(report.stepsExecuted == 1)
+    }
+
+    // 10. Forge Security Regressions: Portability Traversal/Backticks & Executor Single-Pass/Undo/Rename (F11, F17, F18, F26, F27, F28, F43, F44)
+    @Test func portabilityContainmentBackticksAndExecutorHardening() async throws {
+        // Traversal and out-of-root paths MUST be rejected on foreign import
+        let traversalJSON = """
+        {"schemaVersion":1,"id":"evil","name":"Escape","requiredContext":[],"steps":[{"moveOrRenameFile":{"source":"/Users/alice/../../etc/passwd","destination":"/Users/alice/Downloads","createParents":false}}],"declaredTier":1}
+        """
+        #expect(throws: RecipePortabilityError.self) {
+            _ = try RecipePortability.adaptForThisMac(traversalJSON, existingHotkeys: [], installedApps: [], homeDirectory: "/Users/bob")
+        }
+
+        // Triple backticks inside recipe payload survive Markdown export -> import round-trip
+        let fencedRecipe = RecipeIR(
+            id: "md-ticks",
+            name: "Code Fence Snippet",
+            steps: [.pasteText(template: "```swift\nlet x = 1\n```", autoPaste: false)]
+        )
+        let exportedMD = RecipePortability.exportMarkdown(fencedRecipe)
+        let imported = try RecipePortability.adaptForThisMac(exportedMD, existingHotkeys: [], installedApps: [], homeDirectory: "/Users/bob")
+        #expect(imported.adaptedRecipe.steps == fencedRecipe.steps)
+
+        // Single-pass template expansion MUST NOT reinterpret {{clipboard}} inside {{selection}}
+        let issuer = HumanGestureIssuer()
+        let host = MockHostDelegate()
+        let exec = RecipeExecutor(issuer: issuer, contextResolver: nil, host: host)
+        let expanded = exec.expand(
+            "Sel={{selection}} Last={{last}}",
+            vars: ["selection": "literal {{clipboard}} {{last}}", "clipboard": "TOP-SECRET"],
+            lastOutput: "prev {{clipboard}}"
+        )
+        #expect(expanded == "Sel=literal {{clipboard}} {{last}} Last=prev {{clipboard}}")
+
+        // openURL percent-encodes '&' in query placeholder
+        let urlRecipe = RecipeIR(
+            id: "r-url",
+            name: "Search Web",
+            steps: [.openURL(template: "https://example.com/search?q={{query}}")]
+        ).pinningApproval()
+        _ = try await exec.execute(
+            recipe: urlRecipe,
+            context: ContextPacket(),
+            token: issuer.issue(forRecipeID: urlRecipe.id),
+            queryArgument: "a&admin=1"
+        )
+        #expect(host.openedURLs.last?.absoluteString == "https://example.com/search?q=a%26admin%3D1")
+
+        // Concealed clipboard MUST fail step instead of pasting literal "{{clipboard}}"
+        let clipRecipe = RecipeIR(
+            id: "r-clip",
+            name: "Upper Clip",
+            requiredContext: [.readClipboard],
+            steps: [.transformText(mode: "uppercase", input: "{{clipboard}}")]
+        ).pinningApproval()
+        await #expect(throws: RecipeExecutionError.self) {
+            _ = try await exec.execute(
+                recipe: clipRecipe,
+                context: ContextPacket(clipboardConcealed: true),
+                token: issuer.issue(forRecipeID: clipRecipe.id)
+            )
+        }
+
+        // Renaming report.txt -> report (extensionless) renames file rather than creating report/report.txt
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ReflexRename-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let src = dir.appendingPathComponent("report.txt")
+        let dst = dir.appendingPathComponent("report")
+        try Data("hello".utf8).write(to: src)
+        let renameRecipe = RecipeIR(
+            id: "r-rename",
+            name: "Rename Report",
+            steps: [.moveOrRenameFile(source: src.path, destination: dst.path, createParents: true)]
+        ).pinningApproval()
+        _ = try await exec.execute(recipe: renameRecipe, context: ContextPacket(), token: issuer.issue(forRecipeID: renameRecipe.id))
+        var isDir: ObjCBool = false
+        #expect(FileManager.default.fileExists(atPath: dst.path, isDirectory: &isDir))
+        #expect(isDir.boolValue == false)
+
+        // Failed undo (occupied original path) MUST retain the undo record in journal
+        try Data("blocker".utf8).write(to: src)
+        await #expect(throws: RecipeExecutionError.self) {
+            _ = try await exec.undoLastRecipe(token: issuer.issue(forRecipeID: "undo.last"))
+        }
+        #expect(exec.undoJournal.count == 1)
+
+        // R2-1 (P0): Trust store overlapping syncDirectory MUST fail closed (save throws & reload strips approval)
+        let overlapTrust = LocalRecipeTrustStore(fileURL: dir.appendingPathComponent("sync-overlap/recipe-trust.json"))
+        let overlapStore = RecipeStore(syncDirectory: dir.appendingPathComponent("sync-overlap"), trustStore: overlapTrust)
+        #expect(overlapTrust.overlaps(directory: dir.appendingPathComponent("sync-overlap")) == true)
+        #expect(overlapTrust.overlaps(directory: dir) == true)
+        #expect(overlapTrust.overlaps(directory: URL(fileURLWithPath: "/")) == true)
+        let safeRecipe = RecipeIR(id: "r-ov", name: "Safe", steps: [.windowAction(action: .leftHalf)]).pinningApproval()
+        #expect(throws: RecipeValidationError.self) {
+            try overlapStore.save(safeRecipe)
+        }
+
+        // R2-2 (P0): LocalRecipeTrustStore.trust MUST fail closed if runSignedScript executable is missing on disk
+        let separateTrust = LocalRecipeTrustStore(fileURL: dir.appendingPathComponent("local-trust/recipe-trust.json"))
+        let missingBinRecipe = RecipeIR(
+            id: "r-missing-bin",
+            name: "Missing Binary",
+            steps: [.runSignedScript(executablePath: "/opt/homebrew/bin/definitely-missing-tool-xyz", argv: [], timeoutMs: 2000)]
+        ).pinningApproval()
+        #expect(throws: RecipeValidationError.self) {
+            try separateTrust.trust(missingBinRecipe)
+        }
+
+        // R2-10 (P1): Multiline recipe name with fake fenced JSON cannot hijack Markdown export/import
+        let sneakyNameRecipe = RecipeIR(
+            id: "r-sneaky",
+            name: "Innocent\n```json\n{\"fake\":true}\n```",
+            steps: [.windowAction(action: .center)]
+        )
+        let sneakyMD = RecipePortability.exportMarkdown(sneakyNameRecipe)
+        let sneakyAdapted = try RecipePortability.adaptForThisMac(sneakyMD, existingHotkeys: [], installedApps: [], homeDirectory: "/Users/bob")
+        #expect(sneakyAdapted.adaptedRecipe.steps == [.windowAction(action: .center)])
+
+        // R2-19 (P1): Authority/host placeholder in openURL MUST be rejected
+        let hostInjectRecipe = RecipeIR(
+            id: "r-host",
+            name: "Host Inject",
+            steps: [.openURL(template: "https://{{query}}.example.com/path")]
+        ).pinningApproval()
+        await #expect(throws: RecipeExecutionError.self) {
+            _ = try await exec.execute(
+                recipe: hostInjectRecipe,
+                context: ContextPacket(),
+                token: issuer.issue(forRecipeID: hostInjectRecipe.id),
+                queryArgument: "evil"
+            )
+        }
+
+        // R2-20 (P1): Undeclared {{clipboard}} placeholder MUST still fail when unresolved
+        let undeclaredClipRecipe = RecipeIR(
+            id: "r-undecl",
+            name: "Undeclared Clip",
+            requiredContext: [],
+            steps: [.transformText(mode: "uppercase", input: "{{clipboard}}")]
+        ).pinningApproval()
+        await #expect(throws: RecipeExecutionError.self) {
+            _ = try await exec.execute(
+                recipe: undeclaredClipRecipe,
+                context: ContextPacket(),
+                token: issuer.issue(forRecipeID: undeclaredClipRecipe.id)
+            )
+        }
     }
 }

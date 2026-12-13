@@ -191,6 +191,7 @@ struct SynthesisCardView: View {
                 ShortcutRecorder(
                     combo: controller.promoteHotkeySpec.flatMap(KeyCombo.init),
                     apply: { combo in
+                        if let err = controller.validatePromoteHotkey(combo) { return err }
                         controller.promoteHotkeySpec = combo.spec
                         return nil
                     },
@@ -228,8 +229,9 @@ struct SynthesisCardView: View {
 /// 3-Second Adaptive Recipe Import sheet (`.perglasses.md` / `.json`) with local path/app/hotkey rebinding diff.
 struct AdaptiveRecipeImportSheet: View {
     let existingHotkeys: Set<String>
+    let existingRecipeIDs: Set<String>
     let installedApps: [AppItem]
-    let onApproveAndPin: (RecipeIR) -> Void
+    let onApproveAndPin: (RecipeIR) -> String?
     @Environment(\.dismiss) private var dismiss
 
     @State private var rawInput: String
@@ -239,11 +241,13 @@ struct AdaptiveRecipeImportSheet: View {
     init(
         initialText: String = "",
         existingHotkeys: Set<String>,
+        existingRecipeIDs: Set<String> = [],
         installedApps: [AppItem],
-        onApproveAndPin: @escaping (RecipeIR) -> Void
+        onApproveAndPin: @escaping (RecipeIR) -> String?
     ) {
         _rawInput = State(initialValue: initialText)
         self.existingHotkeys = existingHotkeys
+        self.existingRecipeIDs = existingRecipeIDs
         self.installedApps = installedApps
         self.onApproveAndPin = onApproveAndPin
     }
@@ -255,7 +259,18 @@ struct AdaptiveRecipeImportSheet: View {
                     .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
                 Spacer()
                 Button("Paste Clipboard") {
-                    if let str = NSPasteboard.general.string(forType: .string) {
+                    let pb = NSPasteboard.general
+                    let types = (pb.types ?? []).map(\.rawValue)
+                    let front = NSWorkspace.shared.frontmostApplication
+                    if ClipboardPrivacyFilter.shouldBlock(
+                        pasteboardTypes: types,
+                        frontmostBundleID: front?.bundleIdentifier,
+                        frontmostAppName: front?.localizedName
+                    ) {
+                        parseError = "Clipboard is concealed/protected and cannot be pasted."
+                        return
+                    }
+                    if let str = pb.string(forType: .string) {
                         rawInput = str
                         recomputeDiff()
                     }
@@ -332,8 +347,11 @@ struct AdaptiveRecipeImportSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Approve & Pin SHA-256") {
                     guard let diff else { return }
-                    onApproveAndPin(diff.adaptedRecipe.pinningApproval())
-                    dismiss()
+                    if let err = onApproveAndPin(diff.adaptedRecipe.pinningApproval()) {
+                        parseError = err
+                    } else {
+                        dismiss()
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
@@ -361,7 +379,8 @@ struct AdaptiveRecipeImportSheet: View {
             diff = try RecipePortability.adaptForThisMac(
                 trimmed,
                 existingHotkeys: existingHotkeys,
-                installedApps: installedApps
+                installedApps: installedApps,
+                existingRecipeIDs: existingRecipeIDs
             )
             parseError = nil
         } catch {

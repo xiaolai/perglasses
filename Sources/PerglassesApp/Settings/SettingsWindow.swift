@@ -512,8 +512,11 @@ private struct LauncherSettings: View {
                             panel.canChooseFiles = false
                             panel.allowsMultipleSelection = false
                             if panel.runModal() == .OK, let url = panel.url {
-                                state.app.setLauncherSyncDirectory(url)
-                                Task { await state.refresh() }
+                                if let err = state.app.setLauncherSyncDirectory(url) {
+                                    state.importSummary = err
+                                } else {
+                                    Task { await state.refresh() }
+                                }
                             }
                         }
                     }
@@ -596,6 +599,7 @@ private struct LauncherSettings: View {
         .sheet(isPresented: $showingNewAction) {
             ActionEditorSheet(
                 existing: nil,
+                onValidateHotkey: { state.app.hotkeyConflictMessage(for: $0) },
                 onListening: { state.app.hotkeyRecording($0) },
                 onSave: { saveAction($0) }
             )
@@ -603,6 +607,7 @@ private struct LauncherSettings: View {
         .sheet(item: $editingAction) { item in
             ActionEditorSheet(
                 existing: item,
+                onValidateHotkey: { state.app.hotkeyConflictMessage(for: $0) },
                 onListening: { state.app.hotkeyRecording($0) },
                 onSave: { saveAction($0) }
             )
@@ -616,16 +621,24 @@ private struct LauncherSettings: View {
         return parts.joined(separator: " · ")
     }
 
-    private func saveAction(_ item: LauncherAction) {
+    @discardableResult
+    private func saveAction(_ item: LauncherAction) -> String? {
         var list = state.app.launcher.dataStore.actions
         if let idx = list.firstIndex(where: { $0.id == item.id }) {
             list[idx] = item
         } else {
             list.append(item)
         }
-        try? state.app.launcher.dataStore.saveActions(list)
-        state.actions = list
-        state.app.reloadDynamicHotkeys()
+        do {
+            try state.app.launcher.dataStore.saveActions(list)
+            state.actions = state.app.launcher.dataStore.actions
+            state.app.reloadDynamicHotkeys()
+            return nil
+        } catch {
+            let msg = "Could not save actions: \(error.localizedDescription)"
+            state.importSummary = msg
+            return msg
+        }
     }
 
     private func toggleAction(_ item: LauncherAction, enabled: Bool) {
@@ -640,14 +653,18 @@ private struct LauncherSettings: View {
             target: item.target,
             autoPaste: item.autoPaste
         )
-        saveAction(updated)
+        _ = saveAction(updated)
     }
 
     private func deleteAction(_ item: LauncherAction) {
         let list = state.app.launcher.dataStore.actions.filter { $0.id != item.id }
-        try? state.app.launcher.dataStore.saveActions(list)
-        state.actions = list
-        state.app.reloadDynamicHotkeys()
+        do {
+            try state.app.launcher.dataStore.saveActions(list)
+            state.actions = state.app.launcher.dataStore.actions
+            state.app.reloadDynamicHotkeys()
+        } catch {
+            state.importSummary = "Could not delete action: \(error.localizedDescription)"
+        }
     }
 
     private func importAlfredWorkflows() {
@@ -659,10 +676,14 @@ private struct LauncherSettings: View {
             let res = AlfredImporter.importWorkflows(from: url)
             let existing = state.app.launcher.dataStore.actions
             let merged = existing + res.actions.filter { imp in !existing.contains(where: { $0.id == imp.id }) }
-            try? state.app.launcher.dataStore.saveActions(merged)
-            state.actions = state.app.launcher.dataStore.actions
-            state.app.reloadDynamicHotkeys()
-            state.importSummary = "Imported \(res.actions.count) workflow action(s); skipped \(res.skippedSecrets) secret-like and \(res.skippedUnsupported) unsupported."
+            do {
+                try state.app.launcher.dataStore.saveActions(merged)
+                state.actions = state.app.launcher.dataStore.actions
+                state.app.reloadDynamicHotkeys()
+                state.importSummary = "Imported \(res.actions.count) workflow action(s); skipped \(res.skippedSecrets) secret-like and \(res.skippedUnsupported) unsupported."
+            } catch {
+                state.importSummary = "Could not save imported workflows: \(error.localizedDescription)"
+            }
         }
     }
 }
@@ -801,6 +822,7 @@ private struct ClipboardSnippetsSettings: View {
         .sheet(isPresented: $showingNewSnippet) {
             SnippetEditorSheet(
                 existing: nil,
+                onValidateHotkey: { state.app.hotkeyConflictMessage(for: $0) },
                 onListening: { state.app.hotkeyRecording($0) },
                 onSave: { saveSnippet($0) }
             )
@@ -808,29 +830,42 @@ private struct ClipboardSnippetsSettings: View {
         .sheet(item: $editingSnippet) { item in
             SnippetEditorSheet(
                 existing: item,
+                onValidateHotkey: { state.app.hotkeyConflictMessage(for: $0, excluding: "snippet:\(item.id)") },
                 onListening: { state.app.hotkeyRecording($0) },
                 onSave: { saveSnippet($0) }
             )
         }
     }
 
-    private func saveSnippet(_ item: SnippetItem) {
+    @discardableResult
+    private func saveSnippet(_ item: SnippetItem) -> String? {
         var list = state.app.launcher.dataStore.snippets
         if let idx = list.firstIndex(where: { $0.id == item.id }) {
             list[idx] = item
         } else {
             list.append(item)
         }
-        try? state.app.launcher.dataStore.saveSnippets(list)
-        state.snippets = list
-        state.app.reloadDynamicHotkeys()
+        do {
+            try state.app.launcher.dataStore.saveSnippets(list)
+            state.snippets = state.app.launcher.dataStore.snippets
+            state.app.reloadDynamicHotkeys()
+            return nil
+        } catch {
+            let msg = "Could not save snippet: \(error.localizedDescription)"
+            state.importSummary = msg
+            return msg
+        }
     }
 
     private func deleteSnippet(_ item: SnippetItem) {
         let list = state.app.launcher.dataStore.snippets.filter { $0.id != item.id }
-        try? state.app.launcher.dataStore.saveSnippets(list)
-        state.snippets = list
-        state.app.reloadDynamicHotkeys()
+        do {
+            try state.app.launcher.dataStore.saveSnippets(list)
+            state.snippets = state.app.launcher.dataStore.snippets
+            state.app.reloadDynamicHotkeys()
+        } catch {
+            state.importSummary = "Could not delete snippet: \(error.localizedDescription)"
+        }
     }
 
     private func importAlfredSnippets() {
@@ -842,10 +877,14 @@ private struct ClipboardSnippetsSettings: View {
             let res = AlfredImporter.importSnippets(from: url)
             let existing = state.app.launcher.dataStore.snippets
             let merged = existing + res.imported.filter { imp in !existing.contains(where: { $0.id == imp.id }) }
-            try? state.app.launcher.dataStore.saveSnippets(merged)
-            state.snippets = merged
-            state.app.reloadDynamicHotkeys()
-            state.importSummary = "Imported \(res.imported.count) snippet(s); skipped \(res.skippedSecrets) secret-like item(s)."
+            do {
+                try state.app.launcher.dataStore.saveSnippets(merged)
+                state.snippets = state.app.launcher.dataStore.snippets
+                state.app.reloadDynamicHotkeys()
+                state.importSummary = "Imported \(res.imported.count) snippet(s); skipped \(res.skippedSecrets) secret-like item(s)."
+            } catch {
+                state.importSummary = "Could not save imported snippets: \(error.localizedDescription)"
+            }
         }
     }
 }
@@ -934,7 +973,9 @@ private struct WindowManagementSettings: View {
                         ShortcutRecorder(
                             combo: state.windowConfig.shortcutSpec(for: action).flatMap(KeyCombo.init),
                             apply: { combo in
-                                if combo.spec == "cmd+space", let conflict = combo.systemConflict { return conflict }
+                                if let conflict = state.app.hotkeyConflictMessage(for: combo, excluding: "window:\(action.rawValue)") {
+                                    return conflict
+                                }
                                 state.app.launcher.windowManager.setShortcut(combo.spec, for: action)
                                 state.app.reloadDynamicHotkeys()
                                 state.windowConfig = state.app.launcher.windowManager.config
@@ -1135,15 +1176,27 @@ private struct SynthesisRecipesSettings: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            if state.synthesisConfig.provider.requiresAPIKey {
+                apiKeyStatus = SynthesisKeychain.loadAPIKey(for: state.synthesisConfig.provider) != nil
+                    ? "API key stored in macOS Keychain" : nil
+            }
+        }
         .sheet(isPresented: $showingImportRecipe) {
             AdaptiveRecipeImportSheet(
                 existingHotkeys: state.app.allAssignedHotkeys(),
+                existingRecipeIDs: Set(state.recipes.map(\.id)),
                 installedApps: state.app.launcher.appCatalog.allApps,
                 onApproveAndPin: { pinned in
-                    try? state.app.launcher.recipeStore.save(pinned)
-                    state.recipes = state.app.launcher.recipeStore.recipes
-                    state.app.reloadDynamicHotkeys()
-                    state.importSummary = "Imported & pinned “\(pinned.name)” (SHA-256 verified)."
+                    do {
+                        try state.app.launcher.recipeStore.save(pinned)
+                        state.recipes = state.app.launcher.recipeStore.recipes
+                        state.app.reloadDynamicHotkeys()
+                        state.importSummary = "Imported & pinned “\(pinned.name)” (SHA-256 verified)."
+                        return nil
+                    } catch {
+                        return "Could not save recipe: \(error.localizedDescription)"
+                    }
                 }
             )
         }

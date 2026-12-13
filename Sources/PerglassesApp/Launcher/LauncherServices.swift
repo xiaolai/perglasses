@@ -42,34 +42,21 @@ enum SpotlightHandoff {
 /// Re-encodes images asynchronously off the main thread into external blobs (`clipboard.noindex/blobs/`).
 final class ClipboardMonitor {
     private let store: ClipboardStore
+    private let provenance: ClipboardProvenanceTracker
     private var timer: Timer?
     private var lastChangeCount: Int
-    private var lastBlockedAppTime: Date = .distantPast
-    private var activateObserver: NSObjectProtocol?
     private let encodeQueue = DispatchQueue(label: "Perglasses.clipboard.encode", qos: .utility)
 
-    init(store: ClipboardStore) {
+    init(store: ClipboardStore, provenance: ClipboardProvenanceTracker) {
         self.store = store
+        self.provenance = provenance
         self.lastChangeCount = NSPasteboard.general.changeCount
     }
 
     func start() {
         guard timer == nil else { return }
         lastChangeCount = NSPasteboard.general.changeCount
-        activateObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didDeactivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            let bundle = app?.bundleIdentifier
-            let name = app?.localizedName
-            MainActor.assumeIsolated {
-                if ClipboardPrivacyFilter.shouldBlock(pasteboardTypes: [], frontmostBundleID: bundle, frontmostAppName: name) {
-                    self?.lastBlockedAppTime = Date()
-                }
-            }
-        }
+        provenance.start()
         timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
@@ -78,10 +65,6 @@ final class ClipboardMonitor {
     func stop() {
         timer?.invalidate()
         timer = nil
-        if let activateObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(activateObserver)
-            self.activateObserver = nil
-        }
     }
 
     /// Call AFTER Perglasses writes to NSPasteboard.general so Perglasses never re-records its own writes.
@@ -95,27 +78,21 @@ final class ClipboardMonitor {
         guard current != lastChangeCount else { return }
         lastChangeCount = current
         guard !store.isPaused else { return }
-        // Guard against rapid app switch out of Claviger/Keychain within the polling window.
-        if Date().timeIntervalSince(lastBlockedAppTime) < 1.0 { return }
 
         let types = (pb.types ?? []).map(\.rawValue)
         let front = NSWorkspace.shared.frontmostApplication
         let bundleID = front?.bundleIdentifier
         let appName = front?.localizedName
 
-        // Strict privacy gate BEFORE reading any payload!
-        if ClipboardPrivacyFilter.shouldBlock(
-            pasteboardTypes: types,
-            frontmostBundleID: bundleID,
-            frontmostAppName: appName
-        ) {
+        // Strict privacy gate BEFORE reading any payload (also records protected generation for cross-app provenance!).
+        if provenance.isCurrentPasteboardProtected() {
             return
         }
 
         // 1. File URLs (store path references only — zero file copying)
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
-            guard pb.changeCount == current else { return }
+            guard pb.changeCount == current, !provenance.isCurrentPasteboardProtected() else { return }
             let paths = urls.map(\.path)
             _ = try? store.recordFileURLs(paths, pasteboardTypes: types, frontmostBundleID: bundleID, frontmostAppName: appName)
             return
@@ -123,7 +100,7 @@ final class ClipboardMonitor {
 
         // 2. Plain text (<= 256 KB)
         if let str = pb.string(forType: .string), !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            guard pb.changeCount == current else { return }
+            guard pb.changeCount == current, !provenance.isCurrentPasteboardProtected() else { return }
             _ = try? store.recordText(str, pasteboardTypes: types, frontmostBundleID: bundleID, frontmostAppName: appName)
             return
         }
@@ -131,7 +108,7 @@ final class ClipboardMonitor {
         // 3. Images (<= 10 MB input, async off-main-thread JPEG re-encode to external blob)
         let rawImageData = pb.data(forType: .png) ?? pb.data(forType: .tiff)
         if let rawImageData, rawImageData.count <= ClipboardStore.maxImageBytes {
-            guard pb.changeCount == current else { return }
+            guard pb.changeCount == current, !provenance.isCurrentPasteboardProtected() else { return }
             let store = self.store
             let expectedGen = store.clearGeneration
             encodeQueue.async {
@@ -179,15 +156,17 @@ final class LauncherServices {
     let frecency: FrecencyStore?
     let clipboard: ClipboardStore?
     let clipboardMonitor: ClipboardMonitor?
-    let autoPaste = AutoPasteService()
+    let provenance = ClipboardProvenanceTracker()
+    let autoPaste: AutoPasteService
     let windowManager: WindowManager
     let gestureIssuer = HumanGestureIssuer()
     let synthesisEngine = SynthesisEngine()
+    let recipeTrustStore: LocalRecipeTrustStore
     private(set) var recipeStore: RecipeStore
     private(set) var recipeExecutor: RecipeExecutor!
     var synthesisConfig: SynthesisConfig
     private(set) var dataStore: LauncherDataStore
-    var onRecipeSearchRequest: ((String) -> Void)?
+    var onRecipeSearchRequest: ((String, String?) -> Void)?
     private var appWatcher: FolderWatcher?
     private var appReloadWork: DispatchWorkItem?
     private let reloadQueue = DispatchQueue(label: "Perglasses.launcher.reload", qos: .utility)
@@ -196,38 +175,44 @@ final class LauncherServices {
         let supportRoot = settings.indexDirectory.deletingLastPathComponent()
         appCatalog = AppCatalog()
         frecency = try? FrecencyStore(directory: settings.indexDirectory)
+        autoPaste = AutoPasteService(provenance: provenance)
         let clipDir = supportRoot.appendingPathComponent("clipboard.noindex", isDirectory: true)
         if let store = try? ClipboardStore(directory: clipDir) {
             store.isPaused = settings.clipboardPaused
             clipboard = store
-            clipboardMonitor = ClipboardMonitor(store: store)
+            clipboardMonitor = ClipboardMonitor(store: store, provenance: provenance)
         } else {
             clipboard = nil
             clipboardMonitor = nil
         }
         dataStore = LauncherDataStore(syncDirectory: settings.launcherSyncDirectory)
         windowManager = WindowManager(syncDirectory: settings.launcherSyncDirectory)
-        recipeStore = RecipeStore(syncDirectory: settings.launcherSyncDirectory)
+        let localTrustDir = supportRoot.appendingPathComponent(".local-trust", isDirectory: true)
+        recipeTrustStore = LocalRecipeTrustStore(fileURL: localTrustDir.appendingPathComponent("recipe-trust.json"))
+        recipeStore = RecipeStore(syncDirectory: settings.launcherSyncDirectory, trustStore: recipeTrustStore)
         synthesisConfig = SynthesisConfig.load(from: AppSettings.defaults)
         let undoURL = supportRoot.appendingPathComponent("recipe-undo.json")
         let undoJournal = RecipeUndoJournal(fileURL: undoURL)
         let bridge = RecipeHostBridge(
             autoPaste: autoPaste,
             clipboardMonitor: clipboardMonitor,
+            provenance: provenance,
             windowManager: windowManager,
             synthesisEngine: synthesisEngine,
             synthesisConfigProvider: { SynthesisConfig.load(from: AppSettings.defaults) },
-            searchTrigger: { [weak self] query in self?.onRecipeSearchRequest?(query) }
+            searchTrigger: { [weak self] query, kind in self?.onRecipeSearchRequest?(query, kind) }
         )
         recipeExecutor = RecipeExecutor(
             issuer: gestureIssuer,
-            contextResolver: LiveContextResolver(),
+            contextResolver: LiveContextResolver(provenance: provenance),
             host: bridge,
-            undoJournal: undoJournal
+            undoJournal: undoJournal,
+            trustStore: recipeTrustStore
         )
     }
 
     func start() {
+        provenance.start()
         clipboardMonitor?.start()
         windowManager.start()
         let watchPaths = ["/Applications", FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
@@ -242,6 +227,7 @@ final class LauncherServices {
 
     func stop() {
         clipboardMonitor?.stop()
+        provenance.stop()
         windowManager.stop()
         appWatcher = nil
     }
@@ -249,7 +235,7 @@ final class LauncherServices {
     func updateSyncDirectory(_ url: URL) {
         dataStore = LauncherDataStore(syncDirectory: url)
         windowManager.updateSyncDirectory(url)
-        recipeStore = RecipeStore(syncDirectory: url)
+        recipeStore = RecipeStore(syncDirectory: url, trustStore: recipeTrustStore)
     }
 
     func updateSynthesisConfig(_ next: SynthesisConfig) {
@@ -412,8 +398,32 @@ final class LauncherServices {
             inputText = ""
         case .query:
             inputText = argument
-        case .clipboard, .selection:
-            inputText = NSPasteboard.general.string(forType: .string) ?? argument
+        case .clipboard:
+            if provenance.isCurrentPasteboardProtected() {
+                feedback("Clipboard is concealed/protected")
+                return
+            }
+            inputText = provenance.readSafeString()?.text ?? argument
+        case .selection:
+            // Prefer live frontmost external app (important for global hotkeys); fall back to captured target only when Perglasses is frontmost.
+            let front = NSWorkspace.shared.frontmostApplication
+            let targetApp: NSRunningApplication?
+            if let front, front.bundleIdentifier != Bundle.main.bundleIdentifier {
+                targetApp = front
+            } else {
+                targetApp = autoPaste.targetApplication
+            }
+            if let pid = targetApp?.processIdentifier,
+               targetApp?.bundleIdentifier != Bundle.main.bundleIdentifier,
+               let selected = LiveSelectionReader.readSelectedText(pid: pid, expectedBundleID: targetApp?.bundleIdentifier),
+               !selected.isEmpty {
+                inputText = selected
+            } else if !argument.isEmpty {
+                inputText = argument
+            } else {
+                feedback("No selected text available")
+                return
+            }
         }
         let resolvedTarget = action.target.replacingOccurrences(of: "{query}", with: inputText)
 
@@ -433,6 +443,10 @@ final class LauncherServices {
             }
         case .openPathOrApp:
             hidePanel?()
+            guard (try? RecipeValidator.validateSafePath(resolvedTarget)) != nil else {
+                feedback("Unsafe path rejected")
+                return
+            }
             let expanded = (resolvedTarget as NSString).expandingTildeInPath
             let url = URL(fileURLWithPath: expanded)
             if expanded.lowercased().hasSuffix(".app") {
@@ -443,28 +457,40 @@ final class LauncherServices {
             feedback("Opened \(url.lastPathComponent)")
         case .openURL:
             hidePanel?()
-            let encoded = inputText.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? inputText
+            var allowed = CharacterSet.urlQueryAllowed
+            allowed.remove(charactersIn: "&+=#?/")
+            let encoded = inputText.addingPercentEncoding(withAllowedCharacters: allowed) ?? inputText
             let raw = action.target.replacingOccurrences(of: "{query}", with: encoded)
             if let url = URL(string: raw),
                let scheme = url.scheme?.lowercased(),
-               scheme == "http" || scheme == "https" {
+               (scheme == "http" || scheme == "https"),
+               let host = url.host, !host.isEmpty {
                 NSWorkspace.shared.open(url)
-                feedback("Opened \(url.host ?? action.title)")
+                feedback("Opened \(host)")
             } else {
                 feedback("Invalid http/https URL in action “\(action.title)”")
             }
         case .runScript:
-            let manifest = ScriptManifestEntry(
-                id: action.id,
-                keyword: action.keyword ?? action.id,
-                title: action.title,
-                argv: ["/bin/zsh", "-lc", resolvedTarget],
-                timeout_ms: 8000
-            )
+            // NEVER interpolate untrusted input into shell source! Pass input strictly via positional $1 + PERGLASSES_QUERY env.
+            if action.target.contains("{query}") && !inputText.isEmpty {
+                feedback("Script uses unsafe {query} interpolation; use \"$1\" or $PERGLASSES_QUERY instead")
+                return
+            }
+            let scriptBody = action.target
             hidePanel?()
-            runHumanScript(ScriptExecutionEntry(manifest: manifest, argument: inputText)) { output in
-                DispatchQueue.main.async {
-                    feedback(output)
+            var env = ProcessInfo.processInfo.environment
+            env["PERGLASSES_QUERY"] = inputText
+            Task {
+                do {
+                    let output = try await RecipeHostBridge.runBoundedProcess(
+                        executablePath: "/bin/zsh",
+                        argv: ["-c", scriptBody, "--", inputText],
+                        environment: env,
+                        timeoutMs: 8000
+                    )
+                    feedback(output.isEmpty ? "Completed \(action.title)" : String(output.prefix(200)))
+                } catch {
+                    feedback("Script failed")
                 }
             }
         case .dictionaryLookup:
@@ -538,62 +564,37 @@ final class LauncherServices {
     }
 
     func runHumanScript(_ entry: ScriptExecutionEntry, completion: @escaping @Sendable (String) -> Void) {
-        let argv = entry.manifest.argv.map { $0.replacingOccurrences(of: "{query}", with: entry.argument) }
-        guard let executable = argv.first, !executable.isEmpty else {
+        guard let executable = entry.manifest.argv.first, !executable.isEmpty else {
             completion("Script has empty argv")
             return
         }
-        let timeoutMs = entry.manifest.timeout_ms
-        DispatchQueue.global(qos: .userInitiated).async {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executable)
-            process.arguments = Array(argv.dropFirst())
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
+        let execBase = (executable as NSString).lastPathComponent
+        let rawArgs = Array(entry.manifest.argv.dropFirst())
+        // NEVER interpolate untrusted query text into a shell interpreter's command string!
+        if RecipeValidator.isBannedExecutableName(execBase),
+           !entry.argument.isEmpty,
+           rawArgs.contains(where: { $0.contains("{query}") }) {
+            completion("Manifest script uses unsafe {query} interpolation with a shell; use $PERGLASSES_QUERY instead")
+            return
+        }
+        let args = RecipeValidator.isBannedExecutableName(execBase)
+            ? rawArgs
+            : rawArgs.map { $0.replacingOccurrences(of: "{query}", with: entry.argument) }
+        var env = ProcessInfo.processInfo.environment
+        env["PERGLASSES_QUERY"] = entry.argument
+        let timeoutMs = max(500, min(entry.manifest.timeout_ms, 30_000))
+        let title = entry.manifest.title
+        Task.detached(priority: .userInitiated) {
             do {
-                try process.run()
+                let output = try await RecipeHostBridge.runBoundedProcess(
+                    executablePath: executable,
+                    argv: args,
+                    environment: env,
+                    timeoutMs: timeoutMs
+                )
+                completion(output.isEmpty ? "Completed \(title)" : String(output.prefix(200)))
             } catch {
                 completion("Script failed: \(error.localizedDescription)")
-                return
-            }
-            // Drain output concurrently so large output never blocks child exit.
-            let capturedLock = OSAllocatedUnfairLock(initialState: Data())
-            let drainGroup = DispatchGroup()
-            drainGroup.enter()
-            DispatchQueue.global(qos: .utility).async {
-                defer { drainGroup.leave() }
-                let handle = pipe.fileHandleForReading
-                while true {
-                    let chunk = handle.availableData
-                    if chunk.isEmpty { break }
-                    capturedLock.withLock { buf in
-                        if buf.count < 8192 {
-                            buf.append(chunk.prefix(8192 - buf.count))
-                        }
-                    }
-                }
-            }
-
-            let exitGroup = DispatchGroup()
-            exitGroup.enter()
-            DispatchQueue.global(qos: .utility).async {
-                process.waitUntilExit()
-                exitGroup.leave()
-            }
-            if exitGroup.wait(timeout: .now() + .milliseconds(timeoutMs)) == .timedOut {
-                process.terminate()
-                completion("Script timed out (\(timeoutMs) ms)")
-                return
-            }
-            drainGroup.wait()
-            let output = capturedLock.withLock { buf in
-                String(data: buf, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            }
-            if process.terminationStatus != 0 {
-                completion(output.isEmpty ? "Script exited with status \(process.terminationStatus)" : String(output.prefix(200)))
-            } else {
-                completion(output.isEmpty ? "Completed \(entry.manifest.title)" : String(output.prefix(200)))
             }
         }
     }

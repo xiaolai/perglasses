@@ -204,32 +204,45 @@ final class HotkeyCenter {
     private var registrations: [String: Registration] = [:]
     private var isSuspended = false
 
-    /// Registers `combo` under `id`. If `id` already exists, swaps atomically (restoring previous on failure).
+    /// Registers `combo` under `id`. Re-binding the same combo updates the callback in-place without
+    /// churning Carbon handles; changing combos explicitly invalidates the old handle before registering the new one.
     @discardableResult
     func register(id: String, combo: KeyCombo, action: @escaping () -> Void) -> Bool {
-        if let existing = registrations[id], existing.combo == combo, existing.handle != nil || isSuspended {
-            registrations[id] = Registration(combo: combo, action: action, handle: existing.handle)
-            if !isSuspended {
-                // Re-bind action closure cleanly
-                registrations[id]?.handle = nil
-                guard let fresh = GlobalHotkey(combo, action: action) else {
-                    registrations[id] = existing
-                    return false
-                }
-                registrations[id] = Registration(combo: combo, action: action, handle: fresh)
+        if let existing = registrations[id], existing.combo == combo {
+            if isSuspended {
+                registrations[id] = Registration(combo: combo, action: action, handle: nil)
+                return true
             }
-            return true
+            if let existingHandle = existing.handle {
+                existingHandle.updateAction(action)
+                registrations[id] = Registration(combo: combo, action: action, handle: existingHandle)
+                return true
+            }
         }
 
         if isSuspended {
+            if ownerID(of: combo, excluding: id) != nil {
+                return false
+            }
             registrations[id] = Registration(combo: combo, action: action, handle: nil)
             return true
         }
 
-        let previous = registrations[id]
-        registrations[id] = nil   // release old handle first so re-binding the same combo succeeds
+        // Reject internal combo collisions before touching Carbon state.
+        if ownerID(of: combo, excluding: id) != nil {
+            return false
+        }
+
+        // Explicitly invalidate and release old Carbon handle BEFORE calling RegisterEventHotKey.
+        let prevCombo = registrations[id]?.combo
+        let prevAction = registrations[id]?.action
+        registrations[id]?.handle?.invalidate()
+        registrations[id] = nil
+
         guard let handle = GlobalHotkey(combo, action: action) else {
-            if let previous { registrations[id] = previous }
+            if let prevCombo, let prevAction, let restored = GlobalHotkey(prevCombo, action: prevAction) {
+                registrations[id] = Registration(combo: prevCombo, action: prevAction, handle: restored)
+            }
             return false
         }
         registrations[id] = Registration(combo: combo, action: action, handle: handle)
@@ -237,11 +250,13 @@ final class HotkeyCenter {
     }
 
     func unregister(id: String) {
+        registrations[id]?.handle?.invalidate()
         registrations.removeValue(forKey: id)
     }
 
     func unregisterAll(withPrefix prefix: String) {
         for key in Array(registrations.keys) where key.hasPrefix(prefix) {
+            registrations[key]?.handle?.invalidate()
             registrations.removeValue(forKey: key)
         }
     }
@@ -278,18 +293,33 @@ final class HotkeyCenter {
         guard !isSuspended else { return }
         isSuspended = true
         for id in Array(registrations.keys) {
+            registrations[id]?.handle?.invalidate()
             registrations[id]?.handle = nil
         }
     }
 
-    func resume() {
-        guard isSuspended else { return }
+    @discardableResult
+    func resume() -> [String] {
+        guard isSuspended else { return [] }
         isSuspended = false
-        for id in Array(registrations.keys) {
-            guard let reg = registrations[id] else { continue }
-            let handle = GlobalHotkey(reg.combo, action: reg.action)
-            registrations[id] = Registration(combo: reg.combo, action: reg.action, handle: handle)
+        // Deterministic priority order: core app hotkeys first, then control, then sorted dynamic IDs.
+        let orderedIDs = registrations.keys.sorted { a, b in
+            let pa = a.hasPrefix("app.") ? 0 : (a.hasPrefix("control.") ? 1 : 2)
+            let pb = b.hasPrefix("app.") ? 0 : (b.hasPrefix("control.") ? 1 : 2)
+            if pa != pb { return pa < pb }
+            return a < b
         }
+        var failed: [String] = []
+        for id in orderedIDs {
+            guard let reg = registrations[id] else { continue }
+            if let handle = GlobalHotkey(reg.combo, action: reg.action) {
+                registrations[id] = Registration(combo: reg.combo, action: reg.action, handle: handle)
+            } else {
+                registrations[id] = Registration(combo: reg.combo, action: reg.action, handle: nil)
+                failed.append(id)
+            }
+        }
+        return failed
     }
 }
 
@@ -298,7 +328,7 @@ final class GlobalHotkey {
     private static var nextID: UInt32 = 1
     let combo: KeyCombo
     fileprivate let hotkeyID: UInt32
-    private let action: () -> Void
+    private var action: () -> Void
     nonisolated(unsafe) private var hotKey: EventHotKeyRef?   // touched only on the main thread and in deinit
     nonisolated(unsafe) private var handler: EventHandlerRef?
 
@@ -323,6 +353,17 @@ final class GlobalHotkey {
             handler = nil   // deinit runs too, and must not remove it a second time
             return nil
         }
+    }
+
+    func updateAction(_ next: @escaping () -> Void) {
+        action = next
+    }
+
+    func invalidate() {
+        if let hotKey { UnregisterEventHotKey(hotKey) }
+        if let handler { RemoveEventHandler(handler) }
+        hotKey = nil
+        handler = nil
     }
 
     deinit {

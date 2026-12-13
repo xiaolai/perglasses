@@ -785,7 +785,7 @@
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Recipe dry-run and undo run in the Spotlight panel." },
         "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "HumanGestureToken and undo journal are enforced automatically." },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only desktop execution engine." },
-        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "T3 interactive steps gate through ControlClient without exposing RecipeExecutor to XPC." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Current RecipeIR supports T0–T2 steps only; T3 broker-backed recipe steps are not yet exposed as a RecipeStep primitive and RecipeExecutor is never exposed to XPC." },
         "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Human-only Reflex/Recipe engine is intentionally isolated at compile time and runtime from MCPServer." },
         "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop passage retrieval." },
         "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Persists recipe-undo.json with 0600 permissions." }

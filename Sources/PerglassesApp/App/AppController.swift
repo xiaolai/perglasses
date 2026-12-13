@@ -96,6 +96,13 @@ final class AppController {
                 ? "clipboard hotkey \(clipCombo.display) is taken by another app"
                 : "clipboard hotkey \(clipCombo.display)")
         }
+        launcher.onRecipeSearchRequest = { [weak self] query, kindRaw in
+            guard let self else { return }
+            let resolvedKind = kindRaw.flatMap { raw in
+                ResultGroupKind.allCases.first { $0.rawValue.caseInsensitiveCompare(raw) == .orderedSame }
+            }
+            self.showSearchWindow(query: query, kind: resolvedKind)
+        }
         reloadDynamicHotkeys()
         launcher.start()
         control.start()
@@ -349,7 +356,12 @@ final class AppController {
             guard let spec = recipe.hotkey, let combo = KeyCombo(spec) else { continue }
             recipeBindings.append((id: recipe.id, combo: combo, action: { [weak self] in
                 guard let self else { return }
-                let ctx = ContextPacket.captureLive()
+                let ctx = ContextPacket.captureLive(provenance: self.launcher.provenance)
+                // T2 recipes (AI verbs / CLI tools) ALWAYS require per-run dry-run confirmation bound to resolved inputs.
+                if recipe.computedTier() >= .t2DestructiveOrExternal {
+                    self.panel.presentRecipeConfirmation(recipe, context: ctx)
+                    return
+                }
                 let token = self.launcher.gestureIssuer.issue(forRecipeID: recipe.id)
                 Task {
                     do {
@@ -358,14 +370,23 @@ final class AppController {
                             context: ctx,
                             token: token
                         )
-                        log("recipe \(recipe.name): \(report.summary)")
+                        log("recipe \(recipe.id): completed \(report.stepsExecuted) step(s)")
                     } catch {
-                        log("recipe \(recipe.name) failed: \(error.localizedDescription)")
+                        log("recipe \(recipe.id): execution failed")
                     }
                 }
             }))
         }
         _ = hotkeys.replaceAll(prefix: "recipe:", bindings: recipeBindings)
+    }
+
+    /// Validates whether `combo` conflicts with a macOS system shortcut or an existing Perglasses hotkey before saving.
+    func hotkeyConflictMessage(for combo: KeyCombo, excluding excludedID: String? = nil) -> String? {
+        if combo.spec == "cmd+space", let conflict = combo.systemConflict { return conflict }
+        if let owner = hotkeys.ownerID(of: combo, excluding: excludedID) {
+            return "\(combo.display) is already assigned to \(owner)"
+        }
+        return nil
     }
 
     func allAssignedHotkeys() -> Set<String> {
@@ -407,17 +428,29 @@ final class AppController {
         launcher.setClipboardPaused(paused)
     }
 
-    func setLauncherSyncDirectory(_ url: URL) {
+    @discardableResult
+    func setLauncherSyncDirectory(_ url: URL) -> String? {
         let resolved = AppSettings.folderURL(url.path)
+        if launcher.recipeTrustStore.overlaps(directory: resolved) {
+            return "Sync folder cannot overlap Perglasses' local trust directory."
+        }
         AppSettings.save(launcherSyncDirectory: resolved)
         model.settings.launcherSyncDirectory = resolved
         launcher.updateSyncDirectory(resolved)
         reloadDynamicHotkeys()
+        return nil
     }
 
     /// The shortcut recorder is listening (the hotkey steps aside so pressing it reaches the recorder).
     func hotkeyRecording(_ on: Bool) {
-        if on { hotkeys.suspend() } else { hotkeys.resume() }
+        if on {
+            hotkeys.suspend()
+        } else {
+            let failed = hotkeys.resume()
+            if !failed.isEmpty {
+                log("hotkeys: \(failed.count) shortcut(s) could not be re-registered on resume")
+            }
+        }
     }
 
     // MARK: Login item

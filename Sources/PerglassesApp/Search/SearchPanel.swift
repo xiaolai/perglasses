@@ -145,6 +145,8 @@ final class SearchPanelController {
         }
     }
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var synthesisGeneration = 0
+    @ObservationIgnored private var presentationID: UInt64 = 0
     @ObservationIgnored private var resultsGeneration = 0
     @ObservationIgnored private var finalGeneration = -1
     @ObservationIgnored private var ftsTask: Task<Void, Never>?
@@ -297,8 +299,9 @@ final class SearchPanelController {
     func show() {
         let started = Date()
         shownAt = started
+        presentationID &+= 1
         launcher.autoPaste.captureFrontmostApplication()
-        capturedContext = ContextPacket.captureLive()
+        capturedContext = ContextPacket.captureLive(provenance: launcher.provenance)
         // Phase 0 invariant: NEVER call engine.prewarm() here — keep hotkey open <15 ms and idle RSS <80 MB!
         let window = self.window ?? makeWindow()
         placeWindow(window)
@@ -469,6 +472,9 @@ final class SearchPanelController {
     func enterSynthesisMode(intent rawIntent: String? = nil) {
         let text = (rawIntent ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleaned = text.hasPrefix("? ") ? String(text.dropFirst(2)).trimmingCharacters(in: .whitespaces) : text
+        synthesisTask?.cancel()
+        synthesisGeneration += 1
+        isSynthesizing = false
         mode = .synthesis
         showingPromoteStrip = false
         synthesisResult = nil
@@ -478,8 +484,45 @@ final class SearchPanelController {
         synthesizeIntent(cleaned)
     }
 
+    /// Presents a T2 or unapproved recipe in the Dry-Run confirmation card before per-run execution.
+    func presentRecipeConfirmation(_ recipe: RecipeIR, context: ContextPacket) {
+        synthesisTask?.cancel()
+        synthesisGeneration += 1
+        let myGen = synthesisGeneration
+        capturedContext = context
+        mode = .synthesis
+        showingPromoteStrip = false
+        synthesisResult = nil
+        isSynthesizing = true
+        phase = .instant
+        if !isVisible { show() }
+        capturedContext = context
+        resizeWindow()
+        synthesisTask = Task {
+            let plan = await launcher.recipeExecutor.dryRun(recipe: recipe, context: context)
+            guard !Task.isCancelled, myGen == synthesisGeneration else { return }
+            self.synthesisResult = SynthesisResult(
+                intent: recipe.name,
+                recipe: recipe,
+                dryRunPlan: plan,
+                source: .offlineCompiler,
+                note: recipe.isApproved
+                    ? "Tier-2 confirmation required — review steps & press ↩ to run"
+                    : "Modified or unapproved — confirm before running"
+            )
+            self.isSynthesizing = false
+            self.resizeWindow()
+            self.onFinalResults?()
+        }
+    }
+
     func synthesizeIntent(_ intent: String) {
         synthesisTask?.cancel()
+        synthesisGeneration += 1
+        let myGen = synthesisGeneration
+        // Clear any stale prior synthesis result immediately so pressing Return never runs an older recipe!
+        synthesisResult = nil
+        showingPromoteStrip = false
         isSynthesizing = true
         let ctx = capturedContext
         let cfg = launcher.synthesisConfig
@@ -487,7 +530,7 @@ final class SearchPanelController {
         let exec = launcher.recipeExecutor!
         synthesisTask = Task {
             let result = await engine.synthesize(intent: intent, context: ctx, config: cfg, executor: exec)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, myGen == synthesisGeneration else { return }
             self.synthesisResult = result
             self.isSynthesizing = false
             self.onFinalResults?()
@@ -495,10 +538,11 @@ final class SearchPanelController {
     }
 
     func runSynthesizedRecipeOnce() {
-        guard let result = synthesisResult else { return }
+        guard !isSynthesizing, let result = synthesisResult else { return }
         let recipe = result.recipe
         let ctx = capturedContext
-        let token = launcher.gestureIssuer.issue(forRecipeID: recipe.id)
+        let confirmedT2 = recipe.computedTier() >= .t2DestructiveOrExternal
+        let token = launcher.gestureIssuer.issue(forRecipeID: recipe.id, confirmedT2: confirmedT2)
         hide()
         Task {
             do {
@@ -508,28 +552,37 @@ final class SearchPanelController {
                     token: token,
                     allowUnapprovedOnce: true
                 )
-                log("synthesis run-once: \(report.summary)")
+                log("synthesis run-once \(recipe.id): completed \(report.stepsExecuted) step(s)")
             } catch {
-                log("synthesis run-once failed: \(error.localizedDescription)")
+                log("synthesis run-once \(recipe.id): failed")
             }
         }
     }
 
     func beginPromoteSynthesizedRecipe() {
-        guard let result = synthesisResult else { return }
+        guard !isSynthesizing, let result = synthesisResult else { return }
         promoteName = result.recipe.name
         promoteKeyword = result.recipe.keyword ?? ""
         promoteHotkeySpec = result.recipe.hotkey
         showingPromoteStrip = true
     }
 
+    func validatePromoteHotkey(_ combo: KeyCombo) -> String? {
+        app.hotkeyConflictMessage(for: combo)
+    }
+
     func commitPromoteSynthesizedRecipe() {
-        guard let result = synthesisResult else { return }
+        guard !isSynthesizing, let result = synthesisResult else { return }
         var recipe = result.recipe
         let trimmedName = promoteName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedName.isEmpty { recipe.name = trimmedName }
         let trimmedKW = promoteKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
         recipe.keyword = trimmedKW.isEmpty ? nil : trimmedKW
+        if let hkSpec = promoteHotkeySpec, let combo = KeyCombo(hkSpec),
+           let conflict = app.hotkeyConflictMessage(for: combo, excluding: "recipe:\(recipe.id)") {
+            flash(conflict)
+            return
+        }
         recipe.hotkey = promoteHotkeySpec
         let pinned = recipe.pinningApproval()
         do {
@@ -755,8 +808,22 @@ final class SearchPanelController {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, !self.isPreviewing else { return }
-                    if Date().timeIntervalSince(self.shownAt) >= 0.25 {
+                    let elapsed = Date().timeIntervalSince(self.shownAt)
+                    if elapsed >= 0.25 {
                         self.hide()
+                    } else {
+                        // Recheck the same presentation after the 250ms first-show focus grace period
+                        // so an early focus loss to another app cannot leave the nonactivating panel stuck open.
+                        let capturedID = self.presentationID
+                        let delay = max(0.05, 0.26 - elapsed)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                            guard let self,
+                                  self.presentationID == capturedID,
+                                  self.isVisible,
+                                  !self.isPreviewing,
+                                  self.window?.isKeyWindow == false else { return }
+                            self.hide()
+                        }
                     }
                 }
             }
@@ -894,17 +961,17 @@ final class SearchPanelController {
                 hide()
             }
             return true
-        case 0 where modifiers == .command:  // ⌘A Select All inside non-activating panel search field
-            field?.currentEditor()?.selectAll(nil)
+        case 0 where modifiers == .command:  // ⌘A Select All inside focused editor
+            activeTextEditor()?.selectAll(nil)
             return true
-        case 9 where modifiers == .command:  // ⌘V Paste inside non-activating panel search field
-            field?.currentEditor()?.paste(nil)
+        case 9 where modifiers == .command:  // ⌘V Paste inside focused editor
+            activeTextEditor()?.paste(nil)
             return true
-        case 7 where modifiers == .command:  // ⌘X Cut inside non-activating panel search field
-            field?.currentEditor()?.cut(nil)
+        case 7 where modifiers == .command:  // ⌘X Cut inside focused editor
+            activeTextEditor()?.cut(nil)
             return true
-        case 6 where modifiers == .command:  // ⌘Z Undo inside non-activating panel search field
-            field?.currentEditor()?.undoManager?.undo()
+        case 6 where modifiers == .command:  // ⌘Z Undo inside focused editor
+            activeTextEditor()?.undoManager?.undo()
             return true
         case 46 where modifiers == .command && mode == .clipboard:  // ⌘M fastAppend merge
             mergeLatestClipboard()
@@ -951,9 +1018,10 @@ final class SearchPanelController {
             openInWindow()
             return true
         case 8 where modifiers == .command:
-            let textSelected = (field?.currentEditor()?.selectedRange.length ?? 0) > 0
-            if textSelected, !navigated {
-                field?.currentEditor()?.copy(nil)
+            let editor = activeTextEditor()
+            let textSelected = (editor?.selectedRange.length ?? 0) > 0
+            if textSelected, !navigated || editor !== field?.currentEditor() {
+                editor?.copy(nil)
                 return true
             }
             copySelected()
@@ -961,6 +1029,12 @@ final class SearchPanelController {
         default:
             return false
         }
+    }
+
+    private func activeTextEditor() -> NSText? {
+        if let text = window?.firstResponder as? NSText { return text }
+        if let tf = window?.firstResponder as? NSTextField, let editor = tf.currentEditor() { return editor }
+        return field?.currentEditor()
     }
 
     private func isNonSearchInteractiveFocus(_ responder: NSResponder) -> Bool {
@@ -1028,20 +1102,8 @@ final class SearchPanelController {
             launcher.frecency?.recordUse(of: "snip:\(item.id)")
             pasteSnippet(item)
         case let .recipe(recipe):
-            if !recipe.isApproved {
-                mode = .synthesis
-                let ctx = capturedContext
-                Task {
-                    let plan = await launcher.recipeExecutor.dryRun(recipe: recipe, context: ctx)
-                    synthesisResult = SynthesisResult(
-                        intent: recipe.name,
-                        recipe: recipe,
-                        dryRunPlan: plan,
-                        source: .offlineCompiler,
-                        note: "Modified or unapproved — confirm before running"
-                    )
-                    resizeWindow()
-                }
+            if !recipe.isApproved || recipe.computedTier() >= .t2DestructiveOrExternal {
+                presentRecipeConfirmation(recipe, context: capturedContext)
                 return
             }
             let ctx = capturedContext
@@ -1050,9 +1112,9 @@ final class SearchPanelController {
             Task {
                 do {
                     let report = try await launcher.recipeExecutor.execute(recipe: recipe, context: ctx, token: token)
-                    log("recipe \(recipe.name): \(report.summary)")
+                    log("recipe \(recipe.id): completed \(report.stepsExecuted) step(s)")
                 } catch {
-                    log("recipe \(recipe.name) failed: \(error.localizedDescription)")
+                    log("recipe \(recipe.id): execution failed")
                 }
             }
         case let .symbol(item):

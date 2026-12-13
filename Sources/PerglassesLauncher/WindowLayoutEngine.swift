@@ -419,9 +419,22 @@ public struct WindowShortcutsConfig: Codable, Equatable, Sendable {
         ignoredBundleIDs: [String] = []
     ) {
         self.shortcuts = shortcuts
-        self.windowGap = max(0, min(windowGap, 48))
+        self.windowGap = windowGap.isFinite ? max(0, min(windowGap, 48)) : 0
         self.cycleOnRepeat = cycleOnRepeat
         self.ignoredBundleIDs = ignoredBundleIDs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case shortcuts, windowGap, cycleOnRepeat, ignoredBundleIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        shortcuts = (try c.decodeIfPresent([String: String].self, forKey: .shortcuts)) ?? Self.defaultShortcuts
+        let rawGap = (try c.decodeIfPresent(Double.self, forKey: .windowGap)) ?? 0
+        windowGap = rawGap.isFinite ? max(0, min(rawGap, 48)) : 0
+        cycleOnRepeat = (try c.decodeIfPresent(Bool.self, forKey: .cycleOnRepeat)) ?? true
+        ignoredBundleIDs = (try c.decodeIfPresent([String].self, forKey: .ignoredBundleIDs)) ?? []
     }
 
     public static var defaultShortcuts: [String: String] {
@@ -510,6 +523,9 @@ public nonisolated enum RectangleDefaultsImporter {
                           let modFlags = entry["modifierFlags"] as? Int,
                           let spec = AlfredImporter.keySpec(keyCode: keyCode, cocoaModifiers: modFlags) {
                     result[action.rawValue] = spec
+                } else {
+                    // Unsupported custom binding in Rectangle: do NOT silently fall back to a different default chord.
+                    result.removeValue(forKey: action.rawValue)
                 }
             }
         }

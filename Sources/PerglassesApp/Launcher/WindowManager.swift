@@ -7,19 +7,31 @@ import SwiftUI
 /// Executes `WindowLayoutEngine` geometry via `AXUIElement`, reusing Perglasses' single Accessibility permission.
 final class WindowManager {
     static let dragSnapDefaultsKey = "windowDragSnapEnabled"
+    private static let maxTrackedWindows = 64
+    private static let maxRestoreDepthPerWindow = 10
+
+    struct PerformOutcome {
+        let succeeded: Bool
+        let message: String
+        let windowKey: String?
+        let previousQuartzFrame: CGRect?
+        let appliedQuartzFrame: CGRect?
+    }
 
     private(set) var syncDirectory: URL
     private(set) var config: WindowShortcutsConfig
     private var restoreStacks: [String: [CGRect]] = [:]
+    private var restoreKeyOrder: [String] = []
 
     // Opt-in drag-to-edge snap monitors & overlay
-    private var dragMonitor: Any?
-    private var mouseUpMonitor: Any?
+    nonisolated(unsafe) private var dragMonitor: Any?
+    nonisolated(unsafe) private var mouseUpMonitor: Any?
     private var pendingDragAction: WindowAction?
     private var pendingDragScreen: WindowScreen?
     private var dragStartWindowFrame: CGRect?
     private var dragStartPID: pid_t?
     private var overlayPanel: NSPanel?
+    private var overlayHost: NSHostingView<SnapZonePreviewOverlay>?
 
     var isAccessibilityTrusted: Bool {
         AXIsProcessTrusted()
@@ -38,13 +50,21 @@ final class WindowManager {
         self.config = WindowShortcutsConfig.load(from: syncDirectory)
     }
 
+    deinit {
+        if let dragMonitor { NSEvent.removeMonitor(dragMonitor) }
+        if let mouseUpMonitor { NSEvent.removeMonitor(mouseUpMonitor) }
+    }
+
     func start() {
         updateDragMonitors()
     }
 
     func stop() {
         removeDragMonitors()
-        hideOverlay()
+        resetDragState()
+        overlayPanel?.orderOut(nil)
+        overlayPanel = nil
+        overlayHost = nil
     }
 
     func updateSyncDirectory(_ dir: URL) {
@@ -65,7 +85,7 @@ final class WindowManager {
 
     func setWindowGap(_ gap: Double) {
         var next = config
-        next.windowGap = max(0, min(gap, 48))
+        next.windowGap = gap.isFinite ? max(0, min(gap, 48)) : 0
         updateConfig(next)
     }
 
@@ -113,44 +133,97 @@ final class WindowManager {
     /// Executes `action` on the currently frontmost external application's focused window.
     /// Returns a concise status message for HUD/toast feedback.
     @discardableResult
-    func perform(_ action: WindowAction, targetApp: NSRunningApplication? = nil) -> String {
+    func perform(
+        _ action: WindowAction,
+        targetApp: NSRunningApplication? = nil,
+        preferredScreen: WindowScreen? = nil
+    ) -> String {
+        performWithRecord(action, targetApp: targetApp, preferredScreen: preferredScreen).message
+    }
+
+    func performWithRecord(
+        _ action: WindowAction,
+        targetApp: NSRunningApplication? = nil,
+        preferredScreen: WindowScreen? = nil
+    ) -> PerformOutcome {
         guard isAccessibilityTrusted else {
-            return "Enable Accessibility in System Settings to tile windows"
+            return PerformOutcome(
+                succeeded: false,
+                message: "Enable Accessibility in System Settings to tile windows",
+                windowKey: nil,
+                previousQuartzFrame: nil,
+                appliedQuartzFrame: nil
+            )
         }
         guard let app = resolvedTargetApplication(preferred: targetApp) else {
-            return "No active window to resize"
+            return PerformOutcome(succeeded: false, message: "No active window to resize", windowKey: nil, previousQuartzFrame: nil, appliedQuartzFrame: nil)
         }
         if let bundleID = app.bundleIdentifier,
            config.ignoredBundleIDs.contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame }) {
-            return "\(app.localizedName ?? bundleID) is in the Window Manager ignore list"
+            return PerformOutcome(
+                succeeded: false,
+                message: "\(app.localizedName ?? bundleID) is in the Window Manager ignore list",
+                windowKey: nil,
+                previousQuartzFrame: nil,
+                appliedQuartzFrame: nil
+            )
         }
 
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
         guard let windowElement = focusedWindow(of: appElement) else {
-            return "No resizable window in \(app.localizedName ?? "frontmost app")"
+            return PerformOutcome(
+                succeeded: false,
+                message: "No resizable window in \(app.localizedName ?? "frontmost app")",
+                windowKey: nil,
+                previousQuartzFrame: nil,
+                appliedQuartzFrame: nil
+            )
         }
         guard let currentQuartz = frame(of: windowElement) else {
-            return "Cannot read window frame"
+            return PerformOutcome(succeeded: false, message: "Cannot read window frame", windowKey: nil, previousQuartzFrame: nil, appliedQuartzFrame: nil)
         }
 
         let screens = currentWindowScreens()
-        guard let primaryHeight = screens.first?.fullFrame.height else {
-            return "No active display"
+        guard let primaryHeight = primaryScreenHeight(from: screens) else {
+            return PerformOutcome(succeeded: false, message: "No active display", windowKey: nil, previousQuartzFrame: nil, appliedQuartzFrame: nil)
         }
         let currentAppKit = WindowLayoutEngine.quartzToAppKit(currentQuartz, primaryScreenHeight: primaryHeight)
-        guard let screen = WindowLayoutEngine.screen(containing: currentAppKit, in: screens) else {
-            return "No display found for window"
+        let targetScreen: WindowScreen?
+        if let preferredScreen, let matched = screens.first(where: { $0.id == preferredScreen.id }) {
+            targetScreen = matched
+        } else {
+            targetScreen = WindowLayoutEngine.screen(containing: currentAppKit, in: screens)
+        }
+        guard let screen = targetScreen else {
+            return PerformOutcome(succeeded: false, message: "No display found for window", windowKey: nil, previousQuartzFrame: nil, appliedQuartzFrame: nil)
         }
 
-        let windowKey = restoreKey(pid: app.processIdentifier, window: windowElement)
+        let windowKey = restoreKey(pid: app.processIdentifier, window: windowElement, quartzFrame: currentQuartz)
 
         if action == .restore {
-            guard var stack = restoreStacks[windowKey], let previousQuartz = stack.popLast() else {
-                return "No previous frame to restore"
+            guard let stack = restoreStacks[windowKey], let previousQuartz = stack.last else {
+                return PerformOutcome(succeeded: false, message: "No previous frame to restore", windowKey: windowKey, previousQuartzFrame: nil, appliedQuartzFrame: nil)
             }
-            restoreStacks[windowKey] = stack.isEmpty ? nil : stack
-            applyFrame(previousQuartz, to: windowElement, appElement: appElement)
-            return "Restored window"
+            guard applyFrame(previousQuartz, to: windowElement, appElement: appElement) else {
+                // Preserve restore history when AX write fails!
+                return PerformOutcome(succeeded: false, message: "Could not restore window frame", windowKey: windowKey, previousQuartzFrame: nil, appliedQuartzFrame: nil)
+            }
+            var updated = stack
+            _ = updated.popLast()
+            if updated.isEmpty {
+                restoreStacks.removeValue(forKey: windowKey)
+                restoreKeyOrder.removeAll { $0 == windowKey }
+            } else {
+                restoreStacks[windowKey] = updated
+            }
+            let actual = frame(of: windowElement) ?? previousQuartz
+            return PerformOutcome(
+                succeeded: true,
+                message: "Restored window",
+                windowKey: windowKey,
+                previousQuartzFrame: currentQuartz,
+                appliedQuartzFrame: actual
+            )
         }
 
         guard let targetQuartz = WindowLayoutEngine.targetQuartzFrame(
@@ -162,21 +235,73 @@ final class WindowManager {
             gap: CGFloat(config.windowGap),
             cycleOnRepeat: config.cycleOnRepeat
         ) else {
-            return action == .nextDisplay || action == .previousDisplay
-                ? "Only one display connected"
-                : "Cannot compute target frame"
+            return PerformOutcome(
+                succeeded: false,
+                message: action == .nextDisplay || action == .previousDisplay
+                    ? "Only one display connected"
+                    : "Cannot compute target frame",
+                windowKey: windowKey,
+                previousQuartzFrame: nil,
+                appliedQuartzFrame: nil
+            )
         }
 
-        // Push current frame onto per-window restore stack (cap depth at 10)
-        var stack = restoreStacks[windowKey] ?? []
-        if stack.last != currentQuartz {
-            stack.append(currentQuartz)
-            if stack.count > 10 { stack.removeFirst() }
-            restoreStacks[windowKey] = stack
+        guard applyFrame(targetQuartz, to: windowElement, appElement: appElement) else {
+            return PerformOutcome(
+                succeeded: false,
+                message: "Window cannot be resized or moved",
+                windowKey: windowKey,
+                previousQuartzFrame: nil,
+                appliedQuartzFrame: nil
+            )
         }
 
-        applyFrame(targetQuartz, to: windowElement, appElement: appElement)
-        return action.title
+        recordRestoreFrame(currentQuartz, for: windowKey)
+        let actual = frame(of: windowElement) ?? targetQuartz
+        return PerformOutcome(
+            succeeded: true,
+            message: action.title,
+            windowKey: windowKey,
+            previousQuartzFrame: currentQuartz,
+            appliedQuartzFrame: actual
+        )
+    }
+
+    /// Restores a specific window recorded by `RecipeExecutor` ONLY if the matching PID/window is still alive
+    /// and its current frame still matches `expectedCurrentFrame` (preventing undoing an unrelated focused window).
+    func restoreSpecificWindow(
+        windowKey: String,
+        previousQuartzFrame: CGRect,
+        expectedCurrentFrame: CGRect?
+    ) -> Bool {
+        guard isAccessibilityTrusted else { return false }
+        let parts = windowKey.split(separator: ":", maxSplits: 2)
+        guard let pidRaw = parts.first, let pid = pid_t(pidRaw),
+              let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
+            return false
+        }
+        let appElement = AXUIElementCreateApplication(pid)
+        var windowsRef: CFTypeRef?
+        let candidateWindows: [AXUIElement]
+        if AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+           let list = windowsRef as? [AXUIElement], !list.isEmpty {
+            candidateWindows = list
+        } else if let focused = focusedWindow(of: appElement) {
+            candidateWindows = [focused]
+        } else {
+            return false
+        }
+
+        for win in candidateWindows {
+            guard let liveFrame = frame(of: win) else { continue }
+            let liveKey = restoreKey(pid: pid, window: win, quartzFrame: liveFrame)
+            let keyMatches = (liveKey == windowKey)
+            let frameMatches = expectedCurrentFrame.map { framesClose(liveFrame, $0, tol: 12.0) } ?? true
+            if keyMatches && frameMatches {
+                return applyFrame(previousQuartzFrame, to: win, appElement: appElement)
+            }
+        }
+        return false
     }
 
     // MARK: - AX Helpers (with Chromium/Electron AXEnhancedUserInterface Workaround)
@@ -223,7 +348,8 @@ final class WindowManager {
         return CGRect(origin: point, size: size)
     }
 
-    private func applyFrame(_ rect: CGRect, to windowElement: AXUIElement, appElement: AXUIElement) {
+    @discardableResult
+    private func applyFrame(_ rect: CGRect, to windowElement: AXUIElement, appElement: AXUIElement) -> Bool {
         // Chromium/Electron workaround: temporarily disable AXEnhancedUserInterface while setting frame
         // so Electron doesn't silently clamp or animate-reject AXPosition/AXSize updates.
         let enhancedAttr = "AXEnhancedUserInterface" as CFString
@@ -231,33 +357,122 @@ final class WindowManager {
         let hadEnhancedUI = AXUIElementCopyAttributeValue(appElement, enhancedAttr, &enhancedRef) == .success
             && (enhancedRef as? Bool) == true
         if hadEnhancedUI {
-            AXUIElementSetAttributeValue(appElement, enhancedAttr, kCFBooleanFalse)
+            _ = AXUIElementSetAttributeValue(appElement, enhancedAttr, kCFBooleanFalse)
         }
         defer {
             if hadEnhancedUI {
-                AXUIElementSetAttributeValue(appElement, enhancedAttr, kCFBooleanTrue)
+                let restoreErr = AXUIElementSetAttributeValue(appElement, enhancedAttr, kCFBooleanTrue)
+                if restoreErr != .success {
+                    log("windowManager: failed to restore AXEnhancedUserInterface (err=\(restoreErr.rawValue))")
+                }
             }
         }
 
         // Standard macOS AX resize sequence: size -> position -> size (handles cross-display constraints cleanly)
         var size = rect.size
         var origin = rect.origin
+        var posStatus: AXError = .failure
+        var sizeStatus: AXError = .failure
         if let sizeVal = AXValueCreate(.cgSize, &size) {
-            AXUIElementSetAttributeValue(windowElement, kAXSizeAttribute as CFString, sizeVal)
+            sizeStatus = AXUIElementSetAttributeValue(windowElement, kAXSizeAttribute as CFString, sizeVal)
         }
         if let posVal = AXValueCreate(.cgPoint, &origin) {
-            AXUIElementSetAttributeValue(windowElement, kAXPositionAttribute as CFString, posVal)
+            posStatus = AXUIElementSetAttributeValue(windowElement, kAXPositionAttribute as CFString, posVal)
         }
         if let sizeVal = AXValueCreate(.cgSize, &size) {
-            AXUIElementSetAttributeValue(windowElement, kAXSizeAttribute as CFString, sizeVal)
+            let finalSize = AXUIElementSetAttributeValue(windowElement, kAXSizeAttribute as CFString, sizeVal)
+            if finalSize == .success { sizeStatus = .success }
+        }
+
+        guard posStatus == .success || sizeStatus == .success else {
+            return false
+        }
+        // Require verified readback matching BOTH origin and size so partial/rejected AX writes never discard restore history.
+        guard let actual = frame(of: windowElement) else {
+            return false
+        }
+        let closeOrigin = abs(actual.origin.x - rect.origin.x) <= 24 && abs(actual.origin.y - rect.origin.y) <= 24
+        let closeSize = abs(actual.width - rect.width) <= 48 && abs(actual.height - rect.height) <= 48
+        return closeOrigin && closeSize
+    }
+
+    private func recordRestoreFrame(_ quartzFrame: CGRect, for windowKey: String) {
+        pruneDeadWindowStacks()
+        var stack = restoreStacks[windowKey] ?? []
+        if stack.last != quartzFrame {
+            stack.append(quartzFrame)
+            if stack.count > Self.maxRestoreDepthPerWindow { stack.removeFirst() }
+            restoreStacks[windowKey] = stack
+        }
+        restoreKeyOrder.removeAll { $0 == windowKey }
+        restoreKeyOrder.append(windowKey)
+        while restoreKeyOrder.count > Self.maxTrackedWindows {
+            let evicted = restoreKeyOrder.removeFirst()
+            restoreStacks.removeValue(forKey: evicted)
         }
     }
 
-    private func restoreKey(pid: pid_t, window: AXUIElement) -> String {
+    private func pruneDeadWindowStacks() {
+        var deadKeys: [String] = []
+        for key in restoreKeyOrder {
+            if let pidPart = key.split(separator: ":", maxSplits: 1).first,
+               let pid = pid_t(pidPart),
+               NSRunningApplication(processIdentifier: pid) == nil {
+                deadKeys.append(key)
+            }
+        }
+        for key in deadKeys {
+            restoreStacks.removeValue(forKey: key)
+            restoreKeyOrder.removeAll { $0 == key }
+        }
+    }
+
+    /// Resolves a stable `pid:wid:<CGWindowID>` identity via public CoreGraphics `CGWindowListCopyWindowInfo`
+    /// so windows with identical or changing titles never collide or orphan restore stacks.
+    private func restoreKey(pid: pid_t, window: AXUIElement, quartzFrame: CGRect) -> String {
+        if let windowID = resolveCGWindowID(pid: pid, matchingQuartzFrame: quartzFrame) {
+            return "\(pid):wid:\(windowID)"
+        }
         var titleRef: CFTypeRef?
         let title = (AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &titleRef) == .success
             ? (titleRef as? String) : nil) ?? "window"
-        return "\(pid):\(title)"
+        return "\(pid):title:\(title)"
+    }
+
+    private func resolveCGWindowID(pid: pid_t, matchingQuartzFrame target: CGRect) -> CGWindowID? {
+        guard let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else {
+            return nil
+        }
+        var bestMatch: (id: CGWindowID, delta: CGFloat)?
+        for entry in infoList {
+            guard let ownerPID = entry[kCGWindowOwnerPID as String] as? pid_t, ownerPID == pid,
+                  let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
+                  let num = entry[kCGWindowNumber as String] as? CGWindowID,
+                  let boundsDict = entry[kCGWindowBounds as String] as? [String: Any],
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else {
+                continue
+            }
+            let delta = abs(bounds.origin.x - target.origin.x)
+                + abs(bounds.origin.y - target.origin.y)
+                + abs(bounds.width - target.width)
+                + abs(bounds.height - target.height)
+            if delta <= 12, bestMatch == nil || delta < bestMatch!.delta {
+                bestMatch = (num, delta)
+            }
+        }
+        return bestMatch?.id
+    }
+
+    private func framesClose(_ a: CGRect, _ b: CGRect, tol: CGFloat) -> Bool {
+        abs(a.origin.x - b.origin.x) <= tol
+            && abs(a.origin.y - b.origin.y) <= tol
+            && abs(a.width - b.width) <= tol
+            && abs(a.height - b.height) <= tol
+    }
+
+    private func primaryScreenHeight(from screens: [WindowScreen]) -> CGFloat? {
+        (screens.first(where: { $0.fullFrame.origin == .zero }) ?? screens.first)?.fullFrame.height
     }
 
     private func currentWindowScreens() -> [WindowScreen] {
@@ -272,8 +487,8 @@ final class WindowManager {
 
     private func updateDragMonitors() {
         removeDragMonitors()
+        resetDragState()
         guard dragSnapEnabled, !AppController.offscreen else {
-            hideOverlay()
             return
         }
         dragMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] _ in
@@ -291,23 +506,41 @@ final class WindowManager {
         mouseUpMonitor = nil
     }
 
+    private func resetDragState() {
+        pendingDragAction = nil
+        pendingDragScreen = nil
+        dragStartWindowFrame = nil
+        dragStartPID = nil
+        hideOverlay()
+    }
+
     private func handleGlobalDrag() {
-        guard dragSnapEnabled, isAccessibilityTrusted else { return }
+        guard dragSnapEnabled, isAccessibilityTrusted else {
+            resetDragState()
+            return
+        }
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.bundleIdentifier != Bundle.main.bundleIdentifier else {
-            hideOverlay()
+            resetDragState()
             return
         }
         if let bid = front.bundleIdentifier,
            config.ignoredBundleIDs.contains(where: { $0.caseInsensitiveCompare(bid) == .orderedSame }) {
+            resetDragState()
             return
         }
 
         let appElement = AXUIElementCreateApplication(front.processIdentifier)
-        guard let win = focusedWindow(of: appElement), let currentQuartz = frame(of: win) else { return }
+        guard let win = focusedWindow(of: appElement), let currentQuartz = frame(of: win) else {
+            resetDragState()
+            return
+        }
 
         // Confirm the window's origin is actually moving (dragging titlebar, not selecting text inside the window)
         if dragStartPID != front.processIdentifier || dragStartWindowFrame == nil {
+            pendingDragAction = nil
+            pendingDragScreen = nil
+            hideOverlay()
             dragStartPID = front.processIdentifier
             dragStartWindowFrame = currentQuartz
             return
@@ -318,6 +551,8 @@ final class WindowManager {
         let sameSize = abs(currentQuartz.width - startFrame.width) < 2
             && abs(currentQuartz.height - startFrame.height) < 2
         guard movedOrigin, sameSize else {
+            pendingDragAction = nil
+            pendingDragScreen = nil
             hideOverlay()
             return
         }
@@ -325,6 +560,8 @@ final class WindowManager {
         let cursor = NSEvent.mouseLocation
         let screens = currentWindowScreens()
         guard let screen = screens.first(where: { $0.fullFrame.contains(cursor) }) else {
+            pendingDragAction = nil
+            pendingDragScreen = nil
             hideOverlay()
             return
         }
@@ -353,19 +590,24 @@ final class WindowManager {
 
     private func handleGlobalMouseUp() {
         let actionToApply = pendingDragAction
-        pendingDragAction = nil
-        pendingDragScreen = nil
-        dragStartWindowFrame = nil
-        dragStartPID = nil
-        hideOverlay()
-        if let actionToApply {
-            perform(actionToApply)
-        }
+        let screenToApply = pendingDragScreen
+        let pidToApply = dragStartPID
+        resetDragState()
+        guard dragSnapEnabled, let actionToApply else { return }
+        let targetApp = pidToApply.flatMap { NSRunningApplication(processIdentifier: $0) }
+        // Commit against the EXACT display used to render the snap preview (fixes cross-display mismatch).
+        perform(actionToApply, targetApp: targetApp, preferredScreen: screenToApply)
     }
 
     private func showOverlay(at appKitFrame: CGRect, title: String) {
         let panel = overlayPanel ?? makeOverlayPanel()
-        panel.contentView = NSHostingView(rootView: SnapZonePreviewOverlay(title: title))
+        if let overlayHost {
+            overlayHost.rootView = SnapZonePreviewOverlay(title: title)
+        } else {
+            let host = NSHostingView(rootView: SnapZonePreviewOverlay(title: title))
+            overlayHost = host
+            panel.contentView = host
+        }
         panel.setFrame(appKitFrame, display: true)
         panel.orderFrontRegardless()
     }

@@ -125,53 +125,62 @@ enum DebugHooks {
             }
             return
         }
-        if defaults.bool(forKey: "debugSeedLauncher") {
-            let sampleSnippets = [
-                SnippetItem(id: "date-iso", name: "ISO Date", keyword: ";date", content: "2026-12-12", category: "Dates", hotkey: "opt+cmd+7", autoPaste: true),
-                SnippetItem(id: "shrug", name: "Shrug", keyword: ";shrug", content: "¯\\_(ツ)_/¯", category: "Text", hotkey: nil, autoPaste: true),
-                SnippetItem(id: "emdash", name: "Em Dash", keyword: ";em", content: "—", category: "Punctuation", hotkey: "opt+cmd+8", autoPaste: true),
-            ]
-            try? app.launcher.dataStore.saveSnippets(sampleSnippets)
-            let sampleActions = [
-                LauncherAction(id: "act-notes", title: "Open Notes", enabled: true, hotkey: "opt+cmd+n", keyword: "notes", input: .none, action: .openPathOrApp, target: "/System/Applications/Notes.app", autoPaste: false),
-                LauncherAction(id: "act-docs", title: "Search Swift Docs", enabled: true, hotkey: nil, keyword: "sdoc", input: .query, action: .openURL, target: "https://developer.apple.com/search/?q={query}", autoPaste: false),
-            ]
-            try? app.launcher.dataStore.saveActions(sampleActions)
-            if let clipBackslash = KeyCombo("cmd+backslash") {
-                _ = app.setClipboardHotkey(clipBackslash)
+        #if DEBUG
+        // Destructive debug seeders are compiled out of Release builds AND require BOTH an isolated -defaultsSuite
+        // AND a non-default isolated launcherSyncDirectory so live user data can NEVER be overwritten.
+        let defaultLiveSync = AppPaths.defaultIndex.deletingLastPathComponent().appendingPathComponent("launcher", isDirectory: true)
+        let syncIsIsolated = app.model.settings.launcherSyncDirectory.resolvingSymlinksInPath().standardizedFileURL
+            != defaultLiveSync.resolvingSymlinksInPath().standardizedFileURL
+        if defaults.string(forKey: "defaultsSuite") != nil, syncIsIsolated {
+            if defaults.bool(forKey: "debugSeedLauncher") {
+                let sampleSnippets = [
+                    SnippetItem(id: "date-iso", name: "ISO Date", keyword: ";date", content: "2026-12-12", category: "Dates", hotkey: "opt+cmd+7", autoPaste: true),
+                    SnippetItem(id: "shrug", name: "Shrug", keyword: ";shrug", content: "¯\\_(ツ)_/¯", category: "Text", hotkey: nil, autoPaste: true),
+                    SnippetItem(id: "emdash", name: "Em Dash", keyword: ";em", content: "—", category: "Punctuation", hotkey: "opt+cmd+8", autoPaste: true),
+                ]
+                try? app.launcher.dataStore.saveSnippets(sampleSnippets)
+                let sampleActions = [
+                    LauncherAction(id: "act-notes", title: "Open Notes", enabled: true, hotkey: "opt+cmd+n", keyword: "notes", input: .none, action: .openPathOrApp, target: "/System/Applications/Notes.app", autoPaste: false),
+                    LauncherAction(id: "act-docs", title: "Search Swift Docs", enabled: true, hotkey: nil, keyword: "sdoc", input: .query, action: .openURL, target: "https://developer.apple.com/search/?q={query}", autoPaste: false),
+                ]
+                try? app.launcher.dataStore.saveActions(sampleActions)
+                if let clipBackslash = KeyCombo("cmd+backslash") {
+                    _ = app.setClipboardHotkey(clipBackslash)
+                }
+                app.launcher.autoPaste.restoreClipboardAfterPaste = true
+                app.launcher.windowManager.dragSnapEnabled = true
+                app.launcher.windowManager.setWindowGap(8)
+                app.reloadDynamicHotkeys()
             }
-            app.launcher.autoPaste.restoreClipboardAfterPaste = true
-            app.launcher.windowManager.dragSnapEnabled = true
-            app.launcher.windowManager.setWindowGap(8)
-            app.reloadDynamicHotkeys()
+            if defaults.bool(forKey: "debugSeedReflex") {
+                let detRecipe = RecipeIR(
+                    id: "reflex-uppercase",
+                    name: "Uppercase Clipboard",
+                    keyword: "up",
+                    hotkey: "opt+cmd+u",
+                    requiredContext: [.readClipboard],
+                    steps: [
+                        .transformText(mode: "uppercase", input: "{{clipboard}}"),
+                        .pasteText(template: "{{last}}", autoPaste: true),
+                    ]
+                ).pinningApproval()
+                let aiRecipe = RecipeIR(
+                    id: "reflex-summarize",
+                    name: "Summarize Selection",
+                    keyword: "sum",
+                    hotkey: "opt+cmd+s",
+                    requiredContext: [.readSelection],
+                    steps: [
+                        .aiVerb(instruction: "Summarize concisely in 2 bullet points", inputTemplate: "{{selection}}", outputTarget: "paste"),
+                    ]
+                ).pinningApproval()
+                try? app.launcher.recipeStore.save(detRecipe)
+                try? app.launcher.recipeStore.save(aiRecipe)
+                app.launcher.updateSynthesisConfig(SynthesisConfig(provider: .ollama, baseURL: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b"))
+                app.reloadDynamicHotkeys()
+            }
         }
-        if defaults.bool(forKey: "debugSeedReflex") {
-            let detRecipe = RecipeIR(
-                id: "reflex-uppercase",
-                name: "Uppercase Clipboard",
-                keyword: "up",
-                hotkey: "opt+cmd+u",
-                requiredContext: [.readClipboard],
-                steps: [
-                    .transformText(mode: "uppercase", input: "{{clipboard}}"),
-                    .pasteText(template: "{{last}}", autoPaste: true),
-                ]
-            ).pinningApproval()
-            let aiRecipe = RecipeIR(
-                id: "reflex-summarize",
-                name: "Summarize Selection",
-                keyword: "sum",
-                hotkey: "opt+cmd+s",
-                requiredContext: [.readSelection],
-                steps: [
-                    .aiVerb(instruction: "Summarize concisely in 2 bullet points", inputTemplate: "{{selection}}", outputTarget: "paste"),
-                ]
-            ).pinningApproval()
-            try? app.launcher.recipeStore.save(detRecipe)
-            try? app.launcher.recipeStore.save(aiRecipe)
-            app.launcher.updateSynthesisConfig(SynthesisConfig(provider: .ollama, baseURL: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b"))
-            app.reloadDynamicHotkeys()
-        }
+        #endif
         if let synthIntent = defaults.string(forKey: "debugSynthesis") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 app.panel.show()
@@ -207,8 +216,9 @@ enum DebugHooks {
             let sheetView = AdaptiveRecipeImportSheet(
                 initialText: md,
                 existingHotkeys: app.allAssignedHotkeys().union(["opt+cmd+u"]),
+                existingRecipeIDs: Set(app.launcher.recipeStore.recipes.map(\.id)),
                 installedApps: app.launcher.appCatalog.allApps,
-                onApproveAndPin: { _ in }
+                onApproveAndPin: { _ in nil }
             )
             let win = NSWindow(contentViewController: NSHostingController(rootView: sheetView))
             win.styleMask = [.titled, .closable]

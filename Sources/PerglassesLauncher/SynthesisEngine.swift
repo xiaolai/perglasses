@@ -375,7 +375,101 @@ public final class SynthesisEngine: Sendable {
         return input
     }
 
+    /// Validates an LLM endpoint URL before attaching any credentials or request body.
+    /// Enforces `https://` for all remote providers (`openai`, `gemini`, remote `ollama`) and permits
+    /// plaintext `http://` EXCLUSIVELY for exact loopback Ollama hosts (`127.0.0.1`, `localhost`, `::1`).
+    public static func validatedEndpointURL(
+        baseURL: String,
+        pathSuffix: String,
+        provider: SynthesisProvider
+    ) -> URL? {
+        guard provider != .offline else { return nil }
+        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !trimmedBase.isEmpty,
+              let components = URLComponents(string: trimmedBase),
+              let scheme = components.scheme?.lowercased(),
+              let rawHost = components.host, !rawHost.isEmpty,
+              components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil else {
+            return nil
+        }
+
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        let isExactLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1"
+        switch provider {
+        case .offline:
+            return nil
+        case .ollama:
+            guard scheme == "https" || (scheme == "http" && isExactLoopback) else { return nil }
+        case .openai, .gemini:
+            guard scheme == "https" else { return nil }
+        }
+
+        var full = components
+        let basePath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let suffix = pathSuffix.hasPrefix("/") ? String(pathSuffix.dropFirst()) : pathSuffix
+        full.path = basePath.isEmpty ? "/\(suffix)" : "/\(basePath)/\(suffix)"
+        guard let url = full.url,
+              let urlHost = url.host?.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased(),
+              urlHost == host,
+              url.scheme?.lowercased() == scheme else {
+            return nil
+        }
+        return url
+    }
+
+    /// Validates and sanitizes an LLM-synthesized recipe against the strict synthesis allowlist:
+    /// - Rejects `.runSignedScript` completely (synthesis must never emit arbitrary CLI execution).
+    /// - Runs `RecipeValidator.validate` (path traversal, URL schemes, transform modes, secrets).
+    /// - Strips `approvedDigest`, `lastRunAt`, and normalizes `declaredTier` to `computedTier()`.
+    /// - Strips `.readClipboard` when `context.clipboardConcealed` is true.
+    public static func validateSynthesizedRecipe(_ raw: RecipeIR, context: ContextPacket) throws -> RecipeIR {
+        for step in raw.steps {
+            if case .runSignedScript = step {
+                throw RecipeValidationError.bannedShellExecutable("runSignedScript-disallowed-in-synthesis")
+            }
+        }
+        var cleaned = RecipeIR(
+            schemaVersion: raw.schemaVersion,
+            id: "synth-\(UUID().uuidString.prefix(8).lowercased())",
+            name: raw.name,
+            keyword: raw.keyword,
+            hotkey: raw.hotkey,
+            requiredContext: Set(raw.requiredContext),
+            steps: raw.steps,
+            declaredTier: raw.computedTier(),
+            approvedDigest: nil,
+            lastRunAt: nil
+        )
+        if context.clipboardConcealed {
+            cleaned.requiredContext.removeAll { $0 == .readClipboard }
+        }
+        try RecipeValidator.validate(cleaned)
+        return cleaned
+    }
+
     // MARK: - Provider HTTP Calls (OpenAI-Compatible / Ollama / Gemini)
+
+    private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            // Never forward API credentials or prompts across HTTP redirects (prevents HTTPS->HTTP downgrade & SSRF).
+            completionHandler(nil)
+        }
+    }
+
+    private static let noRedirectSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForResource = 25
+        return URLSession(configuration: cfg, delegate: NoRedirectSessionDelegate(), delegateQueue: nil)
+    }()
 
     private func synthesizeViaLLM(intent: String, context: ContextPacket, config: SynthesisConfig) async throws -> RecipeIR? {
         let contextSummary = context.pillSummaries.joined(separator: ", ")
@@ -385,7 +479,7 @@ public final class SynthesisEngine: Sendable {
         pasteText(template,autoPaste), openPathOrApp(path,revealInFinder), openURL(template),
         moveOrRenameFile(source,destination,createParents), windowAction(action), dictionaryLookup(query),
         searchIndex(query,kind), transformText(mode,input), notify(title,body), aiVerb(instruction,inputTemplate,outputTarget).
-        NEVER emit shells (sh/bash/zsh/osascript/python). Set schemaVersion=1, approvedDigest=null.
+        NEVER emit runSignedScript or shells (sh/bash/zsh/osascript/python). Set schemaVersion=1, approvedDigest=null.
         """
         let userPrompt = "Intent: \(intent)\nContext pills: \(contextSummary)"
         guard let raw = try await callTextCompletion(system: systemPrompt, user: userPrompt, config: config) else {
@@ -396,8 +490,7 @@ public final class SynthesisEngine: Sendable {
               let recipe = try? JSONDecoder().decode(RecipeIR.self, from: data) else {
             return nil
         }
-        try RecipeValidator.validate(recipe)
-        return recipe.strippingApproval()
+        return try Self.validateSynthesizedRecipe(recipe, context: context)
     }
 
     private func callTextCompletion(system: String, user: String, config: SynthesisConfig) async throws -> String? {
@@ -405,14 +498,18 @@ public final class SynthesisEngine: Sendable {
         if config.provider.requiresAPIKey, (apiKey == nil || apiKey?.isEmpty == true) {
             return nil
         }
-        let base = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !base.isEmpty else { return nil }
+        let model = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !model.isEmpty else { return nil }
 
         switch config.provider {
         case .offline:
             return nil
         case .ollama, .openai:
-            guard let url = URL(string: "\(base)/chat/completions") else { return nil }
+            guard let url = Self.validatedEndpointURL(
+                baseURL: config.baseURL,
+                pathSuffix: "chat/completions",
+                provider: config.provider
+            ) else { return nil }
             var req = URLRequest(url: url, timeoutInterval: 20)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -420,7 +517,7 @@ public final class SynthesisEngine: Sendable {
                 req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
             }
             let body: [String: Any] = [
-                "model": config.model,
+                "model": model,
                 "temperature": 0.1,
                 "messages": [
                     ["role": "system", "content": system],
@@ -428,7 +525,7 @@ public final class SynthesisEngine: Sendable {
                 ],
             ]
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, response) = try await URLSession.shared.data(for: req)
+            let (data, response) = try await Self.noRedirectSession.data(for: req)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = obj["choices"] as? [[String: Any]],
@@ -436,7 +533,15 @@ public final class SynthesisEngine: Sendable {
                   let content = message["content"] as? String else { return nil }
             return content
         case .gemini:
-            guard let apiKey, let url = URL(string: "\(base)/models/\(config.model):generateContent") else { return nil }
+            // Reject path-control characters in model identifier before constructing Gemini endpoint path.
+            guard !model.contains("/"), !model.contains("?"), !model.contains("#"), !model.contains(".."),
+                  let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                  let apiKey,
+                  let url = Self.validatedEndpointURL(
+                      baseURL: config.baseURL,
+                      pathSuffix: "models/\(encodedModel):generateContent",
+                      provider: .gemini
+                  ) else { return nil }
             var req = URLRequest(url: url, timeoutInterval: 20)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -446,7 +551,7 @@ public final class SynthesisEngine: Sendable {
                 "contents": [["parts": [["text": user]]]],
             ]
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, response) = try await URLSession.shared.data(for: req)
+            let (data, response) = try await Self.noRedirectSession.data(for: req)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let candidates = obj["candidates"] as? [[String: Any]],
