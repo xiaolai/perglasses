@@ -560,7 +560,11 @@ public final class Indexer {
                         let image = try ImageExtractor.prepare(url, maxPixel: screenshot ? 1536 : 1024,
                                                                minSide: options.minImageSide, to: folder,
                                                                png: screenshot)
-                        let ocr = screenshot ? OCR.text(ofImageAt: url) : ""
+                        // Screenshots run OCR at full resolution for small UI text; regular photos/images run OCR
+                        // on the already-decoded, orientation-corrected prepared bitmap so receipts, signs, whiteboards,
+                        // and SVGs become keyword-searchable without decoding 48 MP photos twice.
+                        let ocrSourceURL = screenshot ? url : URL(fileURLWithPath: image.path)
+                        let ocr = OCR.text(ofImageAt: ocrSourceURL).trimmingCharacters(in: .whitespacesAndNewlines)
                         ready.append(ReadyImage(slot: slot, image: image, ocr: ocr))
                     } catch let error as ExtractError {
                         if case .tooSmall = error {
@@ -703,9 +707,9 @@ public final class Indexer {
                 }
                 var info = ["width": "\(item.image.width)", "height": "\(item.image.height)"]
                 if let taken = item.image.taken { info["taken"] = taken }
-                if screenshot { info["ocr_chars"] = "\(item.ocr.count)" }
+                if screenshot || !item.ocr.isEmpty { info["ocr_chars"] = "\(item.ocr.count)" }
                 try store.finish(file.id, state: "done", info: info)
-                results[item.slot] = ("done", screenshot ? "ocr \(item.ocr.count) chars" : nil)
+                results[item.slot] = ("done", (screenshot || !item.ocr.isEmpty) ? "ocr \(item.ocr.count) chars" : nil)
             }
         }
     }

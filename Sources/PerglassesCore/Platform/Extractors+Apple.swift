@@ -83,15 +83,21 @@ extension OCR {
     /// Text recognition runs here (Vision).
     static let isAvailable = true
 
-    /// Apple Vision text recognition: ~0.1 s for a 1440×900 screenshot on an M4 Pro.
-    /// Runs on the full-resolution image; small UI text is what screenshots are full of.
-    /// Accurate beats fast here: fast saved only 8% of screenshot indexing time once OCR overlapped with embedding,
-    /// read 9% fewer characters, and lost an exact lookup ("externally-managed-environment") (2026-10-07).
-    static func text(in image: CGImage) -> String {
+    /// Builds a configured Vision text recognition request with automatic multilingual language detection
+    /// covering all Apple Vision supported scripts (EN, ZH-Hans, ZH-Hant, JA, KO, FR, DE, ES, PT, IT, RU,
+    /// UK, TH, VI, AR, HI, and more) rather than restricting recognition to English.
+    static func makeRequest() -> VNRecognizeTextRequest {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
-        request.recognitionLanguages = ["en-US"]
+        request.automaticallyDetectsLanguage = true
+        return request
+    }
+
+    /// Apple Vision text recognition: ~0.1 s for a 1440×900 screenshot on an M4 Pro.
+    /// Automatically detects and recognizes all Apple Vision supported languages.
+    static func text(in image: CGImage) -> String {
+        let request = makeRequest()
         try? VNImageRequestHandler(cgImage: image).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }

@@ -22,7 +22,7 @@ public struct FileRecord: Sendable {
 public final class IndexStore {
     public let directory: URL
     public let db: Database
-    static let schemaVersion: Int64 = 5
+    static let schemaVersion: Int64 = 6
 
     /// Keyword search's tokenizer. Marks (M*) count as letters, so Bengali vowel signs and Arabic harakat stay inside
     /// their words: by default SQLite splits on them ("কলকাতায়" became "কলক", "ত", "য").
@@ -104,6 +104,7 @@ public final class IndexStore {
             if (1...2).contains(version) { try migrateScreenshotText() }
             if (1...3).contains(version) { try migrateVectorNames() }
             if (1...4).contains(version) { try migrateLongFiles() }
+            if (1...5).contains(version) { try migrateMultilingualFTS() }
         }
     }
 
@@ -195,6 +196,44 @@ public final class IndexStore {
             WHERE kind = 'doc' AND state = 'done' AND json_extract(info, '$.chunks') = '40';
             PRAGMA user_version = 5;
             """)
+    }
+
+    /// Schema 5 → 6: upgrades non-ASCII FTS5 rows in-place with multilingual folding (Latin ligatures/diacritics,
+    /// Traditional→Simplified, Katakana→Hiragana, Arabic/Hebrew normalization) and space-free script segmentation
+    /// (`NLTokenizer` + CJK bigrams). Pure-ASCII rows are skipped; zero vectors or files are touched or re-embedded.
+    private func migrateMultilingualFTS() throws {
+        var lastRowID: Int64 = 0
+        let batchSize: Int64 = 4000
+        while true {
+            var count = 0
+            var updates: [(rowid: Int64, name: String, body: String, original: String?)] = []
+            try db.query(
+                "SELECT rowid, name, body, original FROM fts WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                [.int(lastRowID), .int(batchSize)]
+            ) { row in
+                count += 1
+                let rowid = row.int(0)
+                lastRowID = rowid
+                let name = row.text(1) ?? ""
+                let body = row.text(2) ?? ""
+                let original = row.text(3)
+                let rawBody = original ?? body
+                let newName = SearchText.indexable(name)
+                let newBody = SearchText.indexable(rawBody)
+                let newOriginal: String? = (newBody == rawBody) ? nil : rawBody
+                if newName != name || newBody != body || newOriginal != original {
+                    updates.append((rowid, newName, newBody, newOriginal))
+                }
+            }
+            for u in updates {
+                try db.run(
+                    "UPDATE fts SET name = ?, body = ?, original = ? WHERE rowid = ?",
+                    [.text(u.name), .text(u.body), .optional(u.original), .int(u.rowid)]
+                )
+            }
+            if count < Int(batchSize) { break }
+        }
+        try db.execute("PRAGMA user_version = 6;")
     }
     // MARK: Meta
 
@@ -302,7 +341,7 @@ public final class IndexStore {
             try db.run("UPDATE files SET path = ? WHERE id = ?", [.text(path), .int(id)])
             try db.run("""
                 UPDATE fts SET name = ?, body = ? WHERE rowid IN (SELECT id FROM segments WHERE file = ? AND kind = 'name')
-                """, [.text(SearchText.normalized(Self.nameText(path))), .text(SearchText.normalized(Self.folderText(path))),
+                """, [.text(SearchText.indexable(Self.nameText(path))), .text(SearchText.indexable(Self.folderText(path))),
                       .int(id)])
         }
     }
@@ -494,17 +533,17 @@ public final class IndexStore {
         }
     }
 
-    /// `body` and `original` for keyword search: the normalized text, and the text as written if that differs.
+    /// `body` and `original` for keyword search: the folded/segmented text, and the text as written if that differs.
     static func keywordText(_ text: String) -> [SQLValue] {
-        let normalized = SearchText.normalized(text)
-        return [.text(normalized), normalized == text ? .null : .text(text)]
+        let indexed = SearchText.indexable(text)
+        return [.text(indexed), indexed == text ? .null : .text(text)]
     }
 
     private func addNameRow(file: Int64, path: String) throws {
         try db.run("INSERT INTO segments(file, kind, modality) VALUES(?, 'name', 'none')", [.int(file)])
         try db.run("INSERT INTO fts(rowid, name, body) VALUES(?, ?, ?)",
-                   [.int(db.lastInsertID), .text(SearchText.normalized(Self.nameText(path))),
-                    .text(SearchText.normalized(Self.folderText(path)))])
+                   [.int(db.lastInsertID), .text(SearchText.indexable(Self.nameText(path))),
+                    .text(SearchText.indexable(Self.folderText(path)))])
     }
 
     private func deleteSegments(of file: Int64, keepingName: Bool) throws {

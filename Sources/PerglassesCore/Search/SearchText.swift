@@ -18,6 +18,12 @@ public enum SearchText {
         return String(scalars)
     }
 
+    /// Folded, script-segmented text for FTS5 keyword indexing (`IndexStore`).
+    /// Pure ASCII passes through unchanged; multilingual and space-free scripts are folded & segmented.
+    public static func indexable(_ text: String) -> String {
+        MultilingualSearchNormalizer.indexableForFTS(text)
+    }
+
     /// Whether text says something in words: at least a fifth of non-whitespace characters are letters.
     /// A data dump or a table of numbers gets keyword search only.
     public static func hasWords(_ text: String) -> Bool {
@@ -28,24 +34,63 @@ public enum SearchText {
         return letters > 0 && letters * 4 >= others
     }
 
-    /// Enough prose for a vector: `hasWords`, and at least four words with a letter in them. A stub (`DEBUG=true`,
-    /// `root = true`, a two-line .gitignore) passes the letters test and then wins generic queries on meaning alone,
-    /// since text that short collapses toward the model's generic centre; its words are still found by keyword.
+    /// Enough prose for a vector: `hasWords`, plus script-aware prose thresholds:
+    /// - Space-free scripts & Hangul (Chinese, Japanese, Korean, Thai, Lao, Khmer, Myanmar): `>= 4` script characters.
+    /// - Other non-Latin scripts (Arabic, Hebrew, Cyrillic, Greek, Devanagari, Bengali, etc.): `>= 2` non-Latin words.
+    /// - Latin scripts: `>= 4` whitespace-separated words with a letter (so short stubs like `DEBUG=true` or
+    ///   `Meeting at 3` stay keyword-only and don't collapse toward the model's generic centre).
     public static func hasProse(_ text: String) -> Bool {
         guard hasWords(text) else { return false }
-        var words = 0
-        for word in text.split(whereSeparator: \.isWhitespace) where word.unicodeScalars.contains(where: CharacterSet.letters.contains) {
-            words += 1
-            if words >= 4 { return true }
+
+        var spaceFreeOrHangulChars = 0
+        for character in text {
+            var isTargetScript = false
+            for scalar in character.unicodeScalars {
+                if MultilingualSearchNormalizer.isSpaceFreeScalar(scalar)
+                    || MultilingualSearchNormalizer.isHangulScalar(scalar) {
+                    if CharacterSet.letters.contains(scalar) {
+                        isTargetScript = true
+                        break
+                    }
+                }
+            }
+            if isTargetScript {
+                spaceFreeOrHangulChars += 1
+                if spaceFreeOrHangulChars >= 4 { return true }
+            }
+        }
+
+        var latinWords = 0
+        var nonLatinWords = 0
+        for word in text.split(whereSeparator: \.isWhitespace) {
+            var hasLetter = false
+            var hasNonLatin = false
+            for scalar in word.unicodeScalars {
+                if CharacterSet.letters.contains(scalar) {
+                    hasLetter = true
+                    if MultilingualSearchNormalizer.isNonLatinLetter(scalar) {
+                        hasNonLatin = true
+                        break
+                    }
+                }
+            }
+            if hasNonLatin {
+                nonLatinWords += 1
+                if nonLatinWords >= 2 { return true }
+            } else if hasLetter {
+                latinWords += 1
+            }
+            if latinWords + nonLatinWords >= 4 { return true }
         }
         return false
     }
 
-    /// Where `word` is in `text` as keyword search would find it (normalized, ignoring case and diacritics), as whole-word
-    /// ranges of the text as written.
+    /// Where `word` is in `text` as keyword search would find it (multilingual-folded, ignoring case, diacritics,
+    /// Traditional/Simplified, Katakana/Hiragana, Arabic/Hebrew marks), as ranges of the text as written.
     public static func matches(of word: String, in text: String) -> [Range<String.Index>] {
-        let needle = normalized(word).lowercased()
+        let needle = MultilingualSearchNormalizer.fold(word)
         guard !needle.isEmpty else { return [] }
+        let isSpaceFree = MultilingualSearchNormalizer.containsSpaceFreeScript(needle)
         let folded = Folded(text)
         let haystack = folded.text as NSString
         var found: [Range<String.Index>] = []
@@ -55,11 +100,13 @@ public enum SearchText {
             guard hit.location != NSNotFound else { break }
             searchRange = NSRange(location: hit.upperBound, length: haystack.length - hit.upperBound)
             guard let range = folded.original(hit) else { continue }
-            if range.lowerBound > text.startIndex, isWordCharacter(text[text.index(before: range.lowerBound)]) {
-                continue
-            }
-            if range.upperBound < text.endIndex, isWordCharacter(text[range.upperBound]) {
-                continue
+            if !isSpaceFree {
+                if range.lowerBound > text.startIndex, isSpacedWordCharacter(text[text.index(before: range.lowerBound)]) {
+                    continue
+                }
+                if range.upperBound < text.endIndex, isSpacedWordCharacter(text[range.upperBound]) {
+                    continue
+                }
             }
             if let last = found.last, last.overlaps(range) { continue }
             found.append(range)
@@ -72,19 +119,23 @@ public enum SearchText {
     public static func snippet(_ text: String, terms: [String], words: Int = 12) -> String? {
         let marks = terms.flatMap { matches(of: $0, in: text) }.sorted { $0.lowerBound < $1.lowerBound }
         guard let first = marks.first else { return nil }
-        // About `words` words, starting a few before the first match.
-        var start = first.lowerBound, before = 0
-        while start > text.startIndex, before < words / 3 {
+        // About `words` words (or bounded characters for space-free scripts), starting a few before the first match.
+        let maxCharsBefore = max(24, words * 3)
+        let maxCharsAfter = max(60, words * 8)
+        var start = first.lowerBound, before = 0, charsBefore = 0
+        while start > text.startIndex, before < words / 3, charsBefore < maxCharsBefore {
             start = text.index(before: start)
+            charsBefore += 1
             if text[start].isWhitespace, start < first.lowerBound, !text[text.index(after: start)].isWhitespace {
                 before += 1
             }
         }
-        if start > text.startIndex || text[start].isWhitespace { start = text.index(after: start) }
-        var end = first.upperBound, after = 0
-        while end < text.endIndex, after < words - before {
+        if start > text.startIndex, text[start].isWhitespace { start = text.index(after: start) }
+        var end = first.upperBound, after = 0, charsAfter = 0
+        while end < text.endIndex, after < words - before, charsAfter < maxCharsAfter {
             if text[end].isWhitespace { after += 1 }
             end = text.index(after: end)
+            charsAfter += 1
         }
         var out = start > text.startIndex ? "…" : ""
         var cursor = start
@@ -97,11 +148,14 @@ public enum SearchText {
             .trimmingCharacters(in: .whitespaces)
     }
 
-    private static func isWordCharacter(_ character: Character) -> Bool {
-        character.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
+    private static func isSpacedWordCharacter(_ character: Character) -> Bool {
+        if character.unicodeScalars.contains(where: MultilingualSearchNormalizer.isSpaceFreeScalar) {
+            return false
+        }
+        return character.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
     }
 
-    /// `text` normalized one character at a time, remembering where each piece came from.
+    /// `text` folded one character at a time, remembering where each piece came from.
     private struct Folded {
         let text: String
         /// For each UTF-16 unit of `text`, the original character it came from.
@@ -113,7 +167,7 @@ public enum SearchText {
             var text = "", origin: [String.Index] = []
             var index = source.startIndex
             for character in source {
-                let piece = normalized(String(character)).lowercased()
+                let piece = MultilingualSearchNormalizer.fold(String(character))
                 text += piece
                 origin += Array(repeating: index, count: piece.utf16.count)
                 index = source.index(after: index)

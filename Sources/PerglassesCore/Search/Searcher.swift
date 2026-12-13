@@ -163,15 +163,8 @@ public final class Searcher {
         var words: [(file: Int64, segment: Int64, snippet: String?)] = []
         var coverage: [Int64: Double] = [:]   // share of the query's words found anywhere in the file
         var patterns = identifier.map { [CodeLookup.phrase($0)] } ?? Self.patterns(terms, prefixLast: prefixLast)
-        // A word that's in no file as typed matches as the start of longer words, as the last word does while it's
-        // being typed: "grok" finds "Grok4" and "Grokipedia" (stemming only covers endings, as in "grokking").
-        // Otherwise a file the panel showed while you typed dropped out once you stopped. A word that is in the index
-        // as typed stays whole, so "cat" doesn't bring in "category"; so does a word of two letters, the start of too
-        // many words to stand for one.
         if identifier == nil {
-            for index in terms.indices where terms[index].count >= 3 && !patterns[index].hasSuffix("*") {
-                if try !isIndexed(patterns[index]) { patterns[index] += "*" }
-            }
+            patterns = try resolveUnindexedPatterns(terms: terms, patterns: patterns)
         }
         if !patterns.isEmpty {
             var seen = Set<Int64>()
@@ -303,9 +296,7 @@ public final class Searcher {
         var coverage: [Int64: Double] = [:]
         var patterns = identifier.map { [CodeLookup.phrase($0)] } ?? Self.patterns(terms, prefixLast: prefixLast)
         if identifier == nil {
-            for index in terms.indices where terms[index].count >= 3 && !patterns[index].hasSuffix("*") {
-                if try !isIndexed(patterns[index]) { patterns[index] += "*" }
-            }
+            patterns = try resolveUnindexedPatterns(terms: terms, patterns: patterns)
         }
         let maxWords = max(100, clampedLimit * 4)
         if !patterns.isEmpty {
@@ -558,22 +549,54 @@ public final class Searcher {
         "screenshot", "screenshots", "video", "videos", "pdf", "document", "documents", "recording",
     ]
 
-    /// The content words of a query, normalized as keyword search keeps its text (`SearchText`). Kind words
-    /// ("screenshot", "video") and stopwords are dropped: they describe what to look for, not what's in it.
+    /// The content words of a query, normalized and script-segmented (`MultilingualSearchNormalizer`).
+    /// Kind words ("screenshot", "video") and stopwords are dropped: they describe what to look for, not what's in it.
     public static func terms(_ text: String) -> [String] {
-        var seen = Set<String>()
-        return SearchText.normalized(text).lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { $0.unicodeScalars.count >= 2 && !stopwords.contains($0) && seen.insert($0).inserted }
+        MultilingualSearchNormalizer.queryTerms(text).filter { !stopwords.contains($0) }
     }
 
     /// FTS5 patterns for the query's words: quoted, and as a prefix for the last word while it's being typed.
-    /// `search` makes a word that's in no file a prefix too.
+    /// `search` makes a word that's in no file a prefix too (or a bigram phrase for unsegmented CJK/Kana substrings).
     static func patterns(_ terms: [String], prefixLast: Bool) -> [String] {
         terms.enumerated().map { index, term in
             let prefix = prefixLast && index == terms.count - 1
             return "\"\(term)\"" + (prefix ? "*" : "")
         }
+    }
+
+    /// Resolves unindexed query terms:
+    /// - Space-free CJK/Kana terms of >= 3 chars not indexed verbatim fall back to adjacent bigram phrase matching
+    ///   (`"\"bg1\" \"bg2\""`) so arbitrary substrings spanning `NLTokenizer` boundaries still match precisely.
+    /// - Non-indexed words of >= 3 chars (or >= 2 Hangul syllables for Korean particle-attached nouns like `카톡방`)
+    ///   expand to prefix matching (`"word"*`), while 2-letter ASCII terms stay whole (`"gr"` never matches `"Grok4"`).
+    private func resolveUnindexedPatterns(terms: [String], patterns initialPatterns: [String]) throws -> [String] {
+        var resolved = initialPatterns
+        for index in terms.indices {
+            let term = terms[index]
+            let isCJKOrKana = MultilingualSearchNormalizer.containsHanOrKana(term)
+            let isHangul = MultilingualSearchNormalizer.containsHangul(term)
+            if isCJKOrKana && term.count >= 3 {
+                let exactPattern = "\"\(term)\""
+                if try !isIndexed(exactPattern) {
+                    let bigrams = MultilingualSearchNormalizer.cjkBigrams(of: term)
+                    if !bigrams.isEmpty {
+                        let bigramPhrase = bigrams.map { "\"\($0)\"" }.joined(separator: " ")
+                        if try isIndexed(bigramPhrase) {
+                            resolved[index] = bigramPhrase
+                            continue
+                        }
+                    }
+                }
+            }
+            guard !resolved[index].hasSuffix("*") else { continue }
+            let minPrefixLen = isHangul ? 2 : 3
+            if term.count >= minPrefixLen {
+                if try !isIndexed(resolved[index]) {
+                    resolved[index] += "*"
+                }
+            }
+        }
+        return resolved
     }
 
     /// Whether keyword search finds `pattern` in any file.
@@ -600,7 +623,6 @@ public final class Searcher {
 
     /// Kinds the query asks for ("…in a video", "screenshot of…"): a soft boost, not a filter.
     static func kindHints(_ text: String) -> Set<FileKind> {
-        Set(SearchText.normalized(text).lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .compactMap { kindWords[$0] })
+        Set(MultilingualSearchNormalizer.queryTerms(text).compactMap { kindWords[$0] })
     }
 }
