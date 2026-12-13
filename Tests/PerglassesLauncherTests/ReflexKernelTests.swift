@@ -695,4 +695,111 @@ private struct MockContextResolver: ContextResolver {
         )
         #expect(selfExcluded == nil)
     }
+
+    // MARK: - Phase 1 (v0.3) T3 Reconciliation & Warm-Path Invariants
+
+    @Test("CapabilityTier.t3InteractiveOSUI recipe steps require confirmed gesture + explicit broker grant and reject denylisted/synthesized escalation")
+    func t3InteractiveOSUIRecipeReconciliation() async throws {
+        // 1. Valid T3 recipe computes .t3InteractiveOSUI and validates cleanly
+        let t3Recipe = RecipeIR(
+            id: "r-t3-notes",
+            name: "Focus Notes Editor",
+            steps: [.brokerControlAction(bundleID: "com.apple.Notes", operation: "focus", targetLabel: "Editor", value: nil)]
+        ).pinningApproval()
+        #expect(t3Recipe.computedTier() == .t3InteractiveOSUI)
+        try RecipeValidator.validate(t3Recipe)
+
+        // 2. Denylisted vaults, Perglasses self, and shells MUST be rejected
+        for forbiddenBundle in ["com.apple.Terminal", "com.perglasses.app.macOS", "com.lixiaolai.claviger.macOS", "com.1password.1password"] {
+            let bad = RecipeIR(
+                id: "r-bad-\(forbiddenBundle)",
+                name: "Forbidden Target",
+                steps: [.brokerControlAction(bundleID: forbiddenBundle, operation: "press", targetLabel: "OK", value: nil)]
+            )
+            #expect(throws: RecipeValidationError.self) {
+                try RecipeValidator.validate(bad)
+            }
+        }
+
+        // 3. LLM synthesis MUST reject brokerControlAction escalation
+        let synthBad = RecipeIR(
+            id: "synth-t3",
+            name: "Synthesized T3",
+            steps: [.brokerControlAction(bundleID: "com.apple.Notes", operation: "press", targetLabel: "Delete", value: nil)]
+        )
+        #expect(throws: RecipeValidationError.self) {
+            _ = try SynthesisEngine.validateSynthesizedRecipe(synthBad, context: ContextPacket())
+        }
+
+        // 4. Execution without confirmedT2 fails with t2ConfirmationRequired; with confirmedT2 but no broker grant fails closed with t3GrantRequired
+        let issuer = HumanGestureIssuer()
+        let ungrantedHost = MockHostDelegate()
+        let exec = RecipeExecutor(issuer: issuer, contextResolver: nil, host: ungrantedHost)
+
+        let unconfirmedToken = issuer.issue(forRecipeID: t3Recipe.id, confirmedT2: false)
+        await #expect(throws: RecipeExecutionError.t2ConfirmationRequired("Focus Notes Editor")) {
+            _ = try await exec.execute(recipe: t3Recipe, context: ContextPacket(), token: unconfirmedToken)
+        }
+
+        let confirmedToken = issuer.issue(forRecipeID: t3Recipe.id, confirmedT2: true)
+        await #expect(throws: RecipeExecutionError.t3GrantRequired("com.apple.Notes")) {
+            _ = try await exec.execute(recipe: t3Recipe, context: ContextPacket(), token: confirmedToken)
+        }
+
+        // 5. LocalRecipeTrustStore.reflexDigest() changes deterministically on trust/revoke
+        let trustDir = FileManager.default.temporaryDirectory.appendingPathComponent("ReflexDigest-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: trustDir) }
+        let trustStore = LocalRecipeTrustStore(fileURL: trustDir.appendingPathComponent("recipe-trust.json"))
+        let emptyDigest = trustStore.reflexDigest()
+        #expect(emptyDigest.count == 64)
+        try trustStore.trust(t3Recipe)
+        let trustedDigest = trustStore.reflexDigest()
+        #expect(trustedDigest != emptyDigest)
+        trustStore.revoke(recipeID: t3Recipe.id)
+        #expect(trustStore.reflexDigest() == emptyDigest)
+    }
+
+    @Test("Warm-path latency invariant: ContextPacket + instant eval < 2ms p99 and SearchPanel.show() never spawns workers")
+    func warmPathLatencyAndZeroWorkerSpawnInvariant() throws {
+        // 1. Structural invariant on SearchPanel.show(): must NEVER call engine.prewarm()
+        let panelURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/PerglassesApp/Search/SearchPanel.swift")
+        let panelSource = try String(contentsOf: panelURL, encoding: .utf8)
+        let showStart = try #require(panelSource.range(of: "func show() {"))
+        let showBodyEnd = try #require(panelSource.range(of: "func hide(", range: showStart.upperBound..<panelSource.endIndex))
+        let showBody = String(panelSource[showStart.lowerBound..<showBodyEnd.lowerBound])
+        // Strip comments before asserting zero prewarm() calls
+        let activeLines = showBody.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        let activeShowBody = activeLines.joined(separator: "\n")
+        #expect(!activeShowBody.contains("prewarm("), "SearchPanel.show() must NEVER call engine.prewarm() on panel open!")
+        #expect(!activeShowBody.contains("Process("), "SearchPanel.show() must NEVER spawn subprocess workers on panel open!")
+
+        // 2. Measure warm-path ContextPacket capture + instant calculation latency over 100 iterations (< 10ms budget, < 2ms target)
+        var samplesMs: [Double] = []
+        samplesMs.reserveCapacity(100)
+        for i in 0..<100 {
+            let start = DispatchTime.now().uptimeNanoseconds
+            let packet = ContextPacket.capture(
+                frontmostBundleID: "com.apple.Notes",
+                frontmostAppName: "Notes",
+                frontmostPID: 100,
+                pasteboardTypes: ["public.utf8-plain-text"],
+                pasteboardChangeCount: i,
+                pasteboardKind: "text",
+                pasteboardPreviewByteCount: 64,
+                indexGenID: UInt64(i)
+            )
+            let calc = Calculator.evaluate("42 * 13 + \(i)")
+            #expect(packet.indexGenID == UInt64(i))
+            #expect(calc != nil)
+            let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000.0
+            samplesMs.append(elapsedMs)
+        }
+        samplesMs.sort()
+        let p99 = samplesMs[98]
+        #expect(p99 < 2.0, "Warm path p99 exceeded 2ms budget: \(p99)ms")
+    }
 }

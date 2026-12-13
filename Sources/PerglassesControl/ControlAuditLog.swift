@@ -9,6 +9,9 @@ public struct ControlAuditEntry: Codable, Equatable, Sendable, Identifiable {
     public let operation: String
     public let bundleID: String?
     public let grantID: String?
+    public let principalID: String?
+    public let runID: String?
+    public let idempotencyKey: String?
     public let outcome: String
     public let errorCode: String?
 
@@ -18,6 +21,9 @@ public struct ControlAuditEntry: Codable, Equatable, Sendable, Identifiable {
         operation: String,
         bundleID: String? = nil,
         grantID: String? = nil,
+        principalID: String? = nil,
+        runID: String? = nil,
+        idempotencyKey: String? = nil,
         outcome: String,
         errorCode: String? = nil
     ) {
@@ -26,6 +32,9 @@ public struct ControlAuditEntry: Codable, Equatable, Sendable, Identifiable {
         self.operation = operation
         self.bundleID = bundleID
         self.grantID = grantID
+        self.principalID = principalID
+        self.runID = runID
+        self.idempotencyKey = idempotencyKey
         self.outcome = outcome
         self.errorCode = errorCode
     }

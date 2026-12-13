@@ -7,10 +7,10 @@ Machine-checked single source of truth generated deterministically from [`contra
 
 - **Product / Version:** `Perglasses` `0.2.3` (`com.perglasses.app.macOS`)
 - **XPC Control Mach Service:** `com.perglasses.app.control`
-- **Capabilities Tracked:** `51` (`49` Shipped · `2` Partial · `0` Planned across `8` surfaces)
+- **Capabilities Tracked:** `55` (`53` Shipped · `2` Partial · `0` Planned across `8` surfaces)
 - **SwiftPM Targets:** `8` source + `4` test
 - **Bidirectional Surface Parity:** CLI `11/11` · MCP `7/7` · XPC ops `9/9` · Settings tabs `6/6`
-- **Surface Cells:** `124` Shipped · `2` Partial · `0` Missing · `282` N/A
+- **Surface Cells:** `135` Shipped · `2` Partial · `0` Missing · `303` N/A
 - **Legacy Guard:** `0` forbidden leaks · `1` allowlisted migration shim
 
 ## Domain 1 — Core Indexing & Hybrid Search
@@ -113,6 +113,15 @@ Machine-checked single source of truth generated deterministically from [`contra
 | `FEAT-SPOT-10` | `W2-G10` | G10: Expanded System Commands (~25), CoreAudio Output Switcher & Live Window Switcher | **Shipped** — `SystemCommands.swift` (`SystemCommandKind`) (+8) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-11` | `W2-G11` | G11: Keyboard Ergonomics (Tab, ⌘R, ⌘-Path Footer), Drag-Out Polish & Empty-Bar Quick Modes | **Shipped** — `PanelKeyboardSupport.swift` (`QuickBrowseMode`) (+8) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-12` | `W3-G12` | G12: Multilingual UI & Internationalization Readiness (.xcstrings, RTL Mirroring) | **Shipped** — `Localization.swift` (`enum L10n`) (+5) | **Shipped** — `SearchWindow.swift` (`L10n.tr`) (+2) | **Shipped** — `SettingsWindow.swift` (`L10n.tr`) (+4) | N/A | N/A | N/A | N/A | **Shipped** — `Package.swift` (`defaultLocalization`) (+4) |
+
+## Domain 11 — Sovereign ABI & Scope Hardening (v0.3)
+
+| ID | Milestone | Capability | Spotlight Panel | Main Window | Settings & Menu Bar | CLI (`perglasses`) | XPC Broker (`perglasses-control`) | MCP Server (7 Tools) | XAG Deep Search | Packaging, CI & Quality |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `FEAT-SOV-01` | `v0.3-P1` | Fail-Closed Pre-Ranking Observe Scope, Vector Hybrid MCP Search, Bounded Excerpts & indexGenID Freshness | N/A | N/A | N/A | **Shipped** — `IndexStore.swift` (`func indexGenID`) (+2) | N/A | **Shipped** — `MCPServer.swift` (`MCPQueryEmbedderBox`) (+2) | **Shipped** — `MCPServer.swift` (`scope_empty`) | N/A |
+| `FEAT-SOV-02` | `v0.3-P1` | Multi-Principal GrantLedger (principal_id + run_id + Quotas + Tier Ceiling) & Exclusive ForegroundControlLease | N/A | N/A | N/A | N/A | **Shipped** — `ControlPolicy.swift` (`typealias GrantLedger`) (+2) | **Shipped** — `ControlProtocol.swift` (`principal_id`) (+1) | N/A | N/A |
+| `FEAT-SOV-03` | `v0.3-P1` | Multiplexed Async JSON-RPC MCP Loop ($/cancelRequest) & Post-Timeout Receipt Reconciliation | N/A | N/A | N/A | **Shipped** — `MCPTransport.swift` (`class MultiplexedJSONRPCServer`) (+1) | **Shipped** — `ControlPolicy.swift` (`class IdempotencyLedger`) (+1) | **Shipped** — `MCPServer.swift` (`MultiplexedJSONRPCServer`) (+1) | N/A | N/A |
+| `FEAT-SOV-04` | `v0.3-P1` | ConstitutionEpoch Schema, CI Target-Isolation Wall, Minimal Entitlements Guard & T3 RecipeIR Reconciliation | **Shipped** — `RecipeIR.swift` (`brokerControlAction`) (+2) | N/A | N/A | N/A | **Shipped** — `ConstitutionEpoch.swift` (`struct ConstitutionEpoch`) (+1) | N/A | N/A | **Shipped** — `constitution-epoch.schema.json` (`grant_ledger_hash`) (+1) |
 
 ## Tracked Gaps & Waivers
 

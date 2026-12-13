@@ -88,6 +88,10 @@ final class ControlXPCPeer: NSObject, PerglassesControlXPCProtocol, @unchecked S
         }
         reply(broker.approveActionOnce(grantID: grantID, fingerprint: fingerprint))
     }
+
+    func reconcileReceiptJSON(_ idempotencyKey: String, principalID: String, reply: @escaping (String) -> Void) {
+        reply(broker.reconcileReceipt(idempotencyKey: idempotencyKey, principalID: principalID))
+    }
 }
 
 /// XPC service delegate enforcing `NSXPCConnection.setCodeSigningRequirement` (Team ID `G5AR6VCNMA`) on every peer.

@@ -61,6 +61,7 @@ public enum RecipeExecutionError: Error, Equatable, Sendable, LocalizedError {
     case replayedGestureToken
     case tokenRecipeMismatch
     case t2ConfirmationRequired(String)
+    case t3GrantRequired(String)
     case unapprovedRecipe(String)
     case validationFailed(String)
     case stepFailed(String)
@@ -74,6 +75,7 @@ public enum RecipeExecutionError: Error, Equatable, Sendable, LocalizedError {
         case .replayedGestureToken: "Human gesture token was already consumed"
         case .tokenRecipeMismatch: "Human gesture token does not match the target recipe"
         case let .t2ConfirmationRequired(name): "Tier-2 recipe '\(name)' requires explicit dry-run confirmation before each run"
+        case let .t3GrantRequired(bundleID): "Tier-3 OS UI recipe step requires an active human-minted broker grant for '\(bundleID)'"
         case let .unapprovedRecipe(name): "Recipe '\(name)' is unapproved or modified on disk; dry-run confirmation required"
         case let .validationFailed(msg): "Recipe validation failed: \(msg)"
         case let .stepFailed(msg): "Recipe step failed: \(msg)"
@@ -162,6 +164,7 @@ public protocol RecipeHostDelegate: Sendable {
     func performWindowActionWithRecord(_ action: WindowAction) async throws -> WindowMutationRecord
     func undoWindowLayout(windowKey: String?, previousFrame: CGRect?, appliedFrame: CGRect?) async throws -> Bool
     func runSignedScript(executablePath: String, expectedBinarySHA256: String?, argv: [String], timeoutMs: Int) async throws -> String
+    func performBrokerControlAction(bundleID: String, operation: String, targetLabel: String?, value: String?) async throws -> String
 }
 
 public extension RecipeHostDelegate {
@@ -187,6 +190,11 @@ public extension RecipeHostDelegate {
 
     func runSignedScript(executablePath: String, expectedBinarySHA256: String?, argv: [String], timeoutMs: Int) async throws -> String {
         try await runSignedScript(executablePath: executablePath, argv: argv, timeoutMs: timeoutMs)
+    }
+
+    /// Fails closed unless the host explicitly binds T3 steps to an active human-minted broker grant.
+    func performBrokerControlAction(bundleID: String, operation: String, targetLabel: String?, value: String?) async throws -> String {
+        throw RecipeExecutionError.t3GrantRequired(bundleID)
     }
 }
 
@@ -563,6 +571,19 @@ public final class RecipeExecutor: @unchecked Sendable {
                         expectedBinarySHA256: expectedSHA,
                         argv: expandedArgv,
                         timeoutMs: timeoutMs
+                    )
+                    vars["last"] = lastOutput
+
+                case let .brokerControlAction(bundleID, operation, targetLabel, value):
+                    if let value {
+                        try ensureReferencedContextAvailable(in: value, unavailableKeys: unavailableKeys)
+                    }
+                    let expandedValue = value.map { expand($0, vars: vars, lastOutput: lastOutput) }
+                    lastOutput = try await host.performBrokerControlAction(
+                        bundleID: bundleID,
+                        operation: operation,
+                        targetLabel: targetLabel,
+                        value: expandedValue
                     )
                     vars["last"] = lastOutput
                 }
@@ -970,6 +991,9 @@ public final class RecipeExecutor: @unchecked Sendable {
             return ("AI Verb → \(target)", instruction)
         case let .runSignedScript(exec, argv, _):
             return ("Run CLI Tool", ([exec] + argv).joined(separator: " "))
+        case let .brokerControlAction(bundleID, operation, targetLabel, _):
+            let target = targetLabel.map { " '\($0)'" } ?? ""
+            return ("T3 OS Action (\(operation))", "\(bundleID)\(target) [requires broker grant]")
         }
     }
 

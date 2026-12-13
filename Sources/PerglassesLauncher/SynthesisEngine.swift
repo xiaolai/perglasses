@@ -547,6 +547,9 @@ public final class SynthesisEngine: Sendable {
             if case .runSignedScript = step {
                 throw RecipeValidationError.bannedShellExecutable("runSignedScript-disallowed-in-synthesis")
             }
+            if case .brokerControlAction = step {
+                throw RecipeValidationError.invalidBrokerControlAction("brokerControlAction-disallowed-in-synthesis")
+            }
         }
         var cleaned = RecipeIR(
             schemaVersion: raw.schemaVersion,

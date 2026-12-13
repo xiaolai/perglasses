@@ -2,11 +2,155 @@ import PerglassesControl
 import PerglassesCore
 import Foundation
 
-/// Thin unified 7-tool Swift MCP server (`Helpers/perglasses mcp`).
+/// Thread-safe lazy query embedder for `PerglassesMCPServer` providing real semantic vector search
+/// via local `LlamaEmbedder` / `makeEmbedder(textOnly: true)` with graceful BM25 fallback when unavailable.
+final class MCPQueryEmbedderBox: @unchecked Sendable {
+    private let logURL: URL
+    private let lock = NSLock()
+    private var encoder: (any Embedder)?
+    private var unavailable = false
+    private var vectorCache: [String: [Float]] = [:]
+
+    init(indexDirectory: URL) {
+        self.logURL = indexDirectory.appendingPathComponent("worker-mcp-query.log")
+    }
+
+    func embed(query: String, code: Bool, expectedVectorSource: String?) -> [Float]? {
+        let key = (code ? "code\u{0}" : "") + query
+        if let cached = lock.withLock({ vectorCache[key] }) {
+            return cached
+        }
+        return lock.withLock {
+            if let cached = vectorCache[key] { return cached }
+            guard !unavailable else { return nil }
+            let worker: any Embedder
+            if let existing = encoder {
+                worker = existing
+            } else {
+                do {
+                    let created = try makeEmbedder(textOnly: true, log: logURL, qos: .userInitiated)
+                    encoder = created
+                    worker = created
+                } catch {
+                    unavailable = true
+                    return nil
+                }
+            }
+            // Refuse vector mismatch across different embedding models -> graceful BM25 fallback.
+            if let expected = expectedVectorSource, !expected.isEmpty, worker.info.vectorSource != expected {
+                return nil
+            }
+            do {
+                let prompt = code ? Prompts.codeQuery(query) : Prompts.query(query)
+                guard let vec = try worker.embedTexts([prompt]).first, !vec.isEmpty else {
+                    return nil
+                }
+                if vectorCache.count > 256 { vectorCache.removeAll() }
+                vectorCache[key] = vec
+                return vec
+            } catch {
+                encoder?.close()
+                encoder = nil
+                return nil
+            }
+        }
+    }
+
+    func close() {
+        lock.withLock {
+            encoder?.close()
+            encoder = nil
+            vectorCache.removeAll()
+        }
+    }
+}
+
+#if os(macOS)
+/// Async code-signed `NSXPCConnection` transport implementing `ControlTransportProtocol`
+/// for `ReconcilingControlClient` (supports cancellation and post-timeout receipt reconciliation).
+final class XPCControlTransport: ControlTransportProtocol, @unchecked Sendable {
+    private let xpcLock = NSLock()
+    private var xpcConnection: NSXPCConnection?
+
+    func executeControlJSON(_ requestJSON: String) async throws -> String {
+        try await invokeXPC { proxy, finish in
+            proxy.executeControlJSON(requestJSON) { replyJSON in
+                finish(.success(replyJSON))
+            }
+        }
+    }
+
+    func reconcileReceiptJSON(idempotencyKey: String, principalID: String) async throws -> String {
+        try await invokeXPC { proxy, finish in
+            proxy.reconcileReceiptJSON(idempotencyKey, principalID: principalID) { replyJSON in
+                finish(.success(replyJSON))
+            }
+        }
+    }
+
+    func invalidate() {
+        xpcLock.withLock {
+            xpcConnection?.invalidate()
+            xpcConnection = nil
+        }
+    }
+
+    private func invokeXPC(
+        _ call: @escaping @Sendable (PerglassesControlXPCProtocol, @escaping @Sendable (Result<String, Error>) -> Void) -> Void
+    ) async throws -> String {
+        let conn = ensureXPCConnection()
+        return try await withCheckedThrowingContinuation { continuation in
+            final class OnceGate: @unchecked Sendable {
+                private let lock = NSLock()
+                private var done = false
+                func claim() -> Bool {
+                    lock.withLock {
+                        guard !done else { return false }
+                        done = true
+                        return true
+                    }
+                }
+            }
+            let gate = OnceGate()
+            let finish: @Sendable (Result<String, Error>) -> Void = { result in
+                guard gate.claim() else { return }
+                continuation.resume(with: result)
+            }
+            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ err in
+                finish(.failure(ControlTransportError.xpcFailure(err.localizedDescription)))
+            }) as? PerglassesControlXPCProtocol else {
+                finish(.failure(ControlTransportError.unavailable))
+                return
+            }
+            call(proxy, finish)
+        }
+    }
+
+    private func ensureXPCConnection() -> NSXPCConnection {
+        xpcLock.withLock {
+            if let existing = xpcConnection { return existing }
+            let conn = NSXPCConnection(machServiceName: ControlXPCConstants.machServiceName, options: [])
+            conn.setCodeSigningRequirement(ControlXPCConstants.codeSigningRequirement)
+            conn.remoteObjectInterface = NSXPCInterface(with: PerglassesControlXPCProtocol.self)
+            conn.invalidationHandler = { [weak self] in
+                self?.xpcLock.withLock { self?.xpcConnection = nil }
+            }
+            conn.resume()
+            xpcConnection = conn
+            return conn
+        }
+    }
+}
+#endif
+
+/// Thin unified 7-tool Swift MCP server (`Helpers/perglasses mcp`) over multiplexed async JSON-RPC 2.0.
+///
+/// Backed by `IndexStore`, `Searcher`, `ObserveService` (fail-closed, pre-ranking scoped, vector/hybrid),
+/// and `ReconcilingControlClient` (multi-principal + idempotency + post-timeout receipt reconciliation).
 ///
 /// Tools exposed (strictly 7 — zero screen_capture, clipboard, AppleScript, or Shortcuts):
-///   1. `perglasses_search`   (in-process PerglassesCore FTS5/hybrid search, root-scoped)
-///   2. `perglasses_research` (spawns XAG `ask_round4.py --backend perglasses` on demand, root-scoped)
+///   1. `perglasses_search`   (in-process PerglassesCore FTS5/vector hybrid search, fail-closed root-scoped)
+///   2. `perglasses_research` (spawns XAG `ask_round4.py --backend perglasses` on demand, fail-closed root-scoped)
 ///   3. `os_overview`     (code-signed XPC -> `perglasses-control`)
 ///   4. `app_control`     (code-signed XPC -> `perglasses-control`)
 ///   5. `window_manage`   (code-signed XPC -> `perglasses-control`)
@@ -17,109 +161,146 @@ final class PerglassesMCPServer: @unchecked Sendable {
     private let approvedRoots: [String]
     private let excludedFolders: [String]
     private let approvedCodeRoots: [String]
-    private var store: IndexStore?
-    private var searcher: Searcher?
-    private var codeStore: IndexStore?
-    private var codeSearcher: Searcher?
-
+    private let embedderBox: MCPQueryEmbedderBox
+    private let observeService: ObserveService
+    private let controlClient: ReconcilingControlClient?
     #if os(macOS)
-    private let xpcLock = NSLock()
-    private var xpcConnection: NSXPCConnection?
+    private let xpcTransport: XPCControlTransport?
     #endif
 
-    init(indexDirectory: URL, roots: [String], excludedFolders: [String] = [], codeRoots: [String] = []) {
+    init(
+        indexDirectory: URL,
+        roots: [String],
+        excludedFolders: [String] = [],
+        codeRoots: [String] = [],
+        inheritAppDefaults: Bool = true,
+        queryEmbedder: ObserveQueryEmbedder? = nil,
+        controlTransport: ControlTransportProtocol? = nil
+    ) {
         self.indexDirectory = indexDirectory
-        // If no explicit CLI roots were passed, inherit Perglasses.app's saved approved folder scope
-        // (falling back to the legacy defaults domain if Perglasses.app has not migrated preferences yet).
-        let primaryDefaults = UserDefaults(suiteName: "com.perglasses.app.macOS")
-        let legacyDefaults = UserDefaults(suiteName: AppPaths.legacyDefaultsSuite)
-        let primaryRoots = (primaryDefaults?.stringArray(forKey: "roots") ?? []).filter { !$0.isEmpty }
-        let appDefaults = primaryRoots.isEmpty ? (legacyDefaults ?? primaryDefaults) : primaryDefaults
-        let savedRoots = (appDefaults?.stringArray(forKey: "roots") ?? []).filter { !$0.isEmpty }
-        let savedExcluded = (appDefaults?.stringArray(forKey: "excludedFolders") ?? []).filter { !$0.isEmpty }
-        let savedCodeRoots = (appDefaults?.stringArray(forKey: "codeRoots") ?? []).filter { !$0.isEmpty }
-        self.approvedRoots = roots.isEmpty ? savedRoots : roots
-        self.excludedFolders = excludedFolders.isEmpty ? savedExcluded : excludedFolders
-        self.approvedCodeRoots = codeRoots.isEmpty ? savedCodeRoots : codeRoots
+        // If no explicit CLI roots were passed and inheritance is enabled, inherit Perglasses.app's saved
+        // approved folder scope (falling back to legacyDefaultsSuite before first migration).
+        // If STILL empty, `ObserveService` fails closed (returns 0 files, NEVER falls back to all indexed files).
+        if inheritAppDefaults {
+            let primaryDefaults = UserDefaults(suiteName: "com.perglasses.app.macOS")
+            let legacyDefaults = UserDefaults(suiteName: AppPaths.legacyDefaultsSuite)
+            let primaryRoots = (primaryDefaults?.stringArray(forKey: "roots") ?? []).filter { !$0.isEmpty }
+            let appDefaults = primaryRoots.isEmpty ? (legacyDefaults ?? primaryDefaults) : primaryDefaults
+            let savedRoots = (appDefaults?.stringArray(forKey: "roots") ?? []).filter { !$0.isEmpty }
+            let savedExcluded = (appDefaults?.stringArray(forKey: "excludedFolders") ?? []).filter { !$0.isEmpty }
+            let savedCodeRoots = (appDefaults?.stringArray(forKey: "codeRoots") ?? []).filter { !$0.isEmpty }
+            self.approvedRoots = roots.isEmpty ? savedRoots : roots
+            self.excludedFolders = excludedFolders.isEmpty ? savedExcluded : excludedFolders
+            self.approvedCodeRoots = codeRoots.isEmpty ? savedCodeRoots : codeRoots
+        } else {
+            self.approvedRoots = roots
+            self.excludedFolders = excludedFolders
+            self.approvedCodeRoots = codeRoots
+        }
+
+        let box = MCPQueryEmbedderBox(indexDirectory: indexDirectory)
+        self.embedderBox = box
+        let resolvedEmbedder: ObserveQueryEmbedder = queryEmbedder ?? { query, code, expectedSource in
+            box.embed(query: query, code: code, expectedVectorSource: expectedSource)
+        }
+        self.observeService = ObserveService(
+            indexDirectory: indexDirectory,
+            approvedRoots: self.approvedRoots,
+            excludedFolders: self.excludedFolders,
+            approvedCodeRoots: self.approvedCodeRoots,
+            requireExistingFile: true,
+            queryEmbedder: resolvedEmbedder
+        )
+
+        #if os(macOS)
+        if let customTransport = controlTransport {
+            self.xpcTransport = nil
+            self.controlClient = ReconcilingControlClient(transport: customTransport)
+        } else {
+            let transport = XPCControlTransport()
+            self.xpcTransport = transport
+            self.controlClient = ReconcilingControlClient(transport: transport)
+        }
+        #else
+        if let customTransport = controlTransport {
+            self.controlClient = ReconcilingControlClient(transport: customTransport)
+        } else {
+            self.controlClient = nil
+        }
+        #endif
     }
 
     func serve() -> Int32 {
-        while let line = readLine() {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            guard let data = trimmed.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  obj["jsonrpc"] as? String == "2.0" else {
-                writeJSON(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32600, "message": "Invalid Request"]])
-                continue
+        let rpc = MultiplexedJSONRPCServer(
+            handler: { [self] req in
+                await self.handle(request: req)
+            },
+            writer: { line in
+                FileHandle.standardOutput.write(Data((line + "\n").utf8))
             }
-            guard let id = obj["id"] else { continue } // Notification -> no response
-            guard let method = obj["method"] as? String else {
-                writeJSON(["jsonrpc": "2.0", "id": id, "error": ["code": -32600, "message": "Missing method"]])
-                continue
-            }
-            let params = obj["params"] as? [String: Any] ?? [:]
-            let reply = handle(method: method, id: id, params: params)
-            writeJSON(reply)
+        )
+        let done = DispatchSemaphore(value: 0)
+        Task {
+            await rpc.serveLines { readLine() }
+            done.signal()
         }
+        done.wait()
+        embedderBox.close()
         #if os(macOS)
-        xpcLock.withLock {
-            xpcConnection?.invalidate()
-            xpcConnection = nil
-        }
+        xpcTransport?.invalidate()
         #endif
         return 0
     }
 
-    private func handle(method: String, id: Any, params: [String: Any]) -> [String: Any] {
-        switch method {
+    private func handle(request: MultiplexedJSONRPCServer.Request) async -> String {
+        let params: [String: Any]
+        if let data = request.paramsJSON.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            params = obj
+        } else {
+            params = [:]
+        }
+
+        switch request.method {
         case "initialize":
-            return [
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": [
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": ["tools": [:]],
-                    "serverInfo": ["name": "perglasses", "version": "2.0.0"],
-                ],
-            ]
+            return MultiplexedJSONRPCServer.responseJSON(idJSON: request.idJSON, result: [
+                "protocolVersion": "2024-11-05",
+                "capabilities": ["tools": [:]],
+                "serverInfo": ["name": "perglasses", "version": "3.0.0"],
+            ])
         case "ping":
-            return ["jsonrpc": "2.0", "id": id, "result": [:]]
+            return MultiplexedJSONRPCServer.responseJSON(idJSON: request.idJSON, result: [String: Any]())
         case "tools/list":
-            return ["jsonrpc": "2.0", "id": id, "result": ["tools": Self.toolDefinitions]]
+            return MultiplexedJSONRPCServer.responseJSON(idJSON: request.idJSON, result: ["tools": Self.toolDefinitions])
         case "tools/call":
             guard let name = params["name"] as? String else {
-                return ["jsonrpc": "2.0", "id": id, "error": ["code": -32602, "message": "Missing tool name"]]
+                return MultiplexedJSONRPCServer.errorJSON(idJSON: request.idJSON, code: -32602, message: "Missing tool name")
             }
             let args = params["arguments"] as? [String: Any] ?? [:]
-            let (payload, isError) = callTool(name: name, arguments: args)
-            return [
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": [
-                    "content": [["type": "text", "text": payload]],
-                    "isError": isError,
-                ],
-            ]
+            let (payload, isError) = await callTool(name: name, arguments: args)
+            return MultiplexedJSONRPCServer.responseJSON(idJSON: request.idJSON, result: [
+                "content": [["type": "text", "text": payload]],
+                "isError": isError,
+            ])
         default:
-            return ["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found: \(method)"]]
+            return MultiplexedJSONRPCServer.errorJSON(idJSON: request.idJSON, code: -32601, message: "Method not found: \(request.method)")
         }
     }
 
-    private func callTool(name: String, arguments: [String: Any]) -> (String, Bool) {
+    private func callTool(name: String, arguments: [String: Any]) async -> (String, Bool) {
         switch name {
         case "perglasses_search":
             return runLocalSearch(arguments)
         case "perglasses_research":
-            return runXAGResearch(arguments)
+            return await runXAGResearch(arguments)
         case "os_overview", "app_control", "window_manage", "ui_snapshot", "ui_act":
-            return forwardToControlXPC(tool: name, arguments: arguments)
+            return await forwardToControlXPC(tool: name, arguments: arguments)
         default:
             return ("{\"ok\":false,\"error\":\"Unknown tool \(name)\"}", true)
         }
     }
 
-    // MARK: - 1. In-Process PerglassesCore Search (Zero TCC, Root-Scoped)
+    // MARK: - 1. In-Process PerglassesCore Search (Zero TCC, Fail-Closed Root-Scoped, Vector-Enabled)
 
     private func runLocalSearch(_ args: [String: Any]) -> (String, Bool) {
         guard let query = args["query"] as? String, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -128,48 +309,58 @@ final class PerglassesMCPServer: @unchecked Sendable {
         let code = args["code"] as? Bool ?? false
         let limit = max(1, min((args["limit"] as? NSNumber)?.intValue ?? 15, 50))
         let includeText = args["include_text"] as? Bool ?? true
+        let maxExcerptChars = (args["max_excerpt_chars"] as? NSNumber)?.intValue ?? ObserveService.defaultMaxExcerptChars
         let perSegment = args["per_segment"] as? Bool ?? false
         let kinds = (args["kinds"] as? [String]).map { Set($0.compactMap(FileKind.init(rawValue:))) }
+        let expectedGen = (args["expected_index_gen_id"] as? NSNumber)?.uint64Value
+        let callerRoots = args["roots"] as? [String]
+
+        let req = ObserveRequest(
+            query: query,
+            code: code,
+            kinds: kinds,
+            limit: limit,
+            includeText: includeText,
+            maxExcerptChars: maxExcerptChars,
+            perSegment: perSegment,
+            expectedIndexGenID: expectedGen,
+            callerRoots: callerRoots
+        )
 
         do {
-            let activeSearcher: Searcher
-            if code {
-                if codeSearcher == nil {
-                    let cs = try IndexStore(directory: indexDirectory, file: IndexStore.codeFile)
-                    codeStore = cs
-                    codeSearcher = try Searcher(store: cs, loadVectors: false)
+            let response = try observeService.search(req)
+            if !response.ok {
+                var errPayload: [String: Any] = [
+                    "ok": false,
+                    "error_code": response.errorCode ?? "search_failed",
+                    "error": response.errorMessage ?? "Search failed",
+                    "index_gen_id": response.indexGenID,
+                ]
+                if let expected = response.expectedIndexGenID {
+                    errPayload["expected_index_gen_id"] = expected
                 }
-                activeSearcher = codeSearcher!
-            } else {
-                if searcher == nil {
-                    let s = try IndexStore(directory: indexDirectory, file: IndexStore.mainFile)
-                    store = s
-                    searcher = try Searcher(store: s, loadVectors: false)
-                }
-                activeSearcher = searcher!
+                return (encodeJSON(errPayload), true)
             }
 
-            // Over-fetch before applying root/exclusion filtering so out-of-scope hits never starve valid results.
-            let fetchLimit = min(limit * 4, 200)
-            let rawHits = try activeSearcher.search(query, queryVector: nil, kinds: kinds, limit: fetchLimit,
-                                                    prefixLast: false, perSegment: perSegment)
-            let activeRoots = code ? approvedCodeRoots : approvedRoots
-            let scopedHits: [SearchHit]
-            if activeRoots.isEmpty {
-                scopedHits = Array(rawHits.filter { FileManager.default.fileExists(atPath: $0.path) }.prefix(limit))
-            } else {
-                let scope = FolderSelection.searchScope(folders: activeRoots, skipped: code ? [] : excludedFolders)
-                scopedHits = Array(rawHits.filter { scope.includesExistingFile($0.path) }.prefix(limit))
+            let rows: [[String: Any]] = response.hits.map { obs in
+                var row = hitFields(obs.hit, text: obs.text)
+                if obs.textTruncated { row["text_truncated"] = true }
+                return row
             }
-            let texts = includeText ? (try activeSearcher.texts(ofSegments: scopedHits.map(\.segmentID))) : [:]
-            let rows = scopedHits.map { hitFields($0, text: includeText ? texts[$0.segmentID] : nil) }
-            return (encodeJSON(["ok": true, "query": query, "hits": rows]), false)
+            return (encodeJSON([
+                "ok": true,
+                "query": response.query,
+                "index_gen_id": response.indexGenID,
+                "meaning": response.meaningUsed,
+                "scope_empty": response.scopeEmpty,
+                "hits": rows,
+            ]), false)
         } catch {
             return (encodeJSON(["ok": false, "error": "\(error)"]), true)
         }
     }
 
-    // MARK: - 2. On-Demand XAG Multi-Hop Research (Root-Scoped)
+    // MARK: - 2. On-Demand XAG Multi-Hop Research (Fail-Closed Root-Scoped)
 
     static func resolveExecutablePath(fallback: String = CommandLine.arguments[0]) -> String {
         if let exeURL = Bundle.main.executableURL {
@@ -196,10 +387,33 @@ final class PerglassesMCPServer: @unchecked Sendable {
         return candidates.first { FileManager.default.fileExists(atPath: $0) }
     }
 
-    private func runXAGResearch(_ args: [String: Any]) -> (String, Bool) {
+    private func runXAGResearch(_ args: [String: Any]) async -> (String, Bool) {
         guard let question = args["question"] as? String, !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return ("{\"ok\":false,\"error\":\"question is required\"}", true)
         }
+        let codeOnly = args["code"] as? Bool ?? false
+        let activeRoots = codeOnly ? approvedCodeRoots : approvedRoots
+        guard !activeRoots.isEmpty else {
+            let gen = (try? observeService.currentIndexGenID(code: codeOnly)) ?? 0
+            return (encodeJSON([
+                "ok": true,
+                "scope_empty": true,
+                "index_gen_id": gen,
+                "answer": "",
+                "evidence": [Any](),
+            ]), false)
+        }
+        if let expectedGen = (args["expected_index_gen_id"] as? NSNumber)?.uint64Value,
+           let freshness = try? observeService.checkFreshness(expectedIndexGenID: expectedGen, code: codeOnly),
+           !freshness.matches {
+            return (encodeJSON([
+                "ok": false,
+                "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                "expected_index_gen_id": expectedGen,
+                "index_gen_id": freshness.currentIndexGenID,
+            ]), true)
+        }
+
         let reranker: String
         if let rawReranker = args["reranker"] {
             guard let s = rawReranker as? String, ["none", "minilm", "m3"].contains(s) else {
@@ -234,34 +448,76 @@ final class PerglassesMCPServer: @unchecked Sendable {
             argv.append(contentsOf: approvedCodeRoots)
         }
         if args["first_only"] as? Bool == true { argv.append("--first-only") }
-        if args["code"] as? Bool == true { argv.append("--code") }
+        if codeOnly { argv.append("--code") }
         if args["include_code"] as? Bool == true { argv.append("--include-code") }
         process.arguments = argv
 
         let outPipe = Pipe()
         process.standardOutput = outPipe
         process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if process.terminationStatus == 0, !text.isEmpty {
-                return (text, false)
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        try process.run()
+                        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+                        process.waitUntilExit()
+                        let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if process.terminationStatus == 0, !text.isEmpty {
+                            continuation.resume(returning: (text, false))
+                        } else {
+                            continuation.resume(returning: (self.encodeJSON(["ok": false, "error": text.isEmpty ? "XAG research failed" : text]), true))
+                        }
+                    } catch {
+                        continuation.resume(returning: (self.encodeJSON(["ok": false, "error": "\(error)"]), true))
+                    }
+                }
             }
-            return (encodeJSON(["ok": false, "error": text.isEmpty ? "XAG research failed" : text]), true)
-        } catch {
-            return (encodeJSON(["ok": false, "error": "\(error)"]), true)
+        } onCancel: {
+            if process.isRunning {
+                process.terminate()
+            }
         }
     }
 
-    // MARK: - 3..7. Code-Signed XPC Forwarding -> perglasses-control
+    // MARK: - 3..7. Code-Signed XPC Forwarding -> perglasses-control (With Freshness + Reconciliation)
 
-    private func forwardToControlXPC(tool: String, arguments: [String: Any]) -> (String, Bool) {
-        #if os(macOS)
+    private func forwardToControlXPC(tool: String, arguments: [String: Any]) async -> (String, Bool) {
+        guard let controlClient else {
+            return ("{\"ok\":false,\"error\":\"macOS only\"}", true)
+        }
+
+        // Enforce index freshness guard when an agent supplies `expected_index_gen_id` on an act/follow-up call.
+        let expectedGen = (arguments["expected_index_gen_id"] as? NSNumber)?.uint64Value
+        if let expectedGen {
+            do {
+                let freshness = try observeService.checkFreshness(expectedIndexGenID: expectedGen, code: false)
+                if !freshness.matches {
+                    return (encodeJSON([
+                        "ok": false,
+                        "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                        "expected_index_gen_id": expectedGen,
+                        "index_gen_id": freshness.currentIndexGenID,
+                        "error": "Index generation changed since last Observe call",
+                    ]), true)
+                }
+            } catch {
+                return (encodeJSON([
+                    "ok": false,
+                    "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                    "error": "Unable to verify index_gen_id: \(error)",
+                ]), true)
+            }
+        }
+
         let req = ControlRPCRequest(
             tool: tool,
             grant_id: arguments["grant_id"] as? String,
+            principal_id: arguments["principal_id"] as? String,
+            run_id: arguments["run_id"] as? String,
+            idempotency_key: arguments["idempotency_key"] as? String,
+            expected_index_gen_id: expectedGen,
             bundle_id: arguments["bundle_id"] as? String,
             action: arguments["action"] as? String,
             snapshot_id: arguments["snapshot_id"] as? String,
@@ -276,77 +532,10 @@ final class PerglassesMCPServer: @unchecked Sendable {
             height: (arguments["height"] as? NSNumber)?.doubleValue,
             tile: arguments["tile"] as? String
         )
-        guard let reqData = try? JSONEncoder().encode(req),
-              let reqJSON = String(data: reqData, encoding: .utf8) else {
-            return ("{\"ok\":false,\"error\":\"encode_failed\"}", true)
-        }
-
-        let conn = ensureXPCConnection()
-        let sema = DispatchSemaphore(value: 0)
-        final class Box: @unchecked Sendable {
-            private let lock = NSLock()
-            private var value = "{\"ok\":false,\"error_code\":\"xpc_unavailable\"}"
-            func set(_ newValue: String) { lock.withLock { value = newValue } }
-            func get() -> String { lock.withLock { value } }
-        }
-        let box = Box()
-
-        let proxy = conn.remoteObjectProxyWithErrorHandler { [weak self] err in
-            let encoded = self?.encodeJSON(["ok": false, "error_code": "xpc_error", "error": err.localizedDescription])
-                ?? "{\"ok\":false,\"error_code\":\"xpc_error\"}"
-            box.set(encoded)
-            sema.signal()
-        } as? PerglassesControlXPCProtocol
-
-        proxy?.executeControlJSON(reqJSON) { replyJSON in
-            box.set(replyJSON)
-            sema.signal()
-        }
-        if sema.wait(timeout: .now() + .seconds(5)) == .timedOut {
-            return ("{\"ok\":false,\"error_code\":\"timeout\"}", true)
-        }
-        let result = box.get()
-        let isErr: Bool
-        if let data = result.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let ok = obj["ok"] as? Bool {
-                isErr = !ok
-            } else {
-                isErr = obj["error"] != nil || obj["error_code"] != nil
-            }
-        } else {
-            isErr = true
-        }
-        return (result, isErr)
-        #else
-        return ("{\"ok\":false,\"error\":\"macOS only\"}", true)
-        #endif
+        return await controlClient.execute(req)
     }
-
-    #if os(macOS)
-    private func ensureXPCConnection() -> NSXPCConnection {
-        xpcLock.withLock {
-            if let existing = xpcConnection { return existing }
-            let conn = NSXPCConnection(machServiceName: ControlXPCConstants.machServiceName, options: [])
-            conn.setCodeSigningRequirement(ControlXPCConstants.codeSigningRequirement)
-            conn.remoteObjectInterface = NSXPCInterface(with: PerglassesControlXPCProtocol.self)
-            conn.invalidationHandler = { [weak self] in
-                self?.xpcLock.withLock { self?.xpcConnection = nil }
-            }
-            conn.resume()
-            xpcConnection = conn
-            return conn
-        }
-    }
-    #endif
 
     // MARK: - JSON Helpers & 7-Tool Schema
-
-    private func writeJSON(_ dict: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: dict),
-              let line = String(data: data, encoding: .utf8) else { return }
-        FileHandle.standardOutput.write(Data((line + "\n").utf8))
-    }
 
     private func encodeJSON(_ dict: [String: Any]) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
@@ -358,7 +547,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
         [
         [
             "name": "perglasses_search",
-            "description": "Fast on-device multimodal search across Perglasses approved index roots (no TCC).",
+            "description": "Fast on-device multimodal search across Perglasses approved index roots (fail-closed, zero TCC, returns index_gen_id).",
             "inputSchema": [
                 "type": "object",
                 "properties": [
@@ -367,7 +556,10 @@ final class PerglassesMCPServer: @unchecked Sendable {
                     "code": ["type": "boolean"],
                     "limit": ["type": "integer"],
                     "include_text": ["type": "boolean"],
+                    "max_excerpt_chars": ["type": "integer", "description": "Max characters per segment excerpt (default 1200, cap 4000)."],
                     "per_segment": ["type": "boolean"],
+                    "expected_index_gen_id": ["type": "integer", "description": "Optional monotonic index_gen_id freshness guard; returns stale on mismatch."],
+                    "roots": ["type": "array", "items": ["type": "string"], "description": "Optional subset of approved roots to narrow search scope."],
                 ],
                 "required": ["query"],
             ],
@@ -383,6 +575,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
                     "include_code": ["type": "boolean"],
                     "reranker": ["type": "string", "enum": ["none", "minilm", "m3"]],
                     "first_only": ["type": "boolean"],
+                    "expected_index_gen_id": ["type": "integer"],
                 ],
                 "required": ["question"],
             ],
@@ -392,7 +585,12 @@ final class PerglassesMCPServer: @unchecked Sendable {
             "description": "Inspect macOS lock/secure-input/TCC state, active human grant, and on-screen windows (denylisted apps masked).",
             "inputSchema": [
                 "type": "object",
-                "properties": ["grant_id": ["type": "string"]],
+                "properties": [
+                    "grant_id": ["type": "string"],
+                    "principal_id": ["type": "string"],
+                    "run_id": ["type": "string"],
+                    "expected_index_gen_id": ["type": "integer"],
+                ],
             ],
         ],
         [
@@ -402,6 +600,10 @@ final class PerglassesMCPServer: @unchecked Sendable {
                 "type": "object",
                 "properties": [
                     "grant_id": ["type": "string"],
+                    "principal_id": ["type": "string"],
+                    "run_id": ["type": "string"],
+                    "idempotency_key": ["type": "string"],
+                    "expected_index_gen_id": ["type": "integer"],
                     "bundle_id": ["type": "string"],
                     "action": ["type": "string", "enum": ["activate", "hide", "launch", "quit"]],
                 ],
@@ -415,6 +617,10 @@ final class PerglassesMCPServer: @unchecked Sendable {
                 "type": "object",
                 "properties": [
                     "grant_id": ["type": "string"],
+                    "principal_id": ["type": "string"],
+                    "run_id": ["type": "string"],
+                    "idempotency_key": ["type": "string"],
+                    "expected_index_gen_id": ["type": "integer"],
                     "bundle_id": ["type": "string"],
                     "action": ["type": "string", "enum": ["move", "resize", "tile", "minimize", "raise"]],
                     "x": ["type": "number"], "y": ["type": "number"],
@@ -431,6 +637,9 @@ final class PerglassesMCPServer: @unchecked Sendable {
                 "type": "object",
                 "properties": [
                     "grant_id": ["type": "string"],
+                    "principal_id": ["type": "string"],
+                    "run_id": ["type": "string"],
+                    "expected_index_gen_id": ["type": "integer"],
                     "bundle_id": ["type": "string"],
                 ],
             ],
@@ -442,6 +651,10 @@ final class PerglassesMCPServer: @unchecked Sendable {
                 "type": "object",
                 "properties": [
                     "grant_id": ["type": "string"],
+                    "principal_id": ["type": "string"],
+                    "run_id": ["type": "string"],
+                    "idempotency_key": ["type": "string", "description": "Client-assigned key deduplicating retried mutations via broker receipt reconciliation."],
+                    "expected_index_gen_id": ["type": "integer"],
                     "bundle_id": ["type": "string"],
                     "snapshot_id": ["type": "string"],
                     "generation": ["type": "integer"],
@@ -461,7 +674,9 @@ final class PerglassesMCPServer: @unchecked Sendable {
 func mcpServer(_ args: Arguments) throws -> Int32 {
     let server = PerglassesMCPServer(
         indexDirectory: args.indexFolder,
-        roots: args.positional.map { Arguments.folderURL($0).path }
+        roots: args.positional.map { Arguments.folderURL($0).path },
+        excludedFolders: (args.lists["--exclude"] ?? []).map { Arguments.folderURL($0).path },
+        codeRoots: (args.lists["--code-root"] ?? []).map { Arguments.folderURL($0).path }
     )
     return server.serve()
 }

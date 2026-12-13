@@ -21,6 +21,7 @@ public protocol PerglassesControlXPCProtocol {
     func pauseGrant(_ reason: String, reply: @escaping (String) -> Void)
     func resumeGrant(_ reply: @escaping (String) -> Void)
     func approveActionOnce(_ grantID: String, fingerprint: String, reply: @escaping (String) -> Void)
+    func reconcileReceiptJSON(_ idempotencyKey: String, principalID: String, reply: @escaping (String) -> Void)
 }
 #endif
 
@@ -157,10 +158,14 @@ public struct UISnapshotResponse: Codable, Equatable, Sendable {
     }
 }
 
-/// Envelope for XPC control requests.
+/// Envelope for XPC control requests (supports multi-principal routing, idempotency, and index freshness).
 public struct ControlRPCRequest: Codable, Sendable {
     public let tool: String
     public let grant_id: String?
+    public let principal_id: String?
+    public let run_id: String?
+    public let idempotency_key: String?
+    public let expected_index_gen_id: UInt64?
     public let bundle_id: String?
     public let action: String?
     public let snapshot_id: String?
@@ -179,6 +184,10 @@ public struct ControlRPCRequest: Codable, Sendable {
     public init(
         tool: String,
         grant_id: String? = nil,
+        principal_id: String? = nil,
+        run_id: String? = nil,
+        idempotency_key: String? = nil,
+        expected_index_gen_id: UInt64? = nil,
         bundle_id: String? = nil,
         action: String? = nil,
         snapshot_id: String? = nil,
@@ -196,6 +205,10 @@ public struct ControlRPCRequest: Codable, Sendable {
     ) {
         self.tool = tool
         self.grant_id = grant_id
+        self.principal_id = principal_id
+        self.run_id = run_id
+        self.idempotency_key = idempotency_key
+        self.expected_index_gen_id = expected_index_gen_id
         self.bundle_id = bundle_id
         self.action = action
         self.snapshot_id = snapshot_id
@@ -210,6 +223,32 @@ public struct ControlRPCRequest: Codable, Sendable {
         self.height = height
         self.tile = tile
         self.perglasses_pid = perglasses_pid
+    }
+}
+
+/// Receipt reconciliation response returned by `perglasses-control` for a given `(principal_id, idempotency_key)`.
+public struct ControlReceiptReconciliation: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let status: String          // "completed" | "in_flight" | "not_found"
+    public let principal_id: String
+    public let idempotency_key: String
+    public let reply_json: String?
+    public let committed_at: Double?
+
+    public init(
+        ok: Bool,
+        status: String,
+        principal_id: String,
+        idempotency_key: String,
+        reply_json: String? = nil,
+        committed_at: Double? = nil
+    ) {
+        self.ok = ok
+        self.status = status
+        self.principal_id = principal_id
+        self.idempotency_key = idempotency_key
+        self.reply_json = reply_json
+        self.committed_at = committed_at
     }
 }
 
@@ -241,22 +280,40 @@ public struct ControlConfirmationRequest: Codable, Equatable, Sendable {
 
 public struct MintGrantRequest: Codable, Sendable {
     public let grant_id: String?
+    public let principal_id: String?
+    public let run_id: String?
     public let bundle_id: String
     public let app_name: String
     public let mode: String
     public let idle_ttl_s: Double
+    public let allowed_bundle_ids: [String]?
+    public let allowed_roots: [String]?
+    public let tier_ceiling: Int?
+    public let max_ops_per_minute: Int?
 
     public init(
         grant_id: String? = nil,
+        principal_id: String? = nil,
+        run_id: String? = nil,
         bundle_id: String,
         app_name: String,
         mode: String = "safe",
-        idle_ttl_s: Double = 900
+        idle_ttl_s: Double = 900,
+        allowed_bundle_ids: [String]? = nil,
+        allowed_roots: [String]? = nil,
+        tier_ceiling: Int? = nil,
+        max_ops_per_minute: Int? = nil
     ) {
         self.grant_id = grant_id
+        self.principal_id = principal_id
+        self.run_id = run_id
         self.bundle_id = bundle_id
         self.app_name = app_name
         self.mode = mode
         self.idle_ttl_s = idle_ttl_s
+        self.allowed_bundle_ids = allowed_bundle_ids
+        self.allowed_roots = allowed_roots
+        self.tier_ceiling = tier_ceiling
+        self.max_ops_per_minute = max_ops_per_minute
     }
 }

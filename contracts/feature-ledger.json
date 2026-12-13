@@ -796,7 +796,7 @@
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Recipe dry-run and undo run in the Spotlight panel." },
         "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "HumanGestureToken and undo journal are enforced automatically." },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only desktop execution engine." },
-        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Current RecipeIR supports T0–T2 steps only; T3 broker-backed recipe steps are not yet exposed as a RecipeStep primitive and RecipeExecutor is never exposed to XPC." },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "RecipeExecutor stays strictly isolated from XPC; T3 brokerControlAction steps require an explicit human-minted broker grant via RecipeHostDelegate and RecipeIR is never exposed to XPC or MCP." },
         "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Human-only Reflex/Recipe engine is intentionally isolated at compile time and runtime from MCPServer." },
         "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Not part of multi-hop passage retrieval." },
         "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Persists recipe-undo.json with 0600 permissions." }
@@ -2276,6 +2276,178 @@
             { "file": "Sources/PerglassesApp/Resources/Localizable.xcstrings", "symbol": "sourceLanguage" },
             { "file": "scripts/build.sh", "symbol": "xcstringstool" },
             { "file": "scripts/verify-i18n.py", "symbol": "TIER1_LOCALES" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "FEAT-SOV-01",
+      "domain": "Sovereign ABI & Scope Hardening (v0.3)",
+      "milestone": "v0.3-P1",
+      "name": "Fail-Closed Pre-Ranking Observe Scope, Vector Hybrid MCP Search, Bounded Excerpts & indexGenID Freshness",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesCoreTests/SovereignObserveTests.swift", "symbol": "emptyApprovedRootsFailsClosedWithZeroLeakage" },
+        { "file": "Tests/PerglassesCoreTests/SovereignObserveTests.swift", "symbol": "preRankingScopeFilteringNeverStarvesInScopeHits" },
+        { "file": "Tests/PerglassesCoreTests/SovereignObserveTests.swift", "symbol": "vectorHybridSearchOverObserveServiceAndGracefulBM25Fallback" },
+        { "file": "Tests/PerglassesCoreTests/SovereignObserveTests.swift", "symbol": "includeTextCapsDefaultExcerptToPreventExfiltration" },
+        { "file": "Tests/PerglassesCoreTests/SovereignObserveTests.swift", "symbol": "indexGenIDIncrementsOnMutationsAndDetectsStale" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Pre-ranking MCP Observe scope and indexGenID freshness govern agent/CLI search calls." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "IndexStore indexGenID increments transparently under main window indexing." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Enforced automatically using approved roots from Settings." },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Storage/IndexStore.swift", "symbol": "func indexGenID" },
+            { "file": "Sources/PerglassesCore/Search/Searcher.swift", "symbol": "struct SearchScopePolicy" },
+            { "file": "Sources/PerglassesCore/Search/ObserveService.swift", "symbol": "class ObserveService" }
+          ]
+        },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Read-only Observe scope enforcement runs in PerglassesCore/PerglassesCLI without XPC." },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "MCPQueryEmbedderBox" },
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "expected_index_gen_id" },
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "max_excerpt_chars" }
+          ]
+        },
+        "xag_deep_search": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "scope_empty" }
+          ]
+        },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Pure Swift kernel hardening with zero external packaging artifacts." }
+      }
+    },
+    {
+      "id": "FEAT-SOV-02",
+      "domain": "Sovereign ABI & Scope Hardening (v0.3)",
+      "milestone": "v0.3-P1",
+      "name": "Multi-Principal GrantLedger (principal_id + run_id + Quotas + Tier Ceiling) & Exclusive ForegroundControlLease",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesControlTests/SovereignControlAdversarialTests.swift", "symbol": "multiPrincipalGrantLedgerIsolationAndGlobalKillSwitch" },
+        { "file": "Tests/PerglassesControlTests/SovereignControlAdversarialTests.swift", "symbol": "perPrincipalRateBudgetEnforcementIsIsolated" },
+        { "file": "Tests/PerglassesControlTests/SovereignControlAdversarialTests.swift", "symbol": "exclusiveForegroundControlLeaseSerializesActAndAllowsConcurrentObserve" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Multi-principal GrantLedger and ForegroundControlLease run inside PerglassesControl and perglasses-control." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Grant ledger runs in PerglassesControl and XPC broker." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Human-initiated local flows remain backward-compatible via human:local default principal." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Principal identity and quotas are enforced by the broker." },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControl/ControlPolicy.swift", "symbol": "typealias GrantLedger" },
+            { "file": "Sources/PerglassesControl/ControlPolicy.swift", "symbol": "class ForegroundControlLease" },
+            { "file": "Sources/PerglassesControlBroker/AXBroker.swift", "symbol": "foregroundLease" }
+          ]
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControl/ControlProtocol.swift", "symbol": "principal_id" },
+            { "file": "Sources/PerglassesControl/ControlProtocol.swift", "symbol": "idempotency_key" }
+          ]
+        },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No XAG involvement." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Compiled into PerglassesControl and Helpers/perglasses-control." }
+      }
+    },
+    {
+      "id": "FEAT-SOV-03",
+      "domain": "Sovereign ABI & Scope Hardening (v0.3)",
+      "milestone": "v0.3-P1",
+      "name": "Multiplexed Async JSON-RPC MCP Loop ($/cancelRequest) & Post-Timeout Receipt Reconciliation",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesControlTests/SovereignControlAdversarialTests.swift", "symbol": "forcedXPCTimeoutInjectionAndRetryProducesZeroDuplicateMutations" },
+        { "file": "Tests/PerglassesControlTests/SovereignControlAdversarialTests.swift", "symbol": "multiplexedJSONRPCConcurrentExecutionAndExplicitCancellation" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Headless MCP JSON-RPC transport and broker receipt ledger." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Headless MCP JSON-RPC transport and broker receipt ledger." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Transparent reliability layer." },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControl/MCPTransport.swift", "symbol": "class MultiplexedJSONRPCServer" },
+            { "file": "Sources/PerglassesControl/MCPTransport.swift", "symbol": "class ReconcilingControlClient" }
+          ]
+        },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControl/ControlPolicy.swift", "symbol": "class IdempotencyLedger" },
+            { "file": "Sources/PerglassesControlBroker/main.swift", "symbol": "reconcileReceiptJSON" }
+          ]
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "MultiplexedJSONRPCServer" },
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "XPCControlTransport" }
+          ]
+        },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No XAG involvement." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Shipped inside Helpers/perglasses and Helpers/perglasses-control." }
+      }
+    },
+    {
+      "id": "FEAT-SOV-04",
+      "domain": "Sovereign ABI & Scope Hardening (v0.3)",
+      "milestone": "v0.3-P1",
+      "name": "ConstitutionEpoch Schema, CI Target-Isolation Wall, Minimal Entitlements Guard & T3 RecipeIR Reconciliation",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesControlTests/TargetIsolationAndEntitlementsTests.swift", "symbol": "packageSwiftTargetIsolationTransitiveWall" },
+        { "file": "Tests/PerglassesControlTests/TargetIsolationAndEntitlementsTests.swift", "symbol": "entitlementsStayMinimalWithoutSprawl" },
+        { "file": "Tests/PerglassesControlTests/TargetIsolationAndEntitlementsTests.swift", "symbol": "constitutionEpochSchemaContractIntegrity" },
+        { "file": "Tests/PerglassesLauncherTests/ReflexKernelTests.swift", "symbol": "t3InteractiveOSUIRecipeReconciliation" },
+        { "file": "Tests/PerglassesLauncherTests/ReflexKernelTests.swift", "symbol": "warmPathLatencyAndZeroWorkerSpawnInvariant" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/RecipeIR.swift", "symbol": "brokerControlAction" },
+            { "file": "Sources/PerglassesLauncher/RecipeIR.swift", "symbol": "func reflexDigest" },
+            { "file": "Sources/PerglassesLauncher/RecipeExecutor.swift", "symbol": "t3GrantRequired" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "ConstitutionEpoch and target isolation are contract/kernel invariants." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "No Settings UI sprawl required." },
+        "cli": { "status": "na", "evidence": [], "waiver_reason": "Locked by compile-time target isolation wall." },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControl/ConstitutionEpoch.swift", "symbol": "struct ConstitutionEpoch" },
+            { "file": "Sources/PerglassesControlBroker/AXBroker.swift", "symbol": "grant_ledger_hash" }
+          ]
+        },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "RecipeIR and HumanGestureIssuer remain strictly excluded from MCP at compile time and runtime." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No XAG involvement." },
+        "packaging_dist": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "contracts/constitution-epoch.schema.json", "symbol": "grant_ledger_hash" },
+            { "file": "Resources/Perglasses.entitlements", "symbol": "com.apple.security.automation.apple-events" }
           ]
         }
       }

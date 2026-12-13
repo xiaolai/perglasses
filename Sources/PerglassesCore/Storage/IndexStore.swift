@@ -239,6 +239,9 @@ public final class IndexStore {
     }
     // MARK: Meta
 
+    /// Meta key storing the monotonic index generation counter (`indexGenID`) for staleness detection.
+    public static let indexGenMetaKey = "index_gen_id"
+
     public func meta(_ key: String) throws -> String? {
         var value: String?
         try db.query("SELECT value FROM meta WHERE key = ?", [.text(key)]) { value = $0.text(0) }
@@ -252,6 +255,22 @@ public final class IndexStore {
         } else {
             try db.run("DELETE FROM meta WHERE key = ?", [.text(key)])
         }
+    }
+
+    /// Returns the monotonic index generation ID (`0` on a fresh index, incremented atomically on every mutation).
+    public func indexGenID() throws -> UInt64 {
+        guard let raw = try meta(Self.indexGenMetaKey), let parsed = UInt64(raw) else { return 0 }
+        return parsed
+    }
+
+    /// Atomically increments `index_gen_id` in `meta` and returns the new monotonic generation ID.
+    @discardableResult
+    public func bumpIndexGenID() throws -> UInt64 {
+        try db.run("""
+            INSERT INTO meta(key, value) VALUES(?, '1')
+            ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
+            """, [.text(Self.indexGenMetaKey)])
+        return try indexGenID()
     }
 
     // MARK: Files
@@ -311,6 +330,7 @@ public final class IndexStore {
                         .int(Int64(bitPattern: file.inode)), .int(Int64(bitPattern: file.device))])
             let id = db.lastInsertID
             try addNameRow(file: id, path: file.path)
+            _ = try bumpIndexGenID()
             return id
         }
     }
@@ -324,6 +344,7 @@ public final class IndexStore {
                     info = NULL, indexed_at = NULL WHERE id = ?
                 """, [.text(file.kind.rawValue), .int(file.size), .double(file.mtime),
                       .int(Int64(bitPattern: file.inode)), .int(Int64(bitPattern: file.device)), .int(id)])
+            _ = try bumpIndexGenID()
         }
     }
 
@@ -333,6 +354,7 @@ public final class IndexStore {
             try deleteSegments(of: id, keepingName: true)
             try db.run("UPDATE files SET state = 'pending', detail = NULL, info = NULL, indexed_at = NULL WHERE id = ?",
                        [.int(id)])
+            _ = try bumpIndexGenID()
         }
     }
 
@@ -345,12 +367,16 @@ public final class IndexStore {
                 UPDATE fts SET name = ?, body = ? WHERE rowid IN (SELECT id FROM segments WHERE file = ? AND kind = 'name')
                 """, [.text(SearchText.indexable(Self.nameText(path))), .text(SearchText.indexable(Self.folderText(path))),
                       .int(id)])
+            _ = try bumpIndexGenID()
         }
     }
 
     public func delete(_ id: Int64) throws {
-        try db.run("DELETE FROM fts WHERE rowid IN (SELECT id FROM segments WHERE file = ?)", [.int(id)])
-        try db.run("DELETE FROM files WHERE id = ?", [.int(id)])
+        try db.transaction {
+            try db.run("DELETE FROM fts WHERE rowid IN (SELECT id FROM segments WHERE file = ?)", [.int(id)])
+            try db.run("DELETE FROM files WHERE id = ?", [.int(id)])
+            _ = try bumpIndexGenID()
+        }
     }
 
     /// Removes every file that isn't under one of `roots` (folders taken out of the app). Returns how many went.
@@ -409,6 +435,7 @@ public final class IndexStore {
             try db.run("DELETE FROM segments WHERE kind != 'name'")
             try db.run("UPDATE files SET state = 'pending', detail = NULL, info = NULL, indexed_at = NULL")
             try setMeta("fingerprint", nil)
+            _ = try bumpIndexGenID()
         }
     }
 
@@ -475,8 +502,11 @@ public final class IndexStore {
     public func finish(_ id: Int64, state: String, detail: String? = nil, info: [String: String] = [:]) throws {
         let json = info.isEmpty ? nil : (try? JSONSerialization.data(withJSONObject: info, options: [.sortedKeys]))
             .flatMap { String(data: $0, encoding: .utf8) }
-        try db.run("UPDATE files SET state = ?, detail = ?, info = ?, indexed_at = ? WHERE id = ?",
-                   [.text(state), .optional(detail), .optional(json), .double(Date().timeIntervalSince1970), .int(id)])
+        try db.transaction {
+            try db.run("UPDATE files SET state = ?, detail = ?, info = ?, indexed_at = ? WHERE id = ?",
+                       [.text(state), .optional(detail), .optional(json), .double(Date().timeIntervalSince1970), .int(id)])
+            _ = try bumpIndexGenID()
+        }
     }
 
     /// Files read once more because Perglasses reads them better now, each kind once per index (the schema stays as it was,
@@ -532,6 +562,7 @@ public final class IndexStore {
                 try db.run("INSERT INTO fts(rowid, name, body, original) VALUES(?, '', ?, ?)",
                            [.int(db.lastInsertID)] + Self.keywordText(text))
             }
+            _ = try bumpIndexGenID()
         }
     }
 

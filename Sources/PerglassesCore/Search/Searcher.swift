@@ -1,5 +1,41 @@
 import Foundation
 
+/// Fail-closed pre-ranking scope policy for authorized root folders & exclusions.
+///
+/// When `roots` is empty, `isEmpty == true` and `Searcher` returns `[]` immediately — NEVER falling back to all indexed files.
+public struct SearchScopePolicy: Equatable, Sendable {
+    public let selection: FolderSelection
+    public let rawRoots: [String]
+    public let rawExcludedFolders: [String]
+    public let requireExistingFile: Bool
+
+    public var isEmpty: Bool { selection.folders.isEmpty }
+
+    public init(roots: [String], excludedFolders: [String] = [], requireExistingFile: Bool = true) {
+        let nonEmptyRoots = roots.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let nonEmptyExcluded = excludedFolders.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        self.rawRoots = nonEmptyRoots
+        self.rawExcludedFolders = nonEmptyExcluded
+        self.selection = FolderSelection.searchScope(folders: nonEmptyRoots, skipped: nonEmptyExcluded)
+        self.requireExistingFile = requireExistingFile
+    }
+
+    public init(selection: FolderSelection, requireExistingFile: Bool = true) {
+        self.selection = selection
+        self.rawRoots = selection.folders
+        self.rawExcludedFolders = selection.effectiveSkips
+        self.requireExistingFile = requireExistingFile
+    }
+
+    public func includes(_ path: String) -> Bool {
+        guard !isEmpty else { return false }
+        if requireExistingFile {
+            return selection.includesExistingFile(path)
+        }
+        return selection.isSearched(FolderSelection.realPath(path))
+    }
+}
+
 public struct SearchHit: Sendable {
     public let path: String
     public let kind: FileKind
@@ -61,12 +97,18 @@ public final class Searcher {
     /// False for the vectors the later pass adds (`Indexer.finishLongFiles`): scored, but they don't set the scale.
     private var rowSetsScale: [Bool] = []
     private var fileKind: [Int64: FileKind] = [:]
+    private var loadedGenID: UInt64 = 0
     public private(set) var vectorSource: String?
     /// False after `releaseVectors()` (or `loadVectors: false`): keyword search still works, and the next search with
     /// a query vector loads them again.
     public private(set) var vectorsLoaded = false
 
     public var vectorCount: Int { rowFile.count }
+
+    /// The current monotonic `indexGenID` from the backing `IndexStore`.
+    public func currentIndexGenID() throws -> UInt64 {
+        try store.indexGenID()
+    }
 
     /// This is the code index's searcher (`IndexStore.codeFile`): names are looked up as names (`CodeLookup`).
     public var isCode: Bool { store.file.lastPathComponent == IndexStore.codeFile }
@@ -127,6 +169,21 @@ public final class Searcher {
             fileKind[row.int(0)] = FileKind(rawValue: row.text(1) ?? "")
         }
         vectorSource = try store.meta("vector_source")
+        loadedGenID = try store.indexGenID()
+    }
+
+    /// Synchronizes cached file metadata (and loaded vectors, if active) when the index has mutated.
+    private func syncWithStoreIfMutated(needVectors: Bool) throws {
+        let liveGen = try store.indexGenID()
+        if liveGen != loadedGenID {
+            if needVectors || vectorsLoaded {
+                try reload()
+            } else {
+                try reloadFiles()
+            }
+        } else if needVectors && !vectorsLoaded {
+            try reload()
+        }
     }
 
     /// How much finding the query's words counts against meaning (`search`). Code's words count for less: they're
@@ -138,25 +195,37 @@ public final class Searcher {
 
     public func search(_ text: String, queryVector: [Float]?, kinds: Set<FileKind>? = nil, limit: Int = 20,
                        zGate: Double = 2.0, wordWeight: Double? = nil, prefixLast: Bool = false,
-                       perSegment: Bool = false) throws -> [SearchHit] {
+                       perSegment: Bool = false, scope: SearchScopePolicy? = nil) throws -> [SearchHit] {
+        // Fail closed immediately when a caller supplies an empty scope.
+        if let scope, scope.isEmpty { return [] }
+        try syncWithStoreIfMutated(needVectors: queryVector != nil)
+
         let parsed = QueryFilterParser.parse(text)
         let wordWeight = wordWeight ?? (isCode ? Self.codeWordWeight : Self.wordWeight)
         if parsed.isFilterOnly {
-            return try searchFilterOnly(parsed: parsed, scopeKinds: kinds, limit: limit)
+            return try searchFilterOnly(parsed: parsed, scopeKinds: kinds, limit: limit, scope: scope)
         }
-        if queryVector != nil, !vectorsLoaded { try reload() }
         if perSegment {
             return try searchPerSegment(parsed, queryVector: queryVector, kinds: kinds, limit: limit,
-                                        zGate: zGate, wordWeight: wordWeight, prefixLast: prefixLast)
+                                        zGate: zGate, wordWeight: wordWeight, prefixLast: prefixLast, scope: scope)
         }
         let searchText = parsed.freeText
+        let scopedIDs: Set<Int64>?
+        if let scope {
+            let authorized = try authorizedFileIDs(for: scope, scopeKinds: kinds)
+            if authorized.isEmpty { return [] }
+            scopedIDs = authorized
+        } else {
+            scopedIDs = nil
+        }
+
         let prefilteredIDs: Set<Int64>?
         if parsed.hasMetadataFilters {
-            let matching = try matchingFileIDs(for: parsed.filters, scopeKinds: kinds)
+            let matching = try matchingFileIDs(for: parsed.filters, scopeKinds: kinds, scopedIDs: scopedIDs)
             if matching.isEmpty { return [] }
             prefilteredIDs = matching
         } else {
-            prefilteredIDs = nil
+            prefilteredIDs = scopedIDs
         }
         let fileKind = self.fileKind
         let allowed = { (file: Int64) -> Bool in
@@ -165,10 +234,18 @@ public final class Searcher {
         }
 
         // Meaning: score every vector on this query's scale (`meaning`), keep each file's best segment.
+        // When scoped, calibrate `meaning` strictly over authorized rows so out-of-scope vectors never
+        // leak corpus statistics or starve in-scope hits below `zGate`.
         var best: [Int64: (z: Double, cosine: Double, row: Int)] = [:]
         if let query = queryVector, query.count == Vectors.dimension, !rowFile.isEmpty {
             let scores = score(query)
-            let meaning = Self.meaning(scores, rowModality, setsScale: rowSetsScale)
+            let scaleMask: [Bool]
+            if scope != nil {
+                scaleMask = rowFile.indices.map { rowSetsScale[$0] && allowed(rowFile[$0]) }
+            } else {
+                scaleMask = rowSetsScale
+            }
+            let meaning = Self.meaning(scores, rowModality, setsScale: scaleMask)
             for row in 0..<scores.count where allowed(rowFile[row]) {
                 let z = meaning[row]
                 if z > (best[rowFile[row]]?.z ?? -.infinity) { best[rowFile[row]] = (z, Double(scores[row]), row) }
@@ -187,13 +264,15 @@ public final class Searcher {
         }
         if !patterns.isEmpty {
             var seen = Set<Int64>()
+            let (scopeJoin, scopeWhere, scopeParams) = Self.sqlScopeClause(scope: scope, authorizedIDs: prefilteredIDs)
+            let ftsLimit = max(1000, limit * 8)
             try store.db.query("""
                 SELECT s.file, s.id, snippet(fts, 1, '«', '»', '…', 12), fts.original FROM fts
-                JOIN segments s ON s.id = fts.rowid
-                WHERE fts MATCH ? ORDER BY bm25(fts, 3.0, 1.0) LIMIT 1000
-                """, [.text(patterns.joined(separator: " OR "))]) { row in
+                JOIN segments s ON s.id = fts.rowid\(scopeJoin)
+                WHERE fts MATCH ?\(scopeWhere) ORDER BY bm25(fts, 3.0, 1.0) LIMIT ?
+                """, [.text(patterns.joined(separator: " OR "))] + scopeParams + [.int(Int64(ftsLimit))]) { row in
                 let file = row.int(0)
-                guard words.count < 100, allowed(file), seen.insert(file).inserted else { return }
+                guard words.count < max(100, limit * 4), allowed(file), seen.insert(file).inserted else { return }
                 // Text that normalizing changed is quoted as it's written (with its hamza, harakat, joiners).
                 let snippet = row.text(3).flatMap { SearchText.snippet($0, terms: terms) } ?? row.text(2)
                 words.append((file, row.int(1), snippet))
@@ -342,20 +421,24 @@ public final class Searcher {
     }
 
     /// Filter-only local search (e.g. `kind:pdf modified:today`, `in:downloads ext:pdf`, `size:>10mb`) ranked by recency.
-    private func searchFilterOnly(parsed: ParsedSearchQuery, scopeKinds: Set<FileKind>?, limit: Int) throws -> [SearchHit] {
+    private func searchFilterOnly(parsed: ParsedSearchQuery, scopeKinds: Set<FileKind>?, limit: Int,
+                                  scope: SearchScopePolicy? = nil) throws -> [SearchHit] {
         guard limit > 0 else { return [] }
+        if let scope, scope.isEmpty { return [] }
         let (whereSQL, params) = Self.sqlMetadataFilter(filters: parsed.filters, scopeKinds: scopeKinds)
         guard let whereSQL else { return [] }
+        let (pathWhere, pathParams) = Self.sqlFilesPathScopeClause(scope: scope, tableAlias: nil)
 
         var hits: [SearchHit] = []
         try store.db.query("""
             SELECT id, path, kind, mtime, size, info FROM files
-            WHERE \(whereSQL)
+            WHERE \(whereSQL)\(pathWhere)
             ORDER BY mtime DESC, id DESC LIMIT ?
-            """, params + [.int(Int64(max(limit * 8, 400)))]) { row in
+            """, params + pathParams + [.int(Int64(max(limit * 8, 400)))]) { row in
             guard hits.count < limit else { return }
             let fileID = row.int(0)
             guard let path = Self.visiblePath(row.text(1)) else { return }
+            if let scope, !scope.includes(path) { return }
             let kind = FileKind(rawValue: row.text(2) ?? "") ?? .doc
             let modified = row.double(3)
             let size = row.int(4)
@@ -390,9 +473,91 @@ public final class Searcher {
         return hits
     }
 
+    /// Resolves all authorized `files.id` rows matching `scope` via `files.path` index ranges BEFORE ranking.
+    private func authorizedFileIDs(for scope: SearchScopePolicy, scopeKinds: Set<FileKind>?) throws -> Set<Int64> {
+        guard !scope.isEmpty else { return [] }
+        let (pathWhere, pathParams) = Self.sqlFilesPathScopeClause(scope: scope, tableAlias: nil)
+        guard !pathWhere.isEmpty else { return [] }
+
+        var clauses = ["1=1"]
+        var params: [SQLValue] = []
+        if let scopeKinds {
+            if scopeKinds.isEmpty { return [] }
+            let sorted = scopeKinds.map(\.rawValue).sorted()
+            let placeholders = sorted.map { _ in "?" }.joined(separator: ",")
+            clauses.append("kind IN (\(placeholders))")
+            params.append(contentsOf: sorted.map { .text($0) })
+        }
+        var ids = Set<Int64>()
+        try store.db.query(
+            "SELECT id, path FROM files WHERE \(clauses.joined(separator: " AND "))\(pathWhere)",
+            params + pathParams
+        ) { row in
+            guard let path = Self.visiblePath(row.text(1)), scope.includes(path) else { return }
+            ids.insert(row.int(0))
+        }
+        return ids
+    }
+
+    /// Builds a SQLite `AND (...)` path-range filter for `files.path` enforcing authorized roots and effective exclusions.
+    /// Includes both raw and canonical (`realPath`) spellings so `/var/...` and `/private/var/...` rows always match.
+    private static func sqlFilesPathScopeClause(scope: SearchScopePolicy?, tableAlias: String?) -> (String, [SQLValue]) {
+        guard let scope else { return ("", []) }
+        let col = tableAlias.map { "\($0).path" } ?? "path"
+        let allRootSpellings = scope.rawRoots + scope.selection.folders
+        var seenFrom = Set<String>()
+        var rootRanges: [(from: String, to: String)] = []
+        for root in allRootSpellings {
+            for r in IndexStore.pathRanges(under: root) where seenFrom.insert(r.from).inserted {
+                rootRanges.append(r)
+            }
+        }
+        guard !rootRanges.isEmpty else { return (" AND 0", []) }
+
+        var clauses: [String] = []
+        var params: [SQLValue] = []
+
+        let includeExpr = rootRanges.map { _ in "(\(col) >= ? AND \(col) < ?)" }.joined(separator: " OR ")
+        clauses.append("(\(includeExpr))")
+        for r in rootRanges {
+            params.append(.text(r.from))
+            params.append(.text(r.to))
+        }
+
+        // Only push exclusions that don't have a more-specific re-included subfolder inside them.
+        let simpleSkips = (scope.rawExcludedFolders + scope.selection.effectiveSkips).filter { skip in
+            let realSkip = FolderSelection.realPath(skip)
+            return !scope.selection.folders.contains { FolderSelection.isInside($0, realSkip) }
+        }
+        var seenSkip = Set<String>()
+        for skip in simpleSkips {
+            for r in IndexStore.pathRanges(under: skip) where seenSkip.insert(r.from).inserted {
+                clauses.append("NOT (\(col) >= ? AND \(col) < ?)")
+                params.append(.text(r.from))
+                params.append(.text(r.to))
+            }
+        }
+
+        return (" AND " + clauses.joined(separator: " AND "), params)
+    }
+
+    /// Builds an FTS5 pre-ranking scope join/where clause so out-of-scope rows NEVER consume SQLite's BM25 `LIMIT`.
+    private static func sqlScopeClause(scope: SearchScopePolicy?, authorizedIDs: Set<Int64>?) -> (join: String, whereSQL: String, params: [SQLValue]) {
+        if let authorizedIDs, authorizedIDs.count <= 500 {
+            if authorizedIDs.isEmpty { return ("", " AND 0", []) }
+            let list = authorizedIDs.sorted().map(String.init).joined(separator: ",")
+            return ("", " AND s.file IN (\(list))", [])
+        }
+        if let scope {
+            let (pathWhere, pathParams) = sqlFilesPathScopeClause(scope: scope, tableAlias: "f")
+            return (" JOIN files f ON f.id = s.file", pathWhere, pathParams)
+        }
+        return ("", "", [])
+    }
+
     /// Pre-filters SQLite `files` rows matching structured metadata filters (kind, ext, folder, mtime, size).
     /// Finder tags (`tag:`) are checked lazily on final candidates to avoid unnecessary filesystem xattr reads.
-    private func matchingFileIDs(for filters: QueryFilters, scopeKinds: Set<FileKind>?) throws -> Set<Int64> {
+    private func matchingFileIDs(for filters: QueryFilters, scopeKinds: Set<FileKind>?, scopedIDs: Set<Int64>? = nil) throws -> Set<Int64> {
         let (whereSQL, params) = Self.sqlMetadataFilter(filters: filters, scopeKinds: scopeKinds)
         guard let whereSQL else { return [] }
         var fastFilters = filters
@@ -402,12 +567,14 @@ public final class Searcher {
 
         var ids = Set<Int64>()
         try store.db.query("SELECT id, path, kind, mtime, size FROM files WHERE \(whereSQL)", params) { row in
+            let id = row.int(0)
+            if let scopedIDs, !scopedIDs.contains(id) { return }
             guard let path = Self.visiblePath(row.text(1)) else { return }
             let kind = FileKind(rawValue: row.text(2) ?? "") ?? .doc
             let modified = row.double(3)
             let size = row.int(4)
             if fastFilters.matches(path: path, fileKind: kind, modified: modified, size: size) {
-                ids.insert(row.int(0))
+                ids.insert(id)
             }
         }
         return ids
@@ -497,17 +664,28 @@ public final class Searcher {
     /// Segment-level search: returns the strongest matching segments across files (multiple passages from the same
     /// file may appear), preserving the exact same meaning + keyword scoring formula as `search`.
     private func searchPerSegment(_ parsed: ParsedSearchQuery, queryVector: [Float]?, kinds: Set<FileKind>?, limit: Int,
-                                  zGate: Double, wordWeight: Double, prefixLast: Bool) throws -> [SearchHit] {
+                                  zGate: Double, wordWeight: Double, prefixLast: Bool,
+                                  scope: SearchScopePolicy? = nil) throws -> [SearchHit] {
         let clampedLimit = max(0, min(limit, 1000))
         guard clampedLimit > 0 else { return [] }
+        if let scope, scope.isEmpty { return [] }
         let searchText = parsed.freeText
+        let scopedIDs: Set<Int64>?
+        if let scope {
+            let authorized = try authorizedFileIDs(for: scope, scopeKinds: kinds)
+            if authorized.isEmpty { return [] }
+            scopedIDs = authorized
+        } else {
+            scopedIDs = nil
+        }
+
         let prefilteredIDs: Set<Int64>?
         if parsed.hasMetadataFilters {
-            let matching = try matchingFileIDs(for: parsed.filters, scopeKinds: kinds)
+            let matching = try matchingFileIDs(for: parsed.filters, scopeKinds: kinds, scopedIDs: scopedIDs)
             if matching.isEmpty { return [] }
             prefilteredIDs = matching
         } else {
-            prefilteredIDs = nil
+            prefilteredIDs = scopedIDs
         }
         let fileKind = self.fileKind
         let allowed = { (file: Int64) -> Bool in
@@ -518,7 +696,13 @@ public final class Searcher {
         var best: [Int64: (z: Double, cosine: Double, row: Int, file: Int64)] = [:]
         if let query = queryVector, query.count == Vectors.dimension, !rowFile.isEmpty {
             let scores = score(query)
-            let meaning = Self.meaning(scores, rowModality, setsScale: rowSetsScale)
+            let scaleMask: [Bool]
+            if scope != nil {
+                scaleMask = rowFile.indices.map { rowSetsScale[$0] && allowed(rowFile[$0]) }
+            } else {
+                scaleMask = rowSetsScale
+            }
+            let meaning = Self.meaning(scores, rowModality, setsScale: scaleMask)
             for row in 0..<scores.count where allowed(rowFile[row]) {
                 let z = meaning[row]
                 let seg = rowSegment[row]
@@ -539,11 +723,13 @@ public final class Searcher {
         let maxWords = max(100, clampedLimit * 4)
         if !patterns.isEmpty {
             var seen = Set<Int64>()
+            let (scopeJoin, scopeWhere, scopeParams) = Self.sqlScopeClause(scope: scope, authorizedIDs: prefilteredIDs)
+            let ftsLimit = max(1000, maxWords * 4)
             try store.db.query("""
                 SELECT s.file, s.id, snippet(fts, 1, '«', '»', '…', 12), fts.original FROM fts
-                JOIN segments s ON s.id = fts.rowid
-                WHERE fts MATCH ? ORDER BY bm25(fts, 3.0, 1.0) LIMIT 1000
-                """, [.text(patterns.joined(separator: " OR "))]) { row in
+                JOIN segments s ON s.id = fts.rowid\(scopeJoin)
+                WHERE fts MATCH ?\(scopeWhere) ORDER BY bm25(fts, 3.0, 1.0) LIMIT ?
+                """, [.text(patterns.joined(separator: " OR "))] + scopeParams + [.int(Int64(ftsLimit))]) { row in
                 let file = row.int(0)
                 let seg = row.int(1)
                 guard words.count < maxWords, allowed(file), seen.insert(seg).inserted else { return }

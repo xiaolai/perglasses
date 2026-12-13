@@ -36,6 +36,7 @@ public enum RecipeStep: Codable, Equatable, Sendable {
     case notify(title: String, body: String)
     case aiVerb(instruction: String, inputTemplate: String, outputTarget: String) // "paste" | "clipboard" | "preview"
     case runSignedScript(executablePath: String, argv: [String], timeoutMs: Int) // T2 sealed argv escape hatch
+    case brokerControlAction(bundleID: String, operation: String, targetLabel: String?, value: String?) // T3 broker-grant-gated OS UI action
 
     public var capabilityTier: CapabilityTier {
         switch self {
@@ -45,6 +46,8 @@ public enum RecipeStep: Codable, Equatable, Sendable {
             return .t1ReversibleLocal
         case .aiVerb, .runSignedScript:
             return .t2DestructiveOrExternal
+        case .brokerControlAction:
+            return .t3InteractiveOSUI
         }
     }
 
@@ -180,6 +183,7 @@ public enum RecipeValidationError: Error, Equatable, Sendable, LocalizedError {
     case invalidTransformMode(String)
     case tierDowngrade(declared: CapabilityTier, computed: CapabilityTier)
     case secretLikeContent(String)
+    case invalidBrokerControlAction(String)
 
     public var errorDescription: String? {
         switch self {
@@ -203,6 +207,8 @@ public enum RecipeValidationError: Error, Equatable, Sendable, LocalizedError {
             "Declared tier \(declared.badgeTitle) is lower than computed tier \(computed.badgeTitle)"
         case let .secretLikeContent(detail):
             "Recipe contains secret-like content and was rejected (\(detail))"
+        case let .invalidBrokerControlAction(detail):
+            "Invalid T3 brokerControlAction step (\(detail))"
         }
     }
 }
@@ -234,6 +240,31 @@ public nonisolated enum RecipeValidator {
 
     public static let supportedTransformModes: Set<String> = [
         "uppercase", "lowercase", "titlecase", "trim", "slug", "jsonpretty", "stripmarkdown",
+    ]
+
+    /// Bounded T3 broker operations allowed in `RecipeStep.brokerControlAction`.
+    public static let allowedBrokerOperations: Set<String> = [
+        "focus", "scroll_to_visible", "press", "set_value", "menu_invoke",
+    ]
+
+    /// Hard-denied bundle prefixes for T3 broker recipe steps (vaults, Perglasses self, and terminal shells).
+    public static let deniedBrokerBundlePrefixes: [String] = [
+        "com.lixiaolai.claviger",
+        "com.perglasses.app",
+        "com.apple.keychainaccess",
+        "com.apple.passwords",
+        "com.apple.securityagent",
+        "com.apple.localauthentication",
+        "com.apple.coreauthui",
+        "com.agilebits.onepassword",
+        "com.1password.",
+        "com.bitwarden.",
+        "org.keepassxc.",
+        "com.apple.terminal",
+        "com.googlecode.iterm2",
+        "com.mitchellh.ghostty",
+        "dev.warp.warp-stable",
+        "net.kovidgoyal.kitty",
     ]
 
     /// Strips trailing version suffixes (e.g. `python3.12` -> `python`, `bash-5.2` -> `bash`, `node20` -> `node`).
@@ -391,6 +422,20 @@ public nonisolated enum RecipeValidator {
                 if ClipboardPrivacyFilter.isSecretLike(name: recipe.name, keyword: recipe.keyword ?? "", content: template) {
                     throw RecipeValidationError.secretLikeContent("pasteText")
                 }
+            case let .brokerControlAction(bundleID, operation, _, value):
+                let trimmedBundle = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard !trimmedBundle.isEmpty, trimmedBundle.contains(".") else {
+                    throw RecipeValidationError.invalidBrokerControlAction("bundleID must be a valid bundle identifier")
+                }
+                if deniedBrokerBundlePrefixes.contains(where: { trimmedBundle.hasPrefix($0) }) {
+                    throw RecipeValidationError.invalidBrokerControlAction("target bundle '\(bundleID)' is hard-denied")
+                }
+                guard allowedBrokerOperations.contains(operation.lowercased()) else {
+                    throw RecipeValidationError.invalidBrokerControlAction("unsupported broker operation '\(operation)'")
+                }
+                if let value, ClipboardPrivacyFilter.isSecretLike(name: recipe.name, keyword: recipe.keyword ?? "", content: value) {
+                    throw RecipeValidationError.secretLikeContent("brokerControlAction")
+                }
             default:
                 break
             }
@@ -504,6 +549,18 @@ public final class LocalRecipeTrustStore: @unchecked Sendable {
                 entries = candidate
             }
         }
+    }
+
+    /// Computes a deterministic SHA-256 `reflexDigest` over all device-local approved recipe digests
+    /// for inclusion in `ConstitutionEpoch`.
+    public func reflexDigest() -> String {
+        let canonical: String = lock.withLock {
+            entries.keys.sorted().compactMap { id in
+                guard let entry = entries[id] else { return nil }
+                return "\(id):\(entry.canonicalDigest)"
+            }.joined(separator: "\n")
+        }
+        return SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     private func persistEntriesLocked(_ map: [String: TrustEntry]) throws {
