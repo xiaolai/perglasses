@@ -39,12 +39,12 @@ struct SnippetEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
             Text(existing == nil ? "New Snippet" : "Edit Snippet")
-                .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+                .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
 
             Form {
-                TextField("Name", text: $name, prompt: Text("e.g. Signoff"))
-                TextField("Keyword", text: $keyword, prompt: Text("e.g. ;br"))
-                TextField("Category", text: $category, prompt: Text("General"))
+                TextField("Name", text: $name, prompt: Text(verbatim: "e.g. Signoff"))
+                TextField("Keyword", text: $keyword, prompt: Text(verbatim: "e.g. ;br"))
+                TextField("Category", text: $category, prompt: Text(verbatim: "General"))
                 LabeledContent("Global Hotkey") {
                     ShortcutRecorder(
                         combo: hotkeySpec.flatMap(KeyCombo.init),
@@ -165,10 +165,10 @@ struct ActionEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
             Text(existing == nil ? "New Hotkey Action" : "Edit Hotkey Action")
-                .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+                .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
 
             Form {
-                TextField("Title", text: $title, prompt: Text("e.g. Open Notes"))
+                TextField("Title", text: $title, prompt: Text(verbatim: "e.g. Open Notes"))
                 Toggle("Enabled", isOn: $enabled)
                 Picker("Action", selection: $actionKind) {
                     ForEach(ActionKind.allCases, id: \.self) { kind in
@@ -180,7 +180,7 @@ struct ActionEditorSheet: View {
                         Text(kind.title).tag(kind)
                     }
                 }
-                TextField("Keyword", text: $keyword, prompt: Text("Optional panel keyword"))
+                TextField("Keyword", text: $keyword, prompt: Text(verbatim: "Optional search keyword"))
                 LabeledContent("Global Hotkey") {
                     ShortcutRecorder(
                         combo: hotkeySpec.flatMap(KeyCombo.init),
@@ -194,7 +194,7 @@ struct ActionEditorSheet: View {
                         alignment: .trailing
                     )
                 }
-                TextField("Target", text: $target, prompt: Text(targetPrompt))
+                TextField("Target", text: $target, prompt: Text(verbatim: targetPrompt))
                 if actionKind == .pasteSnippet {
                     Toggle("Auto-paste on trigger", isOn: $autoPaste)
                 }
@@ -272,9 +272,9 @@ struct WebSearchEditorSheet: View {
                 .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
 
             Form {
-                TextField("Name", text: $name, prompt: Text("e.g. Google AI Mode"))
-                TextField("Keyword", text: $keyword, prompt: Text("e.g. ai"))
-                TextField("URL Template", text: $urlTemplate, prompt: Text("https://www.google.com/search?q={query}&udm=50"))
+                TextField("Name", text: $name, prompt: Text(verbatim: "e.g. Google AI Mode"))
+                TextField("Keyword", text: $keyword, prompt: Text(verbatim: "e.g. ai"))
+                TextField("URL Template", text: $urlTemplate, prompt: Text(verbatim: "https://www.google.com/search?q={query}&udm=50"))
                 Toggle("Show as fallback in Quick Search", isOn: $isFallback)
             }
             .formStyle(.grouped)

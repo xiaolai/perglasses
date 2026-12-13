@@ -4,8 +4,121 @@ import PerglassesLauncher
 import PerglassesControl
 import SwiftUI
 
-/// Centerpiece pane for Perglasses' Microkernel: Voice/Text → `.pgflow` builder, 3 toggleable Plugin Packs,
-/// personal `workflows/*.pgflow` library, and Sync Folder.
+// MARK: - Shared macOS 26/27 System Settings Components
+
+enum SettingsBadgeStyle {
+    case sidebar
+    case row
+}
+
+/// Native macOS System Settings rounded-square tinted icon badge.
+struct SettingsIconBadge: View {
+    let symbol: String
+    let tint: Color
+    var style: SettingsBadgeStyle = .row
+    var dimmed = false
+
+    var body: some View {
+        let side = style == .sidebar
+            ? PerglassesTokens.settingsSidebarIconSize
+            : PerglassesTokens.settingsRowBadgeSize
+        let radius = style == .sidebar
+            ? PerglassesTokens.settingsSidebarIconCornerRadius
+            : PerglassesTokens.settingsRowBadgeCornerRadius
+        let fontSize = style == .sidebar
+            ? PerglassesTokens.settingsSidebarIconSymbolSize
+            : PerglassesTokens.settingsRowBadgeSymbolSize
+
+        ZStack {
+            if style == .sidebar {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                tint.opacity(PerglassesTokens.settingsSidebarIconTopOpacity),
+                                tint.opacity(PerglassesTokens.settingsSidebarIconBottomOpacity),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                Image(systemName: symbol)
+                    .font(.system(size: fontSize, weight: .semibold))
+                    .foregroundStyle(.white)
+            } else {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(tint.opacity(PerglassesTokens.settingsRowBadgeFillOpacity))
+                Image(systemName: symbol)
+                    .font(.system(size: fontSize, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+        }
+        .frame(width: side, height: side)
+        .opacity(dimmed ? PerglassesTokens.settingsRowBadgeDisabledOpacity : 1)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Clean monospaced keycap shortcut pill matching native macOS System Settings.
+struct SettingsShortcutPill: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.system(size: PerglassesTokens.fontCaption, weight: .medium).monospacedDigit())
+            .tracking(PerglassesTokens.settingsShortcutPillTracking)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, PerglassesTokens.settingsShortcutPillPaddingH)
+            .padding(.vertical, PerglassesTokens.settingsShortcutPillPaddingV)
+            .background(
+                RoundedRectangle(cornerRadius: PerglassesTokens.settingsShortcutPillCornerRadius, style: .continuous)
+                    .fill(Color.primary.opacity(PerglassesTokens.settingsShortcutPillFillOpacity))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: PerglassesTokens.settingsShortcutPillCornerRadius, style: .continuous)
+                    .strokeBorder(
+                        Color.primary.opacity(PerglassesTokens.settingsShortcutPillStrokeOpacity),
+                        lineWidth: PerglassesTokens.hairlineWidth
+                    )
+            )
+            .fixedSize()
+    }
+}
+
+/// Compact semantic status indicator dot + label.
+struct SettingsStatusIndicator: View {
+    let label: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: PerglassesTokens.settingsStatusDotSpacing) {
+            Circle()
+                .fill(tint)
+                .frame(
+                    width: PerglassesTokens.settingsStatusDotSize,
+                    height: PerglassesTokens.settingsStatusDotSize
+                )
+            Text(label)
+                .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+        .fixedSize()
+    }
+}
+
+private extension PluginPackID {
+    var tint: Color {
+        switch self {
+        case .windowTiling: .blue
+        case .webSearch: .teal
+        case .clipboard: .orange
+        }
+    }
+}
+
+// MARK: - Plugins & Workflows Pane
+
+/// Centerpiece pane for creating workflows by voice or text, managing bundled plugins, and organizing personal workflows.
 struct PluginsWorkflowsSettings: View {
     @Bindable var state: SettingsState
     @State private var promptText = ""
@@ -13,173 +126,145 @@ struct PluginsWorkflowsSettings: View {
     @State private var draftPlan: RecipeDryRunPlan?
     @State private var draftHotkey: String?
     @State private var draftStatus: String?
-    @State private var configuringPack: PluginPackID?
     @State private var showingImportRecipe = false
 
     private var voice: VoiceInputService { state.app.launcher.voiceInput }
 
     var body: some View {
         Form {
-            Section {
-                VStack(alignment: .leading, spacing: PerglassesTokens.settingsRowSpacing) {
-                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+            Section("Create Workflow") {
+                VStack(alignment: .leading, spacing: PerglassesTokens.settingsControlSpacing) {
+                    HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
                         TextField(
-                            "Speak or type a new workflow…",
+                            "",
                             text: $promptText,
-                            prompt: Text("e.g. Option Command 7 pastes alice@example.com")
+                            prompt: Text(verbatim: "Describe a shortcut, e.g. \"⌥⌘7 pastes my email\"")
                         )
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Describe a new workflow")
                         .onSubmit { synthesizeDraft() }
 
-                        Button {
-                            voice.toggle { text, isFinal in
-                                promptText = text
-                                if isFinal { synthesizeDraft() }
+                        if voice.isListening {
+                            Button {
+                                voice.toggle { text, isFinal in
+                                    promptText = text
+                                    if isFinal { synthesizeDraft() }
+                                }
+                            } label: {
+                                HStack(spacing: PerglassesTokens.settingsStatusDotSpacing) {
+                                    Image(systemName: "waveform")
+                                    Text("Stop")
+                                }
+                                .padding(.horizontal, PerglassesTokens.settingsMicActivePaddingH)
                             }
-                        } label: {
-                            Image(systemName: voice.isListening ? "waveform.circle.fill" : "mic.fill")
-                                .foregroundStyle(voice.isListening ? Color.red : Color.accentColor)
+                            .buttonStyle(.borderedProminent)
+                            .tint(.red)
+                            .controlSize(.regular)
+                            .help("Stop voice dictation")
+                            .accessibilityLabel("Stop dictation")
+                        } else {
+                            Button {
+                                voice.toggle { text, isFinal in
+                                    promptText = text
+                                    if isFinal { synthesizeDraft() }
+                                }
+                            } label: {
+                                Image(systemName: "mic.fill")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
+                            .help("Dictate a workflow on-device")
+                            .accessibilityLabel("Dictate workflow")
                         }
-                        .buttonStyle(.bordered)
-                        .help(voice.isListening ? "Stop dictation" : "Dictate workflow on-device")
-                        .accessibilityLabel(voice.isListening ? "Stop dictation" : "Dictate workflow")
 
-                        Button("Create .pgflow") {
+                        Button("Create") {
                             synthesizeDraft()
                         }
                         .buttonStyle(.borderedProminent)
+                        .controlSize(.regular)
                         .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
 
-                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        Picker("Dictation Language", selection: Binding(
-                            get: { voice.localeChoice },
-                            set: { voice.localeChoice = $0 }
-                        )) {
-                            ForEach(VoiceDictationLocale.allCases) { loc in
-                                Text(loc.title).tag(loc)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .controlSize(.small)
-
-                        if let note = voice.statusNote ?? draftStatus {
+                    if let note = voice.statusNote ?? draftStatus {
+                        Label {
                             Text(note)
                                 .font(.system(size: PerglassesTokens.fontCaption))
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                                .lineLimit(2)
+                        } icon: {
+                            Image(systemName: voice.isListening ? "waveform" : "info.circle")
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(voice.isListening ? Color.red : Color.secondary)
                         }
-                        Spacer(minLength: 0)
                     }
 
                     if let draft = draftFlow, let plan = draftPlan {
                         draftPreviewCard(draft, plan: plan)
                     }
                 }
-            } header: {
-                Text("Talk Once → Live Forever (Voice or Text to .pgflow)")
+
+                Picker("Voice Language", selection: Binding(
+                    get: { voice.localeChoice },
+                    set: { voice.localeChoice = $0 }
+                )) {
+                    ForEach(VoiceDictationLocale.allCases) { loc in
+                        Text(loc.title).tag(loc)
+                    }
+                }
+                .pickerStyle(.menu)
             }
 
-            Section("Bundled Plugin Packs") {
+            Section("Bundled Plugins") {
                 ForEach(PluginPackID.allCases) { pack in
-                    HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
-                        Image(systemName: pack.symbol)
-                            .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
+                    HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+                        SettingsIconBadge(
+                            symbol: pack.symbol,
+                            tint: pack.tint,
+                            style: .row,
+                            dimmed: !state.packState.isEnabled(pack)
+                        )
                         VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
                             Text(pack.title)
                                 .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                                .lineLimit(1)
                             Text(pack.subtitle)
                                 .font(.system(size: PerglassesTokens.fontCaption))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
-                        Button("Configure…") {
-                            configuringPack = pack
-                        }
-                        .controlSize(.small)
-                        Toggle("", isOn: Binding(
-                            get: { state.packState.isEnabled(pack) },
-                            set: { on in
-                                state.app.launcher.setPackEnabled(pack, on)
-                                state.packState = state.app.launcher.pluginStore.packState
-                                state.app.reloadDynamicHotkeys()
+                        HStack(spacing: PerglassesTokens.settingsControlSpacing) {
+                            Button("Configure…") {
+                                state.configuringPack = pack
                             }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .accessibilityLabel("Enable \(pack.title)")
-                    }
-                }
-            }
-
-            Section {
-                if state.workflows.isEmpty {
-                    Text("No personal .pgflow workflows yet. Speak or type one above, or import a shared .pgflow file.")
-                        .font(.system(size: PerglassesTokens.fontCaption))
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(state.workflows) { flow in
-                        HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                            .controlSize(.small)
                             Toggle("", isOn: Binding(
-                                get: { flow.enabled },
-                                set: { enabled in
-                                    try? state.app.launcher.pluginStore.setWorkflowEnabled(id: flow.id, enabled: enabled)
-                                    state.workflows = state.app.launcher.pluginStore.workflows
+                                get: { state.packState.isEnabled(pack) },
+                                set: { on in
+                                    state.app.launcher.setPackEnabled(pack, on)
+                                    state.packState = state.app.launcher.pluginStore.packState
                                     state.app.reloadDynamicHotkeys()
                                 }
                             ))
                             .labelsHidden()
-                            .toggleStyle(.checkbox)
-                            Image(systemName: flow.usesAI ? "sparkles" : "bolt.fill")
-                                .font(.system(size: PerglassesTokens.fontCaption))
-                                .foregroundStyle(flow.usesAI ? Color.purple : Color.accentColor)
-                                .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
-                            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                                HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
-                                    Text(flow.name)
-                                        .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
-                                    Text(flow.computedTier.badgeTitle)
-                                        .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                }
-                                Text(workflowSubtitle(flow))
-                                    .font(.system(size: PerglassesTokens.fontCaption))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
-                            if let hk = flow.trigger.hotkey, let combo = KeyCombo(hk) {
-                                Text(combo.display)
-                                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold).monospacedDigit())
-                                    .padding(.horizontal, PerglassesTokens.launcherSettingsBadgePaddingH)
-                                    .padding(.vertical, PerglassesTokens.launcherSettingsBadgePaddingV)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherSettingsBadgeCornerRadius, style: .continuous)
-                                            .fill(Color.accentColor.opacity(PerglassesTokens.launcherSettingsBadgeOpacity))
-                                    )
-                            }
-                            Button("Reveal") {
-                                if let url = state.app.launcher.pluginStore.fileURL(forID: flow.id) {
-                                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                                }
-                            }
-                            .controlSize(.small)
-                            Button {
-                                try? state.app.launcher.pluginStore.delete(id: flow.id)
-                                state.workflows = state.app.launcher.pluginStore.workflows
-                                state.app.reloadDynamicHotkeys()
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
-                            .help("Delete .pgflow workflow")
-                            .accessibilityLabel("Delete \(flow.name)")
+                            .toggleStyle(.switch)
+                            .accessibilityLabel("Enable \(pack.title)")
                         }
+                    }
+                    .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
+                }
+            }
+
+            Section("My Workflows") {
+                if state.workflows.isEmpty {
+                    Text("No personal workflows yet. Describe one above or import a saved workflow.")
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(state.workflows) { flow in
+                        workflowRow(flow)
                     }
                 }
 
@@ -187,23 +272,32 @@ struct PluginsWorkflowsSettings: View {
                     Button {
                         importPGFlowFile()
                     } label: {
-                        Label("Import .pgflow…", systemImage: "square.and.arrow.down")
+                        Label("Import…", systemImage: "square.and.arrow.down")
                     }
+                    .controlSize(.small)
+
                     Button {
                         showingImportRecipe = true
                     } label: {
-                        Label("Paste .perglasses.md…", systemImage: "doc.on.clipboard")
+                        Label("Paste Shared…", systemImage: "doc.on.clipboard")
                     }
-                    Spacer()
+                    .controlSize(.small)
+
+                    Spacer(minLength: 0)
+
+                    Button {
+                        openWorkflowsFolder()
+                    } label: {
+                        Label("Open Folder", systemImage: "folder")
+                    }
+                    .controlSize(.small)
                 }
-            } header: {
-                Text("Personal Workflows (workflows/*.pgflow)")
             }
 
-            Section("Workflow Sync Folder") {
-                LabeledContent("Sync folder") {
+            Section("Sync Folder") {
+                LabeledContent("Workflows folder") {
                     HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        Text(tildePath(state.model.settings.launcherSyncDirectory.path))
+                        Text(verbatim: tildePath(state.model.settings.launcherSyncDirectory.path))
                             .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -221,12 +315,13 @@ struct PluginsWorkflowsSettings: View {
                                 }
                             }
                         }
+                        .controlSize(.small)
                     }
                 }
             }
         }
         .formStyle(.grouped)
-        .sheet(item: $configuringPack) { pack in
+        .sheet(item: $state.configuringPack) { pack in
             PackConfigModal(pack: pack, state: state)
         }
         .sheet(item: $state.pendingImportFlow) { flow in
@@ -235,7 +330,7 @@ struct PluginsWorkflowsSettings: View {
                     try state.app.launcher.pluginStore.save(approved, pinTrust: true)
                     state.workflows = state.app.launcher.pluginStore.workflows
                     state.app.reloadDynamicHotkeys()
-                    draftStatus = "Imported & pinned “\(approved.name)” (SHA-256 verified)."
+                    draftStatus = "Imported “\(approved.name)” and verified locally."
                     return nil
                 } catch {
                     return error.localizedDescription
@@ -253,7 +348,7 @@ struct PluginsWorkflowsSettings: View {
                         try state.app.launcher.pluginStore.save(flow, pinTrust: true)
                         state.workflows = state.app.launcher.pluginStore.workflows
                         state.app.reloadDynamicHotkeys()
-                        draftStatus = "Imported & pinned “\(flow.name)” as .pgflow."
+                        draftStatus = "Imported “\(flow.name)” into My Workflows."
                         return nil
                     } catch {
                         return error.localizedDescription
@@ -264,36 +359,111 @@ struct PluginsWorkflowsSettings: View {
     }
 
     @ViewBuilder
-    private func draftPreviewCard(_ draft: PGFlowDocument, plan: RecipeDryRunPlan) -> some View {
-        VStack(alignment: .leading, spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
-            HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
-                Image(systemName: draft.usesAI ? "sparkles" : "bolt.fill")
-                    .foregroundStyle(draft.usesAI ? Color.purple : Color.accentColor)
-                Text(draft.name)
-                    .font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
-                Spacer(minLength: 0)
-                Text(draft.computedTier.badgeTitle)
-                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
-                    .padding(.horizontal, PerglassesTokens.launcherSettingsBadgePaddingH)
-                    .padding(.vertical, PerglassesTokens.launcherSettingsBadgePaddingV)
-                    .background(
-                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherSettingsBadgeCornerRadius, style: .continuous)
-                            .fill(Color.accentColor.opacity(PerglassesTokens.launcherSettingsBadgeOpacity))
-                    )
+    private func workflowRow(_ flow: PGFlowDocument) -> some View {
+        let trusted = state.app.launcher.pluginStore.isTrusted(flow)
+        HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+            SettingsIconBadge(
+                symbol: flow.usesAI ? "sparkles" : "bolt.fill",
+                tint: flow.usesAI ? .purple : .accentColor,
+                style: .row,
+                dimmed: !flow.enabled
+            )
+
+            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                Text(flow.name)
+                    .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                    .foregroundStyle(flow.enabled ? .primary : .secondary)
+                    .lineLimit(1)
+                Text(workflowSubtitle(flow, trusted: trusted))
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(trusted ? Color.secondary : Color.orange)
+                    .lineLimit(1)
             }
 
-            ForEach(plan.steps) { step in
-                HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
-                    Text("\(step.id + 1).")
-                        .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+            Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+
+            HStack(spacing: PerglassesTokens.settingsWorkflowActionSpacing) {
+                if let hk = flow.trigger.hotkey, let combo = KeyCombo(hk) {
+                    SettingsShortcutPill(text: combo.display)
+                }
+
+                Toggle("", isOn: Binding(
+                    get: { flow.enabled },
+                    set: { enabled in
+                        try? state.app.launcher.pluginStore.setWorkflowEnabled(id: flow.id, enabled: enabled)
+                        state.workflows = state.app.launcher.pluginStore.workflows
+                        state.app.reloadDynamicHotkeys()
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .accessibilityLabel("Enable \(flow.name)")
+
+                Menu {
+                    Button {
+                        if let url = state.app.launcher.pluginStore.fileURL(forID: flow.id) {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                    } label: {
+                        Label("Reveal in Finder", systemImage: "folder")
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        try? state.app.launcher.pluginStore.delete(id: flow.id)
+                        state.workflows = state.app.launcher.pluginStore.workflows
+                        state.app.reloadDynamicHotkeys()
+                    } label: {
+                        Label("Delete Workflow", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: PerglassesTokens.fontBodyPlus))
                         .foregroundStyle(.secondary)
-                    Text("\(step.title) — \(step.detail)")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Workflow actions")
+                .accessibilityLabel("Actions for \(flow.name)")
+            }
+        }
+        .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
+        .help(workflowTooltip(flow, trusted: trusted))
+    }
+
+    @ViewBuilder
+    private func draftPreviewCard(_ draft: PGFlowDocument, plan: RecipeDryRunPlan) -> some View {
+        VStack(alignment: .leading, spacing: PerglassesTokens.settingsControlSpacing) {
+            HStack(spacing: PerglassesTokens.settingsRowSpacing) {
+                SettingsIconBadge(
+                    symbol: draft.usesAI ? "sparkles" : "bolt.fill",
+                    tint: draft.usesAI ? .purple : .accentColor,
+                    style: .row
+                )
+                VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                    Text(draft.name)
+                        .font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
+                    Text("\(plan.steps.count) \(plan.steps.count == 1 ? "action" : "actions") ready to save")
                         .font(.system(size: PerglassesTokens.fontCaption))
-                        .lineLimit(2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+
+            VStack(alignment: .leading, spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                ForEach(plan.steps) { step in
+                    HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.launcherMetaSpacing) {
+                        Text("\(step.id + 1).")
+                            .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        Text("\(step.title) — \(step.detail)")
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .lineLimit(2)
+                    }
                 }
             }
 
-            HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+            HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
                 ShortcutRecorder(
                     combo: draftHotkey.flatMap { KeyCombo($0) },
                     apply: { (combo: KeyCombo) -> String? in
@@ -324,22 +494,37 @@ struct PluginsWorkflowsSettings: View {
         )
     }
 
-    private func workflowSubtitle(_ flow: PGFlowDocument) -> String {
+    private func workflowSubtitle(_ flow: PGFlowDocument, trusted: Bool) -> String {
         var parts: [String] = []
-        if let kw = flow.trigger.keyword, !kw.isEmpty { parts.append("keyword: \(kw)") }
-        parts.append("\(flow.steps.count) step\(flow.steps.count == 1 ? "" : "s")")
-        if state.app.launcher.pluginStore.isTrusted(flow) {
-            parts.append("SHA-256 Pinned")
-        } else {
-            parts.append("Unapproved")
+        let count = flow.steps.count
+        parts.append("\(count) \(count == 1 ? "action" : "actions")")
+        if let kw = flow.trigger.keyword, !kw.isEmpty {
+            parts.append("keyword: \(kw)")
+        }
+        if flow.usesAI {
+            parts.append("AI-assisted")
+        }
+        if !trusted {
+            parts.append("Needs approval")
         }
         return parts.joined(separator: " · ")
+    }
+
+    private func workflowTooltip(_ flow: PGFlowDocument, trusted: Bool) -> String {
+        let digestPrefix = String(flow.canonicalDigest().prefix(12))
+        let status = trusted ? "Verified locally (SHA-256 \(digestPrefix)…)" : "Not yet verified locally"
+        return "\(flow.name) · \(flow.computedTier.badgeTitle) · \(status)"
+    }
+
+    private func openWorkflowsFolder() {
+        let dir = state.app.launcher.pluginStore.workflowsDirectory
+        NSWorkspace.shared.open(dir)
     }
 
     private func synthesizeDraft() {
         let cleaned = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
-        draftStatus = "Synthesizing .pgflow…"
+        draftStatus = "Creating workflow…"
         let ctx = ContextPacket.captureLive(provenance: state.app.launcher.provenance)
         let cfg = state.app.launcher.synthesisConfig
         let engine = state.app.launcher.synthesisEngine
@@ -350,7 +535,7 @@ struct PluginsWorkflowsSettings: View {
             draftFlow = doc
             draftPlan = result.dryRunPlan
             draftHotkey = doc.trigger.hotkey
-            draftStatus = result.note ?? "Ready — review steps & click Save & Activate."
+            draftStatus = result.note ?? "Review the steps below, then click Save & Activate."
         }
     }
 
@@ -361,13 +546,13 @@ struct PluginsWorkflowsSettings: View {
             try state.app.launcher.pluginStore.save(flow, pinTrust: true)
             state.workflows = state.app.launcher.pluginStore.workflows
             state.app.reloadDynamicHotkeys()
-            draftStatus = "Saved “\(flow.name)” to workflows/\(flow.slugFilename()) (SHA-256 pinned)."
+            draftStatus = "Saved “\(flow.name)” to My Workflows."
             draftFlow = nil
             draftPlan = nil
             draftHotkey = nil
             promptText = ""
         } catch {
-            draftStatus = "Could not save .pgflow: \(error.localizedDescription)"
+            draftStatus = "Could not save workflow: \(error.localizedDescription)"
         }
     }
 
@@ -376,7 +561,7 @@ struct PluginsWorkflowsSettings: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = "Select a .pgflow workflow file to review and pin locally."
+        panel.message = "Choose a workflow file to review and import."
         if panel.runModal() == .OK, let url = panel.url,
            let data = try? Data(contentsOf: url),
            let doc = try? PGFlowDocument.decode(from: data) {
@@ -385,7 +570,9 @@ struct PluginsWorkflowsSettings: View {
     }
 }
 
-/// Modal configuration wrapper for each of the 3 bundled Plugin Packs.
+// MARK: - Bundled Plugin Configuration Modal
+
+/// Modal configuration wrapper for each of the 3 bundled plugins.
 private struct PackConfigModal: View {
     let pack: PluginPackID
     @Bindable var state: SettingsState
@@ -393,11 +580,19 @@ private struct PackConfigModal: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Label(pack.title, systemImage: pack.symbol)
-                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
-                Spacer()
+            HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+                SettingsIconBadge(symbol: pack.symbol, tint: pack.tint, style: .row)
+                VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                    Text(pack.title)
+                        .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+                    Text(pack.subtitle)
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
                 Button("Done") { dismiss() }
+                    .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             }
             .padding(PerglassesTokens.launcherEditorPadding)
@@ -416,13 +611,17 @@ private struct PackConfigModal: View {
             }
         }
         .frame(
-            minWidth: PerglassesTokens.settingsWindowMinWidth,
-            minHeight: PerglassesTokens.settingsWindowMinHeight
+            minWidth: PerglassesTokens.settingsPackSheetMinWidth,
+            idealWidth: PerglassesTokens.settingsPackSheetIdealWidth,
+            minHeight: PerglassesTokens.settingsPackSheetMinHeight,
+            idealHeight: PerglassesTokens.settingsPackSheetIdealHeight
         )
     }
 }
 
-/// Dedicated Web & Fallback Searches configuration view for the `web-search` Plugin Pack.
+// MARK: - Web Searches Configuration View
+
+/// Dedicated Web & AI Search configuration view.
 struct WebSearchesConfigView: View {
     @Bindable var state: SettingsState
     @State private var showingNewWebSearch = false
@@ -430,60 +629,80 @@ struct WebSearchesConfigView: View {
 
     var body: some View {
         Form {
-            Section {
-                Text("Quick Search shortcuts: ⌃↩ Search Google · ⌥↩ Ask Google AI Mode · ⌘↩ AI Reflex Synthesis.")
-                    .font(.system(size: PerglassesTokens.fontCaption))
-                    .foregroundStyle(.secondary)
+            Section("Quick Search Shortcuts") {
+                LabeledContent("Search Google") {
+                    SettingsShortcutPill(text: "⌃↩")
+                }
+                LabeledContent("Ask Google AI Mode") {
+                    SettingsShortcutPill(text: "⌥↩")
+                }
+                LabeledContent("Generate AI Workflow") {
+                    SettingsShortcutPill(text: "⌘↩")
+                }
+            }
 
+            Section("Custom Web Searches") {
                 ForEach(state.webSearches) { template in
-                    HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
-                        Toggle("", isOn: Binding(
-                            get: { template.isFallback },
-                            set: { enabled in toggleFallback(template, isFallback: enabled) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.checkbox)
-                        .help("Show as fallback row in Quick Search")
-                        Image(systemName: template.isGoogleAIMode ? "sparkles" : "globe")
-                            .font(.system(size: PerglassesTokens.fontCaption))
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
+                    HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+                        SettingsIconBadge(
+                            symbol: template.isGoogleAIMode ? "sparkles" : "globe",
+                            tint: template.isGoogleAIMode ? .purple : .teal,
+                            style: .row
+                        )
                         VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
                             HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
                                 Text(template.name)
                                     .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                                    .lineLimit(1)
                                 if template.isFallback {
                                     Text("Fallback")
                                         .font(.system(size: PerglassesTokens.fontMicro, weight: .medium))
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            Text(template.urlTemplate)
+                            Text(verbatim: template.urlTemplate)
                                 .font(.system(size: PerglassesTokens.fontCaption))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
                         Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
-                        Text(template.keyword)
-                            .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, PerglassesTokens.launcherSettingsBadgePaddingH)
-                            .padding(.vertical, PerglassesTokens.launcherSettingsBadgePaddingV)
-                            .background(
-                                RoundedRectangle(cornerRadius: PerglassesTokens.launcherSettingsBadgeCornerRadius, style: .continuous)
-                                    .fill(Color.accentColor.opacity(PerglassesTokens.launcherSettingsBadgeOpacity))
-                            )
-                        Button("Edit") { editingWebSearch = template }
-                            .controlSize(.small)
-                        Button {
-                            deleteTemplate(template)
-                        } label: {
-                            Image(systemName: "trash")
+                        HStack(spacing: PerglassesTokens.settingsWorkflowActionSpacing) {
+                            SettingsShortcutPill(text: template.keyword)
+                            Toggle("", isOn: Binding(
+                                get: { template.isFallback },
+                                set: { enabled in toggleFallback(template, isFallback: enabled) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .help("Show as fallback in Quick Search")
+                            .accessibilityLabel("Show \(template.name) as fallback")
+
+                            Menu {
+                                Button {
+                                    editingWebSearch = template
+                                } label: {
+                                    Label("Edit…", systemImage: "pencil")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    deleteTemplate(template)
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .font(.system(size: PerglassesTokens.fontBodyPlus))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("Search actions")
+                            .accessibilityLabel("Actions for \(template.name)")
                         }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Delete \(template.name)")
                     }
+                    .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
                 }
 
                 Button {
@@ -491,8 +710,6 @@ struct WebSearchesConfigView: View {
                 } label: {
                     Label("Add Web Search…", systemImage: "plus")
                 }
-            } header: {
-                Text("Web & Fallback Searches (websearches.json)")
             }
         }
         .formStyle(.grouped)
@@ -540,7 +757,9 @@ struct WebSearchesConfigView: View {
     }
 }
 
-/// Review & local-trust approval sheet for imported `.pgflow` files (double-clicked or chosen from Finder).
+// MARK: - Workflow Import Review Sheet
+
+/// Review and local approval sheet for imported workflow files.
 private struct PGFlowReviewImportSheet: View {
     let flow: PGFlowDocument
     let onApprove: (PGFlowDocument) -> String?
@@ -550,20 +769,24 @@ private struct PGFlowReviewImportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
-            Text("Review & Pin .pgflow Workflow")
+            Text("Review Workflow")
                 .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
 
             Form {
                 LabeledContent("Name") { Text(flow.name) }
-                LabeledContent("Risk Tier") { Text(flow.computedTier.badgeTitle) }
+                LabeledContent("Safety Level") { Text(flow.computedTier.badgeTitle) }
                 if let hk = flow.trigger.hotkey {
-                    LabeledContent("Hotkey") { Text(KeyCombo(hk)?.display ?? hk) }
+                    LabeledContent("Shortcut") {
+                        SettingsShortcutPill(text: KeyCombo(hk)?.display ?? hk)
+                    }
                 }
                 if let kw = flow.trigger.keyword {
-                    LabeledContent("Keyword") { Text(kw) }
+                    LabeledContent("Keyword") {
+                        SettingsShortcutPill(text: kw)
+                    }
                 }
-                LabeledContent("SHA-256 Digest") {
-                    Text(String(flow.canonicalDigest().prefix(16)) + "…")
+                LabeledContent("Trust Fingerprint") {
+                    Text(verbatim: String(flow.canonicalDigest().prefix(16)) + "…")
                         .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
@@ -580,7 +803,7 @@ private struct PGFlowReviewImportSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Approve & Pin Locally") {
+                Button("Approve & Save") {
                     if let err = onApprove(flow) {
                         errorMsg = err
                     } else {
@@ -601,124 +824,162 @@ private struct PGFlowReviewImportSheet: View {
     }
 }
 
-/// Consolidated **Permissions & Trust** pane: Accessibility, Microphone, Speech Recognition, Local Trust, and OS Control Broker.
+// MARK: - Permissions & Trust Pane
+
+/// Consolidated Permissions & Trust pane: macOS privacy permissions, local workflow trust, and OS control safeguards.
 struct PermissionsTrustSettings: View {
     @Bindable var state: SettingsState
 
     var body: some View {
         Form {
             Section("System Permissions") {
-                LabeledContent("Accessibility (Auto-Paste & Window Tiling)") {
-                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        let trusted = state.app.launcher.autoPaste.isAccessibilityTrusted
-                        Text(trusted ? "Granted" : "Not Granted")
-                            .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
-                            .foregroundStyle(trusted ? Color.green : Color.orange)
-                        if !trusted {
-                            Button("Open Settings…") {
-                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                }
-                LabeledContent("Microphone (Voice-to-Workflow)") {
-                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        Text(VoiceInputService.microphoneStatusLabel)
-                            .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
-                            .foregroundStyle(VoiceInputService.microphoneGranted ? Color.green : Color.secondary)
-                        if !VoiceInputService.microphoneGranted {
-                            Button("Open Settings…") {
-                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                }
-                LabeledContent("Speech Recognition (On-Device Dictation)") {
-                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        Text(VoiceInputService.speechStatusLabel)
-                            .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
-                            .foregroundStyle(VoiceInputService.speechGranted ? Color.green : Color.secondary)
-                        if !VoiceInputService.speechGranted {
-                            Button("Open Settings…") {
-                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition") {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                }
+                permissionRow(
+                    symbol: "figure.stand",
+                    tint: .blue,
+                    title: "Accessibility",
+                    subtitle: "Required for auto-pasting snippets and snapping windows.",
+                    statusLabel: state.app.launcher.autoPaste.isAccessibilityTrusted ? "Granted" : "Not Granted",
+                    granted: state.app.launcher.autoPaste.isAccessibilityTrusted,
+                    settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                )
+
+                permissionRow(
+                    symbol: "mic.fill",
+                    tint: .orange,
+                    title: "Microphone",
+                    subtitle: "Used for on-device voice workflow dictation.",
+                    statusLabel: VoiceInputService.microphoneStatusLabel,
+                    granted: VoiceInputService.microphoneGranted,
+                    settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+                )
+
+                permissionRow(
+                    symbol: "waveform",
+                    tint: .purple,
+                    title: "Speech Recognition",
+                    subtitle: "Transcribes spoken workflows locally on your Mac.",
+                    statusLabel: VoiceInputService.speechStatusLabel,
+                    granted: VoiceInputService.speechGranted,
+                    settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
+                )
             }
 
-            Section("Local Cryptographic Trust (.local-trust · 0600)") {
+            Section("Local Trust") {
                 let trustedCount = state.workflows.filter { state.app.launcher.pluginStore.isTrusted($0) }.count
-                LabeledContent("Pinned .pgflow Workflows") {
-                    Text("\(trustedCount) / \(state.workflows.count) SHA-256 verified")
-                        .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                let allTrusted = trustedCount == state.workflows.count
+                LabeledContent("Verified Workflows") {
+                    SettingsStatusIndicator(
+                        label: "\(trustedCount) of \(state.workflows.count) verified",
+                        tint: allTrusted ? .green : .orange
+                    )
+                    .help("Each workflow is verified locally with a SHA-256 fingerprint before running.")
                 }
-                LabeledContent("MCP Isolation Boundary") {
-                    Text("Human-only gestures · zero MCP access to workflows or clipboard")
+                LabeledContent("Privacy Boundary") {
+                    Text("Workflows and clipboard history are human-triggered only")
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
                 }
             }
 
-            Section("OS Control Broker") {
+            Section("OS Control") {
                 let control = state.app.control
-                LabeledContent("Active Grant") {
+                LabeledContent("Active Session") {
                     if let grant = control.activeGrant {
                         HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                            Text("\(grant.appName) (\(grant.mode == .interactive ? "Interactive" : "Safe"))")
-                                .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
-                                .foregroundStyle(.orange)
+                            SettingsStatusIndicator(
+                                label: "\(grant.appName) (\(grant.mode == .interactive ? "Interactive" : "Safe"))",
+                                tint: .orange
+                            )
                             Button("Revoke") { control.revokeAll(reason: "settings_revoke") }
                                 .controlSize(.small)
                         }
                     } else {
-                        Text("None (Kill-Switch: ⌃⌥⌘.)")
-                            .font(.system(size: PerglassesTokens.fontCaption))
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                            Text("None")
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(.secondary)
+                            SettingsShortcutPill(text: "⌃⌥⌘.")
+                                .help("Emergency revoke shortcut")
+                        }
                     }
                 }
-                LabeledContent("XPC Code-Signing Pin") {
-                    Text("Team \(ControlXPCConstants.teamID) (bidirectional)")
+                LabeledContent("Helper Verification") {
+                    Text(verbatim: "Apple Team \(ControlXPCConstants.teamID)")
                         .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
-                LabeledContent("Hard Denylist") {
-                    Text("Claviger, Keychain, Passwords, SecurityAgent, Shells, Perglasses PID")
+                LabeledContent("Protected Apps") {
+                    Text("Claviger, Keychain, Passwords, SecurityAgent, Terminal shells")
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
                 }
             }
         }
         .formStyle(.grouped)
     }
+
+    @ViewBuilder
+    private func permissionRow(
+        symbol: String,
+        tint: Color,
+        title: String,
+        subtitle: String,
+        statusLabel: String,
+        granted: Bool,
+        settingsURL: String
+    ) -> some View {
+        HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+            SettingsIconBadge(symbol: symbol, tint: tint, style: .row)
+            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                Text(title)
+                    .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                Text(subtitle)
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+            HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                SettingsStatusIndicator(
+                    label: statusLabel,
+                    tint: granted ? .green : .orange
+                )
+                if !granted {
+                    Button("Open Settings…") {
+                        if let url = URL(string: settingsURL) {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
+    }
 }
 
-/// Consolidated **Folders & Code** pane combining document folders and code search repositories.
+// MARK: - Folders & Code Pane
+
+/// Consolidated Folders & Code pane combining document folders and code search repositories.
 struct IndexingSettings: View {
     @Bindable var state: SettingsState
-    @State private var segment = 0
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Index Scope", selection: $segment) {
+            Picker("Index Scope", selection: $state.indexingSegment) {
                 Text("Document Folders").tag(0)
                 Text("Code Search").tag(1)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(PerglassesTokens.launcherEditorPadding)
+            .frame(maxWidth: PerglassesTokens.settingsSegmentMaxWidth)
+            .padding(.horizontal, PerglassesTokens.settingsSegmentPaddingH)
+            .padding(.top, PerglassesTokens.settingsSegmentPaddingTop)
+            .padding(.bottom, PerglassesTokens.settingsSegmentPaddingBottom)
 
-            if segment == 0 {
+            if state.indexingSegment == 0 {
                 FolderSettings(state: state)
             } else {
                 CodeSettings(state: state)
@@ -727,22 +988,26 @@ struct IndexingSettings: View {
     }
 }
 
-/// Consolidated **AI & Storage** pane combining AI Synthesis backend config and Local Index Storage.
+// MARK: - AI & Storage Pane
+
+/// Consolidated AI & Storage pane combining AI Synthesis configuration and Local Index Storage.
 struct AIStorageSettings: View {
     @Bindable var state: SettingsState
-    @State private var segment = 0
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("AI & Storage", selection: $segment) {
+            Picker("AI & Storage", selection: $state.aiStorageSegment) {
                 Text("AI Synthesis").tag(0)
-                Text("Index Storage").tag(1)
+                Text("Storage").tag(1)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(PerglassesTokens.launcherEditorPadding)
+            .frame(maxWidth: PerglassesTokens.settingsSegmentMaxWidth)
+            .padding(.horizontal, PerglassesTokens.settingsSegmentPaddingH)
+            .padding(.top, PerglassesTokens.settingsSegmentPaddingTop)
+            .padding(.bottom, PerglassesTokens.settingsSegmentPaddingBottom)
 
-            if segment == 0 {
+            if state.aiStorageSegment == 0 {
                 SynthesisRecipesSettings(state: state)
             } else {
                 StorageSettings(state: state)

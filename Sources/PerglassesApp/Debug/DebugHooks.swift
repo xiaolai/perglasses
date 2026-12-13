@@ -78,6 +78,13 @@ enum DebugHooks {
     static func run(_ app: AppController) {
         _ = launched   // first-launch stamps count from here
         let defaults = UserDefaults.standard
+        if let appearanceName = defaults.string(forKey: "debugAppearance") {
+            switch appearanceName.lowercased() {
+            case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+            case "light": NSApp.appearance = NSAppearance(named: .aqua)
+            default: break
+            }
+        }
         if defaults.string(forKey: "debugOnboarding") == "auto" {
             return runOnboarding(app)
         }
@@ -177,6 +184,43 @@ enum DebugHooks {
                 try? app.launcher.recipeStore.save(detRecipe)
                 try? app.launcher.recipeStore.save(aiRecipe)
                 app.launcher.updateSynthesisConfig(SynthesisConfig(provider: .ollama, baseURL: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b"))
+                app.reloadDynamicHotkeys()
+            }
+            if defaults.bool(forKey: "debugSeedWorkflows") {
+                let sampleFlows: [PGFlowDocument] = [
+                    PGFlowDocument(
+                        id: "wf-copyright",
+                        name: "Copyright Notice",
+                        enabled: true,
+                        trigger: PGFlowTrigger(hotkey: "ctrl+opt+cmd+c", keyword: "copy"),
+                        steps: [.pasteText(template: "© 2026 Perglasses", autoPaste: true)]
+                    ),
+                    PGFlowDocument(
+                        id: "wf-email",
+                        name: "Work Email",
+                        enabled: true,
+                        trigger: PGFlowTrigger(hotkey: "opt+cmd+9", keyword: "mail"),
+                        steps: [.pasteText(template: "alex@studio.example", autoPaste: true)]
+                    ),
+                    PGFlowDocument(
+                        id: "wf-summarize",
+                        name: "Summarize Selection",
+                        enabled: true,
+                        trigger: PGFlowTrigger(hotkey: "opt+cmd+s", keyword: "sum"),
+                        context: [.readSelection],
+                        steps: [.aiVerb(instruction: "Summarize concisely in 2 bullets", inputTemplate: "{{selection}}", outputTarget: "paste")]
+                    ),
+                    PGFlowDocument(
+                        id: "wf-notes",
+                        name: "Open Daily Notes",
+                        enabled: false,
+                        trigger: PGFlowTrigger(hotkey: "opt+cmd+n", keyword: "notes"),
+                        steps: [.openPathOrApp(path: "/System/Applications/Notes.app", revealInFinder: false)]
+                    ),
+                ]
+                for flow in sampleFlows {
+                    _ = try? app.launcher.pluginStore.save(flow, pinTrust: true)
+                }
                 app.reloadDynamicHotkeys()
             }
         }
@@ -529,11 +573,33 @@ enum DebugHooks {
             case "settings":
                 let tab = SettingsTab(rawValue: parts.count > 1 ? parts[1] : "general") ?? .general
                 app.showSettings(tab)
+                if defaults.object(forKey: "debugSettingsSegment") != nil {
+                    let seg = defaults.integer(forKey: "debugSettingsSegment")
+                    if tab == .indexing { app.settingsWindow.state.indexingSegment = seg }
+                    if tab == .aiStorage { app.settingsWindow.state.aiStorageSegment = seg }
+                }
+                if let packRaw = defaults.string(forKey: "debugSettingsPack"),
+                   let pack = PluginPackID(rawValue: packRaw) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        app.settingsWindow.state.configuringPack = pack
+                    }
+                }
+                if defaults.bool(forKey: "debugScrollSettingsBottom") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        if let root = app.settingsWindow.liveWindow?.contentView {
+                            scrollAllDetailScrollViewsToBottom(in: root)
+                        }
+                    }
+                }
                 loaded = { app.settingsWindow.state.isLoaded }
                 draw = { url in
                     if defaults.bool(forKey: "debugLiveCapture"), !AppController.offscreen,
                        let win = app.settingsWindow.liveWindow {
-                        try captureLive(win, to: url)
+                        if let sheet = win.attachedSheet {
+                            try captureLive(sheet, to: url)
+                        } else {
+                            try captureLive(win, to: url)
+                        }
                     } else {
                         try app.settingsWindow.snapshot(to: url)
                     }
@@ -621,7 +687,13 @@ enum DebugHooks {
                                 close()
                                 log("window: closed")
                             }
-                            if defaults.bool(forKey: "debugQuit") { NSApp.terminate(nil) }
+                            if defaults.bool(forKey: "debugQuit") {
+                                if let win = app.settingsWindow.liveWindow, let sheet = win.attachedSheet {
+                                    win.endSheet(sheet)
+                                }
+                                app.settingsWindow.state.configuringPack = nil
+                                NSApp.terminate(nil)
+                            }
                         }
                     }
                 }
@@ -977,5 +1049,18 @@ enum DebugHooks {
         NSGraphicsContext.restoreGraphicsState()
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
         log("icon: \(url.path)")
+    }
+
+    private static func scrollAllDetailScrollViewsToBottom(in view: NSView) {
+        if let scroll = view as? NSScrollView, let doc = scroll.documentView,
+           scroll.frame.width > PerglassesTokens.settingsSidebarMaxWidth {
+            let maxY = max(0, doc.bounds.height - scroll.contentView.bounds.height)
+            let target = doc.isFlipped ? NSPoint(x: 0, y: maxY) : NSPoint(x: 0, y: 0)
+            scroll.contentView.scroll(to: target)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        for sub in view.subviews {
+            scrollAllDetailScrollViewsToBottom(in: sub)
+        }
     }
 }

@@ -13,9 +13,9 @@ enum VoiceDictationLocale: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .auto: "System Locale"
-        case .english: "English (US)"
-        case .chinese: "中文 (简体)"
+        case .auto: "System Default"
+        case .english: "English"
+        case .chinese: "中文"
         }
     }
 

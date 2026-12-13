@@ -180,9 +180,9 @@ public enum PluginPackID: String, CaseIterable, Identifiable, Codable, Sendable 
 
     public var subtitle: String {
         switch self {
-        case .windowTiling: "19 window snapping actions, gaps, repeat-cycle, and opt-in edge drag-snap."
-        case .webSearch: "Google (⌃↩), Google AI Mode (⌥↩), direct URL open, and custom web keywords."
-        case .clipboard: "Unified clipboard history (⌘\\), Conceal-Safe privacy filter, and 1-step paste snippets."
+        case .windowTiling: "Snap and tile windows with keyboard shortcuts, gaps, and edge drag."
+        case .webSearch: "Search Google (⌃↩), Google AI Mode (⌥↩), direct URLs, and custom keywords."
+        case .clipboard: "Clipboard history (⌘\\), automatic password filtering, and quick paste snippets."
         }
     }
 

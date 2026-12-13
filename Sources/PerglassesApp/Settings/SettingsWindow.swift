@@ -23,12 +23,23 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .general: "gearshape"
-        case .workflows: "puzzlepiece.extension"
-        case .indexing: "folder"
-        case .permissions: "hand.raised.circle"
+        case .general: "gearshape.fill"
+        case .workflows: "puzzlepiece.extension.fill"
+        case .indexing: "folder.fill"
+        case .permissions: "hand.raised.fill"
         case .aiStorage: "sparkles"
-        case .about: "info.circle"
+        case .about: "info"
+        }
+    }
+
+    var badgeTint: Color {
+        switch self {
+        case .general: .gray
+        case .workflows: .indigo
+        case .indexing: .blue
+        case .permissions: .orange
+        case .aiStorage: .purple
+        case .about: .teal
         }
     }
 }
@@ -151,6 +162,9 @@ final class SettingsState {
     var packState = PluginPackState()
     var workflows: [PGFlowDocument] = []
     var pendingImportFlow: PGFlowDocument?
+    var configuringPack: PluginPackID?
+    var indexingSegment = 0
+    var aiStorageSegment = 0
     var synthesisConfig = SynthesisConfig()
     var windowConfig = WindowShortcutsConfig()
     var rectangleImportSummary: String?
@@ -252,509 +266,13 @@ private struct SettingsRootView: View {
     }
 
     private func sidebarRow(_ tab: SettingsTab) -> some View {
-        Label(tab.title, systemImage: tab.symbol)
-            .tag(tab)
+        HStack(spacing: PerglassesTokens.settingsSidebarRowSpacing) {
+            SettingsIconBadge(symbol: tab.symbol, tint: tab.badgeTint, style: .sidebar)
+            Text(tab.title)
+                .lineLimit(1)
+        }
+        .tag(tab)
     }
-}
-
-private struct ControlSettings: View {
-    @Bindable var state: SettingsState
-    @State private var selectedBundleID = "com.apple.finder"
-    @State private var selectedMode: ControlGrantMode = .safe
-
-    private var control: ControlClient { state.app.control }
-
-    var body: some View {
-        Form {
-            Section("Human-Minted OS-Control Session") {
-                if let grant = control.activeGrant {
-                    let isPaused = grant.pausedReason != nil
-                    let modeTitle = grant.mode == .interactive ? "Interactive Control" : "Safe Control"
-                    VStack(alignment: .leading, spacing: PerglassesTokens.settingsRowSpacing) {
-                        HStack(alignment: .top, spacing: PerglassesTokens.settingsRowSpacing) {
-                            Image(systemName: isPaused ? "pause.circle.fill" : "hand.raised.circle.fill")
-                                .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
-                                .foregroundStyle(.orange)
-                            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                                Text(isPaused
-                                     ? "\(modeTitle) Paused: \(grant.appName)"
-                                     : "\(modeTitle) Active: \(grant.appName)")
-                                    .font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
-                                Text(isPaused
-                                     ? "Paused (\(grant.pausedReason ?? "paused")) · Bound to \(grant.bundleID) · Human resume required."
-                                     : "Bound to \(grant.bundleID) · \(Int(grant.expiresInSeconds() / PerglassesTokens.secondsPerMinute))m remaining · Press ⌃⌥⌘. anytime to revoke.")
-                                    .font(.system(size: PerglassesTokens.fontCaption))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                            if isPaused {
-                                Button("Resume Grant") {
-                                    control.resumeActiveGrant()
-                                }
-                                .buttonStyle(.borderedProminent)
-                            }
-                            Button("Revoke All Grants (⌃⌥⌘.)", role: .destructive) {
-                                control.revokeAll(reason: "settings_revoke")
-                            }
-                        }
-                    }
-                    .padding(PerglassesTokens.launcherHandoffBannerPadding)
-                    .background(
-                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherHandoffBannerCornerRadius, style: .continuous)
-                            .fill(Color.orange.opacity(PerglassesTokens.launcherHandoffBannerOpacity))
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    VStack(alignment: .leading, spacing: PerglassesTokens.settingsRowSpacing) {
-                        Text("No active OS-Control grant. MCP clients cannot inspect or control any app until you mint a 15-minute Safe or opt-in Interactive Control grant.")
-                            .font(.system(size: PerglassesTokens.fontCaption))
-                            .foregroundStyle(.secondary)
-                        Picker("Grant Mode", selection: $selectedMode) {
-                            Text("Safe Control").tag(ControlGrantMode.safe)
-                            Text("Interactive Control (Opt-In)").tag(ControlGrantMode.interactive)
-                        }
-                        .pickerStyle(.segmented)
-                        HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                            Picker("Target App", selection: $selectedBundleID) {
-                                ForEach(control.eligibleApps, id: \.bundleID) { item in
-                                    Text(item.name).tag(item.bundleID)
-                                }
-                            }
-                            .labelsHidden()
-                            Button(selectedMode == .interactive ? "Mint 15m Interactive Grant" : "Mint 15m Safe Grant") {
-                                let name = control.eligibleApps.first { $0.bundleID == selectedBundleID }?.name ?? selectedBundleID
-                                _ = control.mintGrant(bundleID: selectedBundleID, appName: name, mode: selectedMode)
-                            }
-                            .buttonStyle(.borderedProminent)
-                        }
-                    }
-                }
-            }
-
-            Section("Broker & Security Invariants") {
-                LabeledContent("Accessibility TCC") {
-                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        Text(control.tccTrusted ? "Granted" : "Not Granted")
-                            .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
-                            .foregroundStyle(control.tccTrusted ? Color.green : Color.orange)
-                        if !control.tccTrusted {
-                            Button("Open Accessibility Settings…") {
-                                control.openAccessibilitySettings()
-                            }
-                        }
-                    }
-                }
-                LabeledContent("XPC Code-Signing Pin") {
-                    Text("Team \(ControlXPCConstants.teamID) (bidirectional)")
-                        .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent("Kill-Switch & Takeover") {
-                    Text("⌃⌥⌘. Carbon hotkey + listen-only mouse/key pause")
-                        .font(.system(size: PerglassesTokens.fontCaption))
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent("Irreversible Confirm") {
-                    Text("Anti-spoof native sheet (global broker lockout)")
-                        .font(.system(size: PerglassesTokens.fontCaption))
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent("Hard Denylist") {
-                    Text("Claviger, Keychain, Passwords, SecurityAgent, Shells, Perglasses PID")
-                        .font(.system(size: PerglassesTokens.fontCaption))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Section("Recent Control Audit (~/.perglasses/control-audit.jsonl · 0600)") {
-                if control.auditEntries.isEmpty {
-                    Text("No control events recorded yet.")
-                        .font(.system(size: PerglassesTokens.fontCaption))
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(control.auditEntries.prefix(6)) { entry in
-                        HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
-                            Text(entry.operation)
-                                .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
-                                .fontWeight(.semibold)
-                            if let bid = entry.bundleID {
-                                Text(bid)
-                                    .font(.system(size: PerglassesTokens.fontCaption))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                            Text(entry.errorCode ?? entry.outcome)
-                                .font(.system(size: PerglassesTokens.fontMicro, weight: .medium))
-                                .foregroundStyle(entry.outcome == "ok" ? Color.green : Color.orange)
-                        }
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-private struct LauncherSettings: View {
-    @Bindable var state: SettingsState
-    @State private var showingNewAction = false
-    @State private var editingAction: LauncherAction?
-    @State private var showingNewWebSearch = false
-    @State private var editingWebSearch: WebSearchTemplate?
-
-    private var handoffTitle: String {
-        switch state.handoffStatus {
-        case .claimedByPerglasses: "Perglasses owns ⌘Space"
-        case .available: "⌘Space is free to claim"
-        case .takenBySpotlight: "macOS Spotlight currently uses ⌘Space"
-        case let .takenByOther(msg): msg
-        }
-    }
-
-    private var handoffSubtitle: String {
-        switch state.handoffStatus {
-        case .claimedByPerglasses:
-            return "Pressing ⌘Space opens Perglasses in under 15 ms with zero background worker spawn."
-        case .available:
-            return "Spotlight's ⌘Space shortcut is disabled. Click Claim ⌘Space to bind Perglasses as your primary launcher."
-        case .takenBySpotlight:
-            return "Disable “Show Spotlight search” in System Settings → Keyboard → Keyboard Shortcuts → Spotlight, then click Claim ⌘Space."
-        case .takenByOther:
-            return "Disable the conflicting shortcut in System Settings → Keyboard, then refresh."
-        }
-    }
-
-    private var handoffTint: Color {
-        switch state.handoffStatus {
-        case .claimedByPerglasses, .available: return .green
-        case .takenBySpotlight, .takenByOther: return .orange
-        }
-    }
-
-    var body: some View {
-        Form {
-            Section("⌘Space Spotlight Handoff") {
-                VStack(alignment: .leading, spacing: PerglassesTokens.settingsRowSpacing) {
-                    HStack(alignment: .top, spacing: PerglassesTokens.settingsRowSpacing) {
-                        Image(systemName: state.handoffStatus == .claimedByPerglasses ? "checkmark.circle.fill" : "command.circle.fill")
-                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
-                            .foregroundStyle(handoffTint)
-                        VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                            Text(handoffTitle)
-                                .font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
-                            Text(handoffSubtitle)
-                                .font(.system(size: PerglassesTokens.fontCaption))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        if state.handoffStatus == .available {
-                            Button("Claim ⌘Space") {
-                                if let cmdSpace = KeyCombo("cmd+space") {
-                                    state.handoffMessage = state.app.setHotkey(cmdSpace) ?? "Perglasses now uses ⌘Space."
-                                    Task { await state.refresh() }
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                        } else if state.handoffStatus != .claimedByPerglasses {
-                            Button("Open Keyboard Shortcuts…") {
-                                SpotlightHandoff.openKeyboardShortcutsSettings()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            Button("Re-check") {
-                                Task { await state.refresh() }
-                            }
-                        }
-                    }
-                    if let msg = state.handoffMessage {
-                        Text(msg)
-                            .font(.system(size: PerglassesTokens.fontCaption))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(PerglassesTokens.launcherHandoffBannerPadding)
-                .background(
-                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherHandoffBannerCornerRadius, style: .continuous)
-                        .fill(handoffTint.opacity(PerglassesTokens.launcherHandoffBannerOpacity))
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Section("Launcher Sync Folder") {
-                LabeledContent("Sync folder") {
-                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        Text(tildePath(state.model.settings.launcherSyncDirectory.path))
-                            .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Button("Choose…") {
-                            let panel = NSOpenPanel()
-                            panel.canChooseDirectories = true
-                            panel.canChooseFiles = false
-                            panel.allowsMultipleSelection = false
-                            if panel.runModal() == .OK, let url = panel.url {
-                                if let err = state.app.setLauncherSyncDirectory(url) {
-                                    state.importSummary = err
-                                } else {
-                                    Task { await state.refresh() }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Section {
-                if state.actions.isEmpty {
-                    Text("No hotkey actions yet. Create declarative actions or .pgflow workflows.")
-                        .font(.system(size: PerglassesTokens.fontCaption))
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(state.actions) { action in
-                        HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
-                            Toggle("", isOn: Binding(
-                                get: { action.enabled },
-                                set: { enabled in toggleAction(action, enabled: enabled) }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.checkbox)
-                            Image(systemName: action.action.symbol)
-                                .font(.system(size: PerglassesTokens.fontCaption))
-                                .foregroundStyle(Color.accentColor)
-                                .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
-                            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                                Text(action.title)
-                                    .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
-                                Text(actionSubtitle(action))
-                                    .font(.system(size: PerglassesTokens.fontCaption))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
-                            if let hk = action.hotkey, let combo = KeyCombo(hk) {
-                                Text(combo.display)
-                                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold).monospacedDigit())
-                                    .padding(.horizontal, PerglassesTokens.launcherSettingsBadgePaddingH)
-                                    .padding(.vertical, PerglassesTokens.launcherSettingsBadgePaddingV)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherSettingsBadgeCornerRadius, style: .continuous)
-                                            .fill(Color.accentColor.opacity(PerglassesTokens.launcherSettingsBadgeOpacity))
-                                    )
-                            }
-                            Button("Edit") { editingAction = action }
-                                .controlSize(.small)
-                            Button {
-                                deleteAction(action)
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
-                            .help("Delete action")
-                            .accessibilityLabel("Delete \(action.title)")
-                        }
-                    }
-                }
-
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                    Button {
-                        showingNewAction = true
-                    } label: {
-                        Label("Add Action…", systemImage: "plus")
-                    }
-                    Spacer()
-                }
-                if let summary = state.importSummary {
-                    Text(summary)
-                        .font(.system(size: PerglassesTokens.fontCaption))
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("Hotkey Actions (actions.json)")
-            }
-
-            Section {
-                Text("Quick Search shortcuts: ⌃↩ Search Google · ⌥↩ Ask Google AI Mode · ⌘↩ AI Reflex Synthesis.")
-                    .font(.system(size: PerglassesTokens.fontCaption))
-                    .foregroundStyle(.secondary)
-
-                ForEach(state.webSearches) { template in
-                    HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
-                        Toggle("", isOn: Binding(
-                            get: { template.isFallback },
-                            set: { enabled in toggleWebSearchFallback(template, isFallback: enabled) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.checkbox)
-                        .help("Show as fallback row in Quick Search")
-                        Image(systemName: template.isGoogleAIMode ? "sparkles" : "globe")
-                            .font(.system(size: PerglassesTokens.fontCaption))
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
-                        VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                            HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
-                                Text(template.name)
-                                    .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
-                                if template.isFallback {
-                                    Text("Fallback")
-                                        .font(.system(size: PerglassesTokens.fontMicro, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Text(template.urlTemplate)
-                                .font(.system(size: PerglassesTokens.fontCaption))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
-                        Text(template.keyword)
-                            .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, PerglassesTokens.launcherSettingsBadgePaddingH)
-                            .padding(.vertical, PerglassesTokens.launcherSettingsBadgePaddingV)
-                            .background(
-                                RoundedRectangle(cornerRadius: PerglassesTokens.launcherSettingsBadgeCornerRadius, style: .continuous)
-                                    .fill(Color.accentColor.opacity(PerglassesTokens.launcherSettingsBadgeOpacity))
-                            )
-                        Button("Edit") { editingWebSearch = template }
-                            .controlSize(.small)
-                        Button {
-                            deleteWebSearch(template)
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .help("Delete web search")
-                        .accessibilityLabel("Delete \(template.name)")
-                    }
-                }
-
-                Button {
-                    showingNewWebSearch = true
-                } label: {
-                    Label("Add Web Search…", systemImage: "plus")
-                }
-            } header: {
-                Text("Web & Fallback Searches (websearches.json)")
-            }
-        }
-        .formStyle(.grouped)
-        .sheet(isPresented: $showingNewAction) {
-            ActionEditorSheet(
-                existing: nil,
-                onValidateHotkey: { state.app.hotkeyConflictMessage(for: $0) },
-                onListening: { state.app.hotkeyRecording($0) },
-                onSave: { saveAction($0) }
-            )
-        }
-        .sheet(item: $editingAction) { item in
-            ActionEditorSheet(
-                existing: item,
-                onValidateHotkey: { state.app.hotkeyConflictMessage(for: $0) },
-                onListening: { state.app.hotkeyRecording($0) },
-                onSave: { saveAction($0) }
-            )
-        }
-        .sheet(isPresented: $showingNewWebSearch) {
-            WebSearchEditorSheet(existing: nil) { saveWebSearch($0) }
-        }
-        .sheet(item: $editingWebSearch) { item in
-            WebSearchEditorSheet(existing: item) { saveWebSearch($0) }
-        }
-    }
-
-    @discardableResult
-    private func saveWebSearch(_ item: WebSearchTemplate) -> String? {
-        var list = state.app.launcher.dataStore.webSearches
-        if let idx = list.firstIndex(where: { $0.id == item.id }) {
-            list[idx] = item
-        } else {
-            list.append(item)
-        }
-        do {
-            try state.app.launcher.dataStore.saveWebSearches(list)
-            state.webSearches = state.app.launcher.dataStore.webSearches
-            return nil
-        } catch {
-            return "Could not save web searches: \(error.localizedDescription)"
-        }
-    }
-
-    private func toggleWebSearchFallback(_ item: WebSearchTemplate, isFallback: Bool) {
-        guard let updated = WebSearchTemplate(
-            id: item.id,
-            name: item.name,
-            keyword: item.keyword,
-            aliases: item.aliases,
-            urlTemplate: item.urlTemplate,
-            isFallback: isFallback
-        ) else { return }
-        _ = saveWebSearch(updated)
-    }
-
-    private func deleteWebSearch(_ item: WebSearchTemplate) {
-        let list = state.app.launcher.dataStore.webSearches.filter { $0.id != item.id }
-        try? state.app.launcher.dataStore.saveWebSearches(list)
-        state.webSearches = state.app.launcher.dataStore.webSearches
-    }
-
-    private func actionSubtitle(_ action: LauncherAction) -> String {
-        var parts = [action.action.title]
-        if let kw = action.keyword, !kw.isEmpty { parts.append(kw) }
-        if !action.target.isEmpty { parts.append(action.target) }
-        return parts.joined(separator: " · ")
-    }
-
-    @discardableResult
-    private func saveAction(_ item: LauncherAction) -> String? {
-        var list = state.app.launcher.dataStore.actions
-        if let idx = list.firstIndex(where: { $0.id == item.id }) {
-            list[idx] = item
-        } else {
-            list.append(item)
-        }
-        do {
-            try state.app.launcher.dataStore.saveActions(list)
-            state.actions = state.app.launcher.dataStore.actions
-            state.app.reloadDynamicHotkeys()
-            return nil
-        } catch {
-            let msg = "Could not save actions: \(error.localizedDescription)"
-            state.importSummary = msg
-            return msg
-        }
-    }
-
-    private func toggleAction(_ item: LauncherAction, enabled: Bool) {
-        let updated = LauncherAction(
-            id: item.id,
-            title: item.title,
-            enabled: enabled,
-            hotkey: item.hotkey,
-            keyword: item.keyword,
-            input: item.input,
-            action: item.action,
-            target: item.target,
-            autoPaste: item.autoPaste
-        )
-        _ = saveAction(updated)
-    }
-
-    private func deleteAction(_ item: LauncherAction) {
-        let list = state.app.launcher.dataStore.actions.filter { $0.id != item.id }
-        do {
-            try state.app.launcher.dataStore.saveActions(list)
-            state.actions = state.app.launcher.dataStore.actions
-            state.app.reloadDynamicHotkeys()
-        } catch {
-            state.importSummary = "Could not delete action: \(error.localizedDescription)"
-        }
-    }
-
 }
 
 struct ClipboardSnippetsSettings: View {
@@ -766,11 +284,11 @@ struct ClipboardSnippetsSettings: View {
 
     var body: some View {
         Form {
-            Section("Unified Clipboard & Snippets Viewer") {
+            Section("Clipboard History") {
                 HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
                     VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                        Text("Clipboard & Snippets shortcut")
-                        Text("Opens unified clipboard history and snippets (supports ⌘\\ or any custom shortcut).")
+                        Text("Open Clipboard & Snippets")
+                        Text("Press this shortcut from any app to browse history and snippets.")
                             .font(.system(size: PerglassesTokens.fontCaption))
                             .foregroundStyle(.secondary)
                     }
@@ -784,86 +302,99 @@ struct ClipboardSnippetsSettings: View {
                 }
                 SettingsToggleRow(
                     title: "Restore clipboard after auto-paste",
-                    subtitle: "When pasting a snippet or history item with Accessibility enabled, restores your previous clipboard text afterward.",
+                    subtitle: "Restores your previous clipboard contents after pasting a snippet or history item.",
                     isOn: $restoreClipboardAfterPaste
                 )
-                LabeledContent("Auto-Paste Accessibility") {
+                LabeledContent("Auto-Paste Permission") {
                     HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        Text(state.app.launcher.autoPaste.isAccessibilityTrusted ? "Granted" : "Not Granted (copy-only)")
-                            .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
-                            .foregroundStyle(state.app.launcher.autoPaste.isAccessibilityTrusted ? Color.green : Color.orange)
-                        if !state.app.launcher.autoPaste.isAccessibilityTrusted {
-                            Button("Open Accessibility Settings…") {
+                        let trusted = state.app.launcher.autoPaste.isAccessibilityTrusted
+                        SettingsStatusIndicator(
+                            label: trusted ? "Granted" : "Not Granted",
+                            tint: trusted ? .green : .orange
+                        )
+                        if !trusted {
+                            Button("Open Settings…") {
                                 state.app.control.openAccessibilitySettings()
                             }
+                            .controlSize(.small)
                         }
                     }
                 }
                 SettingsToggleRow(
                     title: "Pause clipboard capture",
-                    subtitle: "Local human-only history (30-day TTL, 1,000 items, 150 MB image LRU). Never exposed to MCP.",
+                    subtitle: "Stores history locally for 30 days (up to 1,000 items). Never shared with AI agents.",
                     isOn: Binding(get: { state.clipboardPaused }, set: { paused in
                         state.clipboardPaused = paused
                         state.app.setClipboardPaused(paused)
                     })
                 )
-                LabeledContent("Privacy filter") {
-                    Text("Claviger, Keychain, Passwords, ConcealedType excluded")
+                LabeledContent("Privacy Filter") {
+                    Text("Passwords and concealed items are excluded automatically")
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 }
-                LabeledContent("Stored items") {
+                LabeledContent("Stored History") {
                     HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                        Text("\(state.clipboardCount) items · \(ClipboardItem.formatBytes(state.clipboardBlobBytes)) blobs")
+                        Text("\(state.clipboardCount) items · \(ClipboardItem.formatBytes(state.clipboardBlobBytes))")
                             .font(.system(size: PerglassesTokens.fontCaption).monospacedDigit())
                             .foregroundStyle(.secondary)
                         Button("Clear History", role: .destructive) {
                             try? state.app.launcher.clipboard?.clearAll()
                             Task { await state.refresh() }
                         }
+                        .controlSize(.small)
                     }
                 }
             }
 
-            Section {
+            Section("Snippets") {
                 if state.snippets.isEmpty {
-                    Text("No snippets yet. Add one here or create a 1-step paste .pgflow workflow.")
+                    Text("No snippets yet. Add one here or create a paste workflow.")
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(state.snippets) { snippet in
-                        HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                        HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+                            SettingsIconBadge(symbol: "text.quote", tint: .orange, style: .row)
                             VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
                                 Text(snippet.name)
                                     .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                                    .lineLimit(1)
                                 Text(snippet.keyword.isEmpty ? snippet.category : "\(snippet.keyword) · \(snippet.category)")
                                     .font(.system(size: PerglassesTokens.fontCaption))
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                             Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
-                            if let hk = snippet.hotkey, let combo = KeyCombo(hk) {
-                                Text(combo.display)
-                                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold).monospacedDigit())
-                                    .padding(.horizontal, PerglassesTokens.launcherSettingsBadgePaddingH)
-                                    .padding(.vertical, PerglassesTokens.launcherSettingsBadgePaddingV)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherSettingsBadgeCornerRadius, style: .continuous)
-                                            .fill(Color.accentColor.opacity(PerglassesTokens.launcherSettingsBadgeOpacity))
-                                    )
+                            HStack(spacing: PerglassesTokens.settingsWorkflowActionSpacing) {
+                                if let hk = snippet.hotkey, let combo = KeyCombo(hk) {
+                                    SettingsShortcutPill(text: combo.display)
+                                }
+                                Menu {
+                                    Button {
+                                        editingSnippet = snippet
+                                    } label: {
+                                        Label("Edit…", systemImage: "pencil")
+                                    }
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        deleteSnippet(snippet)
+                                    } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                        .font(.system(size: PerglassesTokens.fontBodyPlus))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                                .help("Snippet actions")
+                                .accessibilityLabel("Actions for \(snippet.name)")
                             }
-                            Button("Edit") { editingSnippet = snippet }
-                                .controlSize(.small)
-                            Button {
-                                deleteSnippet(snippet)
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
-                            .help("Delete snippet")
-                            .accessibilityLabel("Delete \(snippet.name)")
                         }
+                        .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
                     }
                 }
 
@@ -873,6 +404,7 @@ struct ClipboardSnippetsSettings: View {
                     } label: {
                         Label("Add Snippet…", systemImage: "plus")
                     }
+                    .controlSize(.small)
                     Spacer()
                 }
                 if let summary = state.importSummary {
@@ -880,8 +412,6 @@ struct ClipboardSnippetsSettings: View {
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 }
-            } header: {
-                Text("Snippets (snippets.json)")
             }
         }
         .formStyle(.grouped)
@@ -944,19 +474,22 @@ struct WindowManagementSettings: View {
 
     var body: some View {
         Form {
-            Section("Rectangle Migration & Behavior") {
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                    Button("Import Rectangle Shortcuts") {
-                        state.rectangleImportSummary = state.app.launcher.windowManager.importRectangleShortcuts()
-                        state.app.reloadDynamicHotkeys()
-                        state.windowConfig = state.app.launcher.windowManager.config
-                    }
-                    .buttonStyle(.borderedProminent)
-                    Button("Reset Defaults") {
-                        state.app.launcher.windowManager.resetToDefaults()
-                        state.app.reloadDynamicHotkeys()
-                        state.windowConfig = state.app.launcher.windowManager.config
-                        state.rectangleImportSummary = "Restored default window shortcuts."
+            Section("Behavior") {
+                LabeledContent("Shortcut Presets") {
+                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                        Button("Import from Rectangle") {
+                            state.rectangleImportSummary = state.app.launcher.windowManager.importRectangleShortcuts()
+                            state.app.reloadDynamicHotkeys()
+                            state.windowConfig = state.app.launcher.windowManager.config
+                        }
+                        .controlSize(.small)
+                        Button("Reset Defaults") {
+                            state.app.launcher.windowManager.resetToDefaults()
+                            state.app.reloadDynamicHotkeys()
+                            state.windowConfig = state.app.launcher.windowManager.config
+                            state.rectangleImportSummary = "Restored default window shortcuts."
+                        }
+                        .controlSize(.small)
                     }
                 }
                 if let msg = state.rectangleImportSummary {
@@ -996,7 +529,7 @@ struct WindowManagementSettings: View {
 
                 SettingsToggleRow(
                     title: "Drag windows to screen edges to snap",
-                    subtitle: "Opt-in translucent preview overlay when dragging a window to the left, right, top, or corner edges.",
+                    subtitle: "Shows a translucent snap preview when dragging a window to screen edges or corners.",
                     isOn: Binding(
                         get: { dragSnapEnabled },
                         set: { on in
@@ -1007,11 +540,11 @@ struct WindowManagementSettings: View {
                 )
             }
 
-            Section("Window Shortcuts (window_shortcuts.json)") {
+            Section("Window Shortcuts") {
                 ForEach(WindowAction.allCases) { action in
-                    HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                    HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
                         Image(systemName: action.symbol)
-                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
                             .foregroundStyle(Color.accentColor)
                             .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
                         Text(action.title)
@@ -1040,10 +573,12 @@ struct WindowManagementSettings: View {
                 }
             }
 
-            Section("Ignored Apps (Bundle IDs)") {
-                HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
-                    TextField("Bundle ID", text: $newIgnoredBundleID, prompt: Text("e.g. com.apple.Terminal"))
+            Section("Ignored Apps") {
+                HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
+                    TextField("", text: $newIgnoredBundleID, prompt: Text(verbatim: "Bundle ID, e.g. com.apple.Terminal"))
                         .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Ignored app bundle identifier")
                     Button("Ignore") {
                         state.app.launcher.windowManager.addIgnoredBundleID(newIgnoredBundleID)
                         state.windowConfig = state.app.launcher.windowManager.config
@@ -1053,7 +588,7 @@ struct WindowManagementSettings: View {
                 }
                 ForEach(state.windowConfig.ignoredBundleIDs, id: \.self) { bid in
                     HStack {
-                        Text(bid)
+                        Text(verbatim: bid)
                             .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -1082,8 +617,8 @@ struct SynthesisRecipesSettings: View {
 
     var body: some View {
         Form {
-            Section("AI Synthesis Backend (⌘↵ / ? )") {
-                Picker("Synthesis Backend", selection: Binding(
+            Section {
+                Picker("Provider", selection: Binding(
                     get: { state.synthesisConfig.provider },
                     set: { provider in
                         let next = SynthesisConfig(provider: provider)
@@ -1099,40 +634,54 @@ struct SynthesisRecipesSettings: View {
                 }
 
                 if state.synthesisConfig.provider != .offline {
-                    TextField("Base URL", text: Binding(
-                        get: { state.synthesisConfig.baseURL },
-                        set: { val in
-                            var next = state.synthesisConfig
-                            next.baseURL = val
-                            state.synthesisConfig = next
-                            state.app.launcher.updateSynthesisConfig(next)
-                        }
-                    ))
-                    TextField("Model ID", text: Binding(
-                        get: { state.synthesisConfig.model },
-                        set: { val in
-                            var next = state.synthesisConfig
-                            next.model = val
-                            state.synthesisConfig = next
-                            state.app.launcher.updateSynthesisConfig(next)
-                        }
-                    ))
+                    TextField(
+                        "Base URL",
+                        text: Binding(
+                            get: { state.synthesisConfig.baseURL },
+                            set: { val in
+                                var next = state.synthesisConfig
+                                next.baseURL = val
+                                state.synthesisConfig = next
+                                state.app.launcher.updateSynthesisConfig(next)
+                            }
+                        ),
+                        prompt: Text(verbatim: "http://127.0.0.1:11434/v1")
+                    )
+                    TextField(
+                        "Model",
+                        text: Binding(
+                            get: { state.synthesisConfig.model },
+                            set: { val in
+                                var next = state.synthesisConfig
+                                next.model = val
+                                state.synthesisConfig = next
+                                state.app.launcher.updateSynthesisConfig(next)
+                            }
+                        ),
+                        prompt: Text(verbatim: "qwen2.5:7b")
+                    )
                 }
 
                 if state.synthesisConfig.provider.requiresAPIKey {
-                    HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
-                        SecureField("API Key (stored in macOS Keychain)", text: $apiKeyInput)
-                        Button("Save Key") {
+                    HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
+                        SecureField(
+                            "API Key",
+                            text: $apiKeyInput,
+                            prompt: Text(verbatim: "Stored in macOS Keychain")
+                        )
+                        Button("Save") {
                             let ok = SynthesisKeychain.saveAPIKey(apiKeyInput, for: state.synthesisConfig.provider)
                             apiKeyInput = ""
                             apiKeyStatus = ok ? "Saved in macOS Keychain" : "Could not save key to Keychain"
                         }
+                        .controlSize(.small)
                         .disabled(apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Button("Clear") {
                             SynthesisKeychain.deleteAPIKey(for: state.synthesisConfig.provider)
                             apiKeyInput = ""
                             apiKeyStatus = "Cleared Keychain entry"
                         }
+                        .controlSize(.small)
                     }
                     if let apiKeyStatus {
                         Text(apiKeyStatus)
@@ -1140,24 +689,32 @@ struct SynthesisRecipesSettings: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            } header: {
+                Text("AI Synthesis")
+            } footer: {
+                Text("Used when you type “? ” in Quick Search or press ⌘↩ to generate a workflow from plain language.")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
             }
 
-            Section("Promoted Reflex Recipes (recipes/*.json)") {
+            Section("Saved Recipes") {
                 if state.recipes.isEmpty {
-                    Text("No promoted Reflex Recipes yet. Press ⌘↵ or type “? ” in Search, then press ⌘P to promote.")
+                    Text("No saved recipes yet. Type “? ” in Quick Search and press ⌘P to save one.")
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(state.recipes) { recipe in
-                        HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
-                            Image(systemName: recipe.usesAI ? "sparkles" : "bolt.fill")
-                                .font(.system(size: PerglassesTokens.fontCaption))
-                                .foregroundStyle(recipe.usesAI ? Color.purple : Color.accentColor)
-                                .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
+                        HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+                            SettingsIconBadge(
+                                symbol: recipe.usesAI ? "sparkles" : "bolt.fill",
+                                tint: recipe.usesAI ? .purple : .accentColor,
+                                style: .row
+                            )
                             VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
                                 HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
                                     Text(recipe.name)
                                         .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                                        .lineLimit(1)
                                     if recipe.usesAI {
                                         Text("AI")
                                             .font(.system(size: PerglassesTokens.fontMicro, weight: .bold))
@@ -1170,40 +727,48 @@ struct SynthesisRecipesSettings: View {
                                             )
                                     }
                                 }
-                                Text("\(recipe.computedTier().badgeTitle) · \(recipe.isApproved ? "SHA-256 Pinned" : "Unapproved")")
+                                let actionLabel = "\(recipe.steps.count) \(recipe.steps.count == 1 ? "action" : "actions")"
+                                Text(recipe.isApproved ? "\(actionLabel) · Verified" : "\(actionLabel) · Needs approval")
                                     .font(.system(size: PerglassesTokens.fontCaption))
                                     .foregroundStyle(.secondary)
                             }
                             Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
-                            if let hk = recipe.hotkey, let combo = KeyCombo(hk) {
-                                Text(combo.display)
-                                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold).monospacedDigit())
-                                    .padding(.horizontal, PerglassesTokens.launcherSettingsBadgePaddingH)
-                                    .padding(.vertical, PerglassesTokens.launcherSettingsBadgePaddingV)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherSettingsBadgeCornerRadius, style: .continuous)
-                                            .fill(Color.accentColor.opacity(PerglassesTokens.launcherSettingsBadgeOpacity))
-                                    )
+                            HStack(spacing: PerglassesTokens.settingsWorkflowActionSpacing) {
+                                if let hk = recipe.hotkey, let combo = KeyCombo(hk) {
+                                    SettingsShortcutPill(text: combo.display)
+                                }
+                                Menu {
+                                    Button {
+                                        let md = RecipePortability.exportMarkdown(recipe)
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(md, forType: .string)
+                                        state.app.launcher.clipboardMonitor?.ignoreCurrentChange()
+                                        state.importSummary = "Copied “\(recipe.name)” as Markdown."
+                                    } label: {
+                                        Label("Copy as Markdown", systemImage: "doc.on.doc")
+                                    }
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        try? state.app.launcher.recipeStore.delete(id: recipe.id)
+                                        state.recipes = state.app.launcher.recipeStore.recipes
+                                        state.app.reloadDynamicHotkeys()
+                                    } label: {
+                                        Label("Delete Recipe", systemImage: "trash")
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                        .font(.system(size: PerglassesTokens.fontBodyPlus))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                                .help("Recipe actions")
+                                .accessibilityLabel("Actions for \(recipe.name)")
                             }
-                            Button("Copy .md") {
-                                let md = RecipePortability.exportMarkdown(recipe)
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(md, forType: .string)
-                                state.app.launcher.clipboardMonitor?.ignoreCurrentChange()
-                                state.importSummary = "Copied “\(recipe.name)” as .perglasses.md"
-                            }
-                            .controlSize(.small)
-                            Button {
-                                try? state.app.launcher.recipeStore.delete(id: recipe.id)
-                                state.recipes = state.app.launcher.recipeStore.recipes
-                                state.app.reloadDynamicHotkeys()
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Delete recipe \(recipe.name)")
                         }
+                        .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
+                        .help("\(recipe.name) · \(recipe.computedTier().badgeTitle)")
                     }
                 }
 
@@ -1211,8 +776,9 @@ struct SynthesisRecipesSettings: View {
                     Button {
                         showingImportRecipe = true
                     } label: {
-                        Label("Import Recipe (.perglasses.md / .json)…", systemImage: "square.and.arrow.down")
+                        Label("Import Recipe…", systemImage: "square.and.arrow.down")
                     }
+                    .controlSize(.small)
                     Spacer()
                 }
                 if let summary = state.importSummary {
@@ -1255,11 +821,11 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Section {
+            Section("Quick Search") {
                 HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
                     VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
                         Text("Search shortcut")
-                        Text("Opens the search panel from any app.")
+                        Text("Opens Quick Search from any app.")
                             .font(.system(size: PerglassesTokens.fontCaption))
                             .foregroundStyle(.secondary)
                     }
@@ -1269,10 +835,12 @@ private struct GeneralSettings: View {
                                      alignment: .trailing)
                 }
                 if state.handoffStatus != .claimedByPerglasses {
-                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    HStack(alignment: .center, spacing: PerglassesTokens.previewActionsSpacing) {
+                        Image(systemName: state.handoffStatus == .available ? "checkmark.circle.fill" : "info.circle.fill")
+                            .foregroundStyle(state.handoffStatus == .available ? Color.green : Color.orange)
                         Text(state.handoffStatus == .available
-                             ? "⌘Space is free to claim as your primary launcher."
-                             : "Disable Spotlight's ⌘Space in System Settings to claim ⌘Space.")
+                             ? "⌘Space is free to claim as your launcher shortcut."
+                             : "Disable Spotlight’s ⌘Space in Keyboard Shortcuts to claim it.")
                             .font(.system(size: PerglassesTokens.fontCaption))
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 0)
@@ -1287,19 +855,17 @@ private struct GeneralSettings: View {
                             .controlSize(.small)
                         } else {
                             Button("Keyboard Shortcuts…") {
-                                if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
-                                    NSWorkspace.shared.open(url)
-                                }
+                                SpotlightHandoff.openKeyboardShortcutsSettings()
                             }
                             .controlSize(.small)
                         }
                     }
                 }
             }
-            Section {
+            Section("Startup") {
                 SettingsToggleRow(
                     title: "Open Perglasses when you log in",
-                    subtitle: state.loginProblem ?? "So the shortcut always works.",
+                    subtitle: state.loginProblem ?? "Keeps Quick Search and your shortcuts ready automatically.",
                     subtitleIsError: state.loginProblem != nil,
                     isOn: Binding(get: { state.launchAtLogin }, set: { on in
                         state.loginProblem = state.app.setLaunchAtLogin(on)
@@ -1308,11 +874,10 @@ private struct GeneralSettings: View {
                 )
             }
             if state.app.updates.enabled {
-                Section {
+                Section("Software Updates") {
                     SettingsToggleRow(
                         title: "Check for updates automatically",
-                        subtitle: "Perglasses checks for a new version once a day. It sends no information about your files. "
-                            + "Updates install with one click.",
+                        subtitle: "Checks once a day without sending any information about your files.",
                         isOn: Binding(get: { state.checksForUpdates }, set: { on in
                             state.app.updates.automaticallyChecks = on
                             state.checksForUpdates = on
@@ -1320,6 +885,7 @@ private struct GeneralSettings: View {
                     )
                     LabeledContent {
                         Button("Check Now") { state.app.updates.checkNow() }
+                            .controlSize(.small)
                     } label: {
                         Text(state.model.updateAvailable.map { "Perglasses \($0) is available" }
                              ?? "Perglasses \(AppVersionInfo().shortVersion)")
@@ -1353,7 +919,7 @@ struct FolderSettings: View {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity)
                 }
             } header: {
-                Text("Folders to search")
+                Text("Indexed Folders")
             } footer: {
                 HStack {
                     Button(action: state.addFolders) {
@@ -1371,7 +937,7 @@ struct FolderSettings: View {
                                 width: PerglassesTokens.settingsExcludedRowIconSize,
                                 height: PerglassesTokens.settingsExcludedRowIconSize
                             )
-                        Text(tildePath(folder.path)).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: tildePath(folder.path)).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Button {
                             state.app.setExcluded(state.model.settings.excludedFolders.filter { $0 != folder })
@@ -1385,11 +951,12 @@ struct FolderSettings: View {
                     }
                 }
                 if state.model.settings.excludedFolders.isEmpty {
-                    Text("None. Code projects, app bundles and caches are skipped anyway (code has its own tab).")
+                    Text("No excluded folders. Code projects, app bundles, and caches are skipped automatically.")
+                        .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Skip these folders")
+                Text("Excluded Folders")
             } footer: {
                 HStack {
                     Button {
@@ -1403,7 +970,7 @@ struct FolderSettings: View {
                                 + folders.filter { !state.model.settings.excludedFolders.contains($0) })
                         }
                     } label: {
-                        Label("Skip a Folder…", systemImage: "plus")
+                        Label("Exclude Folder…", systemImage: "plus")
                     }
                     Spacer()
                 }
@@ -1411,16 +978,16 @@ struct FolderSettings: View {
             Section {
                 TypeExclusions(types: state.model.settings.excludedTypes) { state.app.setExcludedTypes($0) }
             } header: {
-                Text("Skip these file types")
+                Text("Excluded File Types")
             } footer: {
-                Text("Perglasses only reads pictures, PDFs, documents (txt, md, typ, rtf, docx, odt, html), audio and video here; "
-                     + "code is read only in the code folders (the Code tab). Perglasses skips hidden subfolders like ~/.ssh "
-                     + "and uses filenames and extensions to skip recognized keys, certificates, and password files.")
+                Text("Perglasses indexes pictures, PDFs, documents (txt, md, typ, rtf, docx, odt, html), audio, and video here; "
+                     + "source code is indexed separately under Code Search. Hidden subfolders like ~/.ssh, keys, certificates, "
+                     + "and password files are always skipped.")
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Section {
+            Section("Indexing Schedule") {
                 SettingsToggleRow(
                     title: AppSettings.batteryTitle,
                     subtitle: AppSettings.batteryDetail,
@@ -1491,8 +1058,10 @@ private struct TypeExclusions: View {
 
     var body: some View {
         LabeledContent("Extensions") {
-            TextField("Extensions", text: $text, prompt: Text("e.g. heic, txt"))
+            TextField("Extensions", text: $text, prompt: Text(verbatim: "e.g. heic, txt"))
                 .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.leading)
                 .focused($focused)
                 .onSubmit { apply(text) }
                 .onChange(of: focused) { _, now in if !now { apply(text) } }
@@ -1662,7 +1231,10 @@ struct StorageSettings: View {
                 }
                 LabeledContent("Status") {
                     HStack(spacing: PerglassesTokens.settingsStorageSpacing) {
-                        Text(state.model.download.isReady ? "Downloaded" : state.model.download.progressText)
+                        SettingsStatusIndicator(
+                            label: state.model.download.isReady ? "Downloaded" : state.model.download.progressText,
+                            tint: state.model.download.isReady ? .green : .orange
+                        )
                         switch state.model.download.phase {
                         case .needed, .failed:
                             Button("Download") { state.model.download.start() }.controlSize(.small)
@@ -1677,7 +1249,7 @@ struct StorageSettings: View {
                     PathButton(url: state.model.settings.modelsDirectory)
                 }
             } header: {
-                Text("Model")
+                Text("On-Device Embedding Model")
             } footer: {
                 if !state.model.download.isReady {
                     HStack(alignment: .firstTextBaseline) {
@@ -1696,10 +1268,18 @@ struct StorageSettings: View {
                     }
                 }
             }
-            Section("Index") {
-                LabeledContent("Size on disk", value: bytes(state.indexSize))
+            Section("Search Index") {
+                LabeledContent("Documents index") {
+                    Text(bytes(state.indexSize))
+                        .font(.system(size: PerglassesTokens.fontBody).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 if state.model.hasCode {
-                    LabeledContent("Code index", value: bytes(state.codeIndexSize))
+                    LabeledContent("Code index") {
+                        Text(bytes(state.codeIndexSize))
+                            .font(.system(size: PerglassesTokens.fontBody).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 LabeledContent("Location") {
                     PathButton(url: state.model.settings.indexDirectory)
@@ -1766,7 +1346,7 @@ struct CodeSettings: View {
                     FolderStatusRow(summary: summary) { removing = summary }
                 }
             } header: {
-                Text("Code folders")
+                Text("Code Folders")
             } footer: {
                 HStack {
                     Button(action: state.addCodeFolders) {
@@ -1785,7 +1365,7 @@ struct CodeSettings: View {
                                     width: PerglassesTokens.settingsExcludedRowIconSize,
                                     height: PerglassesTokens.settingsExcludedRowIconSize
                                 )
-                            Text(tildePath(folder.path)).lineLimit(1).truncationMode(.middle)
+                            Text(verbatim: tildePath(folder.path)).lineLimit(1).truncationMode(.middle)
                             Spacer()
                             Button {
                                 state.app.applyCodeFolders(state.model.settings.codeRoots,
@@ -1800,11 +1380,12 @@ struct CodeSettings: View {
                         }
                     }
                     if state.model.settings.codeExcluded.isEmpty {
-                        Text("None. What git ignores, vendored and generated code are skipped anyway.")
+                        Text("No excluded folders. Git-ignored, vendored, and generated files are skipped automatically.")
+                            .font(.system(size: PerglassesTokens.fontCaption))
                             .foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("Skip these folders")
+                    Text("Excluded Folders")
                 } footer: {
                     HStack {
                         Button {
@@ -1819,7 +1400,7 @@ struct CodeSettings: View {
                                                            excluded: excluded + folders.filter { !excluded.contains($0) })
                             }
                         } label: {
-                            Label("Skip a Folder…", systemImage: "plus")
+                            Label("Exclude Folder…", systemImage: "plus")
                         }
                         Spacer()
                     }
@@ -1831,6 +1412,8 @@ struct CodeSettings: View {
                     ForEach(CodeEditor.installed) { editor in Text(editor.name).tag(editor.id) }
                     Text(CodeEditor.defaultApp.name).tag(CodeEditor.defaultApp.id)
                 }
+            } header: {
+                Text("Editor")
             } footer: {
                 Text("A result opens there at the line that matched. Space shows the whole file in Quick Look.")
                     .font(.system(size: PerglassesTokens.fontCaption))
@@ -1891,7 +1474,7 @@ private struct AboutSettings: View {
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
-                    Text("On-device semantic file search for Apple Silicon Macs.")
+                    Text("On-device semantic search, launcher, and workflows for Apple Silicon Macs.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
