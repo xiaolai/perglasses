@@ -15,8 +15,13 @@ struct EntryPreviewPane: View {
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
                 PreviewPane(row: row, imageSize: PerglassesTokens.panelPreviewImageSize,
                             open: { controller.openSelected() })
-                PreviewActions(row: row, open: { controller.openSelected() },
-                               reveal: { controller.revealSelected() }, controlSize: .small)
+                previewActionBar {
+                    Button(row.openTitle) { controller.openSelected() }
+                        .keyboardShortcut(.defaultAction)
+                        .controlSize(.small)
+                    Button(L10n.tr("Show in Finder")) { controller.revealSelected() }
+                        .controlSize(.small)
+                }
             }
         case let .app(item, isRunning):
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
@@ -79,7 +84,7 @@ struct EntryPreviewPane: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(L10n.tr("Open")) { controller.openSelected() }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
@@ -145,11 +150,10 @@ struct EntryPreviewPane: View {
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(L10n.tr("Run Menu Command (↩)")) { controller.openSelected() }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
-                    Spacer(minLength: 0)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -213,11 +217,10 @@ struct EntryPreviewPane: View {
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(L10n.tr("Run Shortcut (↩)")) { controller.openSelected() }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
-                    Spacer(minLength: 0)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -254,9 +257,11 @@ struct EntryPreviewPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer(minLength: 0)
-                Button(L10n.tr("Copy Result (↩)")) { controller.openSelected() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                previewActionBar {
+                    Button(L10n.tr("Copy Result (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .conversion(conv):
@@ -308,7 +313,7 @@ struct EntryPreviewPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(L10n.tr("Copy Result (↩)")) { controller.openSelected() }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
@@ -370,7 +375,7 @@ struct EntryPreviewPane: View {
                     }
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(controller.launcher.autoPaste.isAccessibilityTrusted ? L10n.tr("Paste (↩)") : L10n.tr("Copy (↩)")) {
                         controller.openSelected()
                     }
@@ -395,9 +400,11 @@ struct EntryPreviewPane: View {
                     .font(.system(size: PerglassesTokens.fontBody))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                Button(L10n.tr("Browse Snippets (↩)")) { controller.openSelected() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                previewActionBar {
+                    Button(L10n.tr("Browse Snippets (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .snippet(item):
@@ -417,13 +424,16 @@ struct EntryPreviewPane: View {
                         .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Button(item.autoPaste && controller.launcher.autoPaste.isAccessibilityTrusted
-                       ? L10n.tr("Paste Snippet (↩)")
-                       : L10n.tr("Copy Snippet (↩)")) {
-                    controller.openSelected()
+                Spacer(minLength: 0)
+                previewActionBar {
+                    Button(item.autoPaste && controller.launcher.autoPaste.isAccessibilityTrusted
+                           ? L10n.tr("Paste Snippet (↩)")
+                           : L10n.tr("Copy Snippet (↩)")) {
+                        controller.openSelected()
+                    }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
                 }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .recipe(recipe, arg, quickKey):
@@ -478,11 +488,10 @@ struct EntryPreviewPane: View {
                     Keycaps(caps: combo.caps)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(L10n.tr("Run Reflex (↩)")) { controller.openSelected() }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
-                    Spacer(minLength: 0)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -509,9 +518,11 @@ struct EntryPreviewPane: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Button(L10n.tr("Run Action (↩)")) { controller.openSelected() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                previewActionBar {
+                    Button(L10n.tr("Run Action (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .windowAction(winAct):
@@ -529,9 +540,11 @@ struct EntryPreviewPane: View {
                     Keycaps(caps: combo.caps)
                 }
                 Spacer(minLength: 0)
-                Button(L10n.tr("Apply Layout (↩)")) { controller.openSelected() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                previewActionBar {
+                    Button(L10n.tr("Apply Layout (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .symbol(sym):
@@ -550,9 +563,11 @@ struct EntryPreviewPane: View {
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                Button(L10n.tr("Copy Glyph (↩)")) { controller.openSelected() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                previewActionBar {
+                    Button(L10n.tr("Copy Glyph (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         case let .dictionary(dict):
@@ -595,7 +610,7 @@ struct EntryPreviewPane: View {
                         .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(L10n.tr("Open in Dictionary (↩)")) { controller.openSelected() }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
@@ -683,7 +698,7 @@ struct EntryPreviewPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     if let email = person.primaryEmail {
                         Button(L10n.tr("Copy Email")) { controller.copyText(email, label: L10n.fmt("Copied %@", email)) }
                             .controlSize(.small)
@@ -784,7 +799,7 @@ struct EntryPreviewPane: View {
                         .lineLimit(3)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     if let meeting = ev.meetingLink {
                         Button(L10n.fmt("Join %@ (↩)", meeting.providerName)) { controller.joinMeeting(meeting) }
                             .controlSize(.small)
@@ -835,7 +850,7 @@ struct EntryPreviewPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(rem.isCompleted ? L10n.tr("Mark Incomplete (↩)") : L10n.tr("Mark Complete (↩)")) {
                         controller.toggleReminder(rem)
                     }
@@ -866,9 +881,11 @@ struct EntryPreviewPane: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Button(L10n.tr("Add Reminder (↩)")) { controller.createQuickReminder(cmd) }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                previewActionBar {
+                    Button(L10n.tr("Add Reminder (↩)")) { controller.createQuickReminder(cmd) }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .browserTab(tab):
@@ -915,7 +932,7 @@ struct EntryPreviewPane: View {
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(L10n.tr("Switch to Tab (↩)")) { controller.activateBrowserTab(tab) }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
@@ -972,7 +989,7 @@ struct EntryPreviewPane: View {
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(L10n.tr("Open Bookmark (↩)")) { controller.openSelected() }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
@@ -997,9 +1014,12 @@ struct EntryPreviewPane: View {
                         .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Button(L10n.tr("Copy Output (↩)")) { controller.openSelected() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                Spacer(minLength: 0)
+                previewActionBar {
+                    Button(L10n.tr("Copy Output (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .openWindow(win):
@@ -1047,7 +1067,7 @@ struct EntryPreviewPane: View {
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(L10n.tr("Focus Window (↩)")) { controller.openSelected() }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
@@ -1089,7 +1109,7 @@ struct EntryPreviewPane: View {
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(dev.isDefault ? L10n.tr("Active Output ✓") : L10n.tr("Switch Output (↩)")) { controller.openSelected() }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
@@ -1138,13 +1158,15 @@ struct EntryPreviewPane: View {
                         .foregroundStyle(.orange)
                 }
                 Spacer(minLength: 0)
-                Button(controller.pendingConfirmCommand == cmd.kind
-                       ? L10n.fmt("Confirm %@", cmd.title)
-                       : L10n.fmt("Run %@", cmd.title)) {
-                    controller.openSelected()
+                previewActionBar {
+                    Button(controller.pendingConfirmCommand == cmd.kind
+                           ? L10n.fmt("Confirm %@", cmd.title)
+                           : L10n.fmt("Run %@", cmd.title)) {
+                        controller.openSelected()
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
                 }
-                .controlSize(.small)
-                .buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .webSearch(match):
@@ -1160,9 +1182,11 @@ struct EntryPreviewPane: View {
                     .lineLimit(3)
                     .ltrPinned()
                 Spacer(minLength: 0)
-                Button(L10n.tr("Open in Browser (↩)")) { controller.openSelected() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                previewActionBar {
+                    Button(L10n.tr("Open in Browser (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .path(p):
@@ -1178,7 +1202,7 @@ struct EntryPreviewPane: View {
                     .foregroundStyle(.secondary)
                     .ltrPinned()
                 Spacer(minLength: 0)
-                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                previewActionBar {
                     Button(p.isDirectory ? L10n.tr("Browse (→)") : L10n.tr("Open (↩)")) { controller.openSelected() }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
@@ -1202,11 +1226,90 @@ struct EntryPreviewPane: View {
                     .font(.system(size: PerglassesTokens.fontMicro))
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 0)
-                Button(L10n.tr("Run Script (↩)")) { controller.openSelected() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                previewActionBar {
+                    Button(L10n.tr("Run Script (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+    }
+
+    @ViewBuilder
+    private func previewActionBar<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        CenteredFlowRowLayout(
+            spacing: PerglassesTokens.previewActionsSpacing,
+            rowSpacing: PerglassesTokens.previewActionsRowSpacing
+        ) {
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+/// Horizontally centered single-or-multi-row action layout for the right preview pane.
+/// Keeps actions on one centered row whenever they fit, and gracefully wraps overflow buttons
+/// onto a second centered row without clipping or truncation across narrow panes and longer locales.
+private struct CenteredFlowRowLayout: Layout {
+    var spacing: CGFloat
+    var rowSpacing: CGFloat
+
+    private struct Row {
+        var indices: [Int] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let rows = buildRows(sizes: sizes, maxWidth: maxWidth)
+        let width = proposal.width ?? rows.map(\.width).max() ?? 0
+        let totalHeight = rows.enumerated().reduce(CGFloat.zero) { acc, item in
+            acc + item.element.height + (item.offset > 0 ? rowSpacing : 0)
+        }
+        return CGSize(width: width, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let rows = buildRows(sizes: sizes, maxWidth: bounds.width)
+        var y = bounds.minY
+        for row in rows {
+            var x = bounds.minX + max(0, (bounds.width - row.width) / 2)
+            for idx in row.indices {
+                let sz = sizes[idx]
+                let itemY = y + (row.height - sz.height) / 2
+                subviews[idx].place(
+                    at: CGPoint(x: x, y: itemY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: min(sz.width, bounds.width), height: sz.height)
+                )
+                x += sz.width + spacing
+            }
+            y += row.height + rowSpacing
+        }
+    }
+
+    private func buildRows(sizes: [CGSize], maxWidth: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+        for (idx, sz) in sizes.enumerated() {
+            let itemWidth = min(sz.width, maxWidth)
+            let candidateWidth = current.indices.isEmpty ? itemWidth : current.width + spacing + itemWidth
+            if !current.indices.isEmpty && candidateWidth > maxWidth {
+                rows.append(current)
+                current = Row(indices: [idx], width: itemWidth, height: sz.height)
+            } else {
+                current.indices.append(idx)
+                current.width = candidateWidth
+                current.height = max(current.height, sz.height)
+            }
+        }
+        if !current.indices.isEmpty {
+            rows.append(current)
+        }
+        return rows
     }
 }

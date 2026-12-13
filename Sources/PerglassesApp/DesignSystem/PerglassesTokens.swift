@@ -72,7 +72,7 @@ nonisolated enum PerglassesTokens {
     static let panelResultsCardHeight: CGFloat = panelExpandedHeight - panelCapsuleHeight - panelResultsGap
     static let panelEmptyWindowHeight: CGFloat = panelCapsuleHeight + panelShadowPadding * 2
     static let panelExpandedWindowHeight: CGFloat = panelExpandedHeight + panelShadowPadding * 2
-    static let panelListWidth: CGFloat = 338
+    static let panelListWidth: CGFloat = 468
     static let panelCornerRadius: CGFloat = 18
     static let panelHeaderHorizontalPadding: CGFloat = 18
     static let panelHeaderSpacing: CGFloat = 10
@@ -111,7 +111,7 @@ nonisolated enum PerglassesTokens {
     static let panelShowAllFontSize: CGFloat = 12
     static let panelPreviewPadding: CGFloat = 16
     static let panelPreviewSpacing: CGFloat = 10
-    static let panelPreviewImageSize = CGSize(width: 410, height: 214)
+    static let panelPreviewImageSize = CGSize(width: 280, height: 196)
     static let panelThumbnailSide: CGFloat = 36
     static let panelThumbnailLargeCornerRadius: CGFloat = 8
     static let panelThumbnailCornerRadius: CGFloat = 7
@@ -313,6 +313,7 @@ nonisolated enum PerglassesTokens {
     // MARK: Previews
     static let previewTitleSpacing: CGFloat = 3
     static let previewActionsSpacing: CGFloat = 8
+    static let previewActionsRowSpacing: CGFloat = 6
     static let previewSectionTopPadding: CGFloat = 12
     static let previewAudioMaxHeight: CGFloat = 150
     static let previewCornerRadius: CGFloat = 8

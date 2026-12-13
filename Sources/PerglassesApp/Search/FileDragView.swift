@@ -7,6 +7,7 @@ struct SearchField: NSViewRepresentable {
     @Binding var text: String
     var fontSize: CGFloat = PerglassesTokens.panelSearchFontSize
     let placeholder: String
+    var accessibilityLabel: String = L10n.tr("Search")
     var onMake: (NSTextField) -> Void = { _ in }
     var onFocus: (Bool) -> Void = { _ in }
 
@@ -28,7 +29,7 @@ struct SearchField: NSViewRepresentable {
         field.setContentHuggingPriority(.required, for: .vertical)
         field.setContentCompressionResistancePriority(.required, for: .vertical)
         field.delegate = context.coordinator
-        field.setAccessibilityLabel(L10n.tr("Search"))
+        field.setAccessibilityLabel(accessibilityLabel)
         onMake(field)
         return field
     }
@@ -48,6 +49,7 @@ struct SearchField: NSViewRepresentable {
             field.stringValue = text
         }
         if field.placeholderString != placeholder { field.placeholderString = placeholder }
+        if field.accessibilityLabel() != accessibilityLabel { field.setAccessibilityLabel(accessibilityLabel) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }

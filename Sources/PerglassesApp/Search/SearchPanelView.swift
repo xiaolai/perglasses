@@ -93,7 +93,8 @@ struct SearchPanelView: View {
             SearchField(
                 text: $controller.query,
                 fontSize: PerglassesTokens.panelSearchFontSize,
-                placeholder: searchPlaceholder
+                placeholder: "",
+                accessibilityLabel: searchAccessibilityLabel
             ) {
                 controller.field = $0
             }
@@ -157,7 +158,7 @@ struct SearchPanelView: View {
         .modifier(PanelSpotlightElevation(shape: Capsule()))
     }
 
-    private var searchPlaceholder: String {
+    private var searchAccessibilityLabel: String {
         switch controller.mode {
         case .clipboard:
             return controller.snippetsDrillDown ? L10n.tr("Filter snippets…") : L10n.tr("Filter clipboard & snippets…")
@@ -174,9 +175,7 @@ struct SearchPanelView: View {
             if let scope = controller.activeScope {
                 return scope == .code ? L10n.tr("Search your code…") : L10n.fmt("Search %@…", scope.title)
             }
-            return controller.isCode
-                ? L10n.tr("Search your code…")
-                : L10n.tr("Perglasses — ⌘1 Apps · ⌘2 Files · ⌘3 Actions · ⌘4 Clipboard")
+            return controller.isCode ? L10n.tr("Search your code…") : L10n.tr("Search")
         }
     }
 
