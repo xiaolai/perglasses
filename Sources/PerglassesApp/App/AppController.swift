@@ -103,6 +103,9 @@ final class AppController {
             }
             self.showSearchWindow(query: query, kind: resolvedKind)
         }
+        launcher.onPluginsHotReload = { [weak self] in
+            self?.reloadDynamicHotkeys()
+        }
         reloadDynamicHotkeys()
         launcher.start()
         control.start()
@@ -250,13 +253,13 @@ final class AppController {
     /// No folders yet: onboarding if it never ran, else Settings' folder list with Add Folders open.
     func chooseFolders() {
         guard model.settings.onboarded else { return showOnboarding() }
-        showSettings(.folders)
+        showSettings(.indexing)
         settingsWindow.addFolders()
     }
 
-    /// Settings → Code with its folders' sheet open.
+    /// Settings → Folders & Code with its code folders' sheet open.
     func chooseCodeFolders() {
-        showSettings(.code)
+        showSettings(.indexing)
         settingsWindow.addCodeFolders()
     }
 
@@ -297,32 +300,79 @@ final class AppController {
         return nil
     }
 
-    /// Re-registers all dynamic global hotkeys for Snippets, declarative Actions, and Window Management.
+    /// Re-registers all dynamic global hotkeys for `.pgflow` workflows, Plugin Packs, and legacy Snippets/Actions.
     func reloadDynamicHotkeys() {
-        // 1. Hotkey Snippets (`snippets.json`)
-        var snippetBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
-        for snippet in launcher.dataStore.snippets {
-            guard let spec = snippet.hotkey, let combo = KeyCombo(spec) else { continue }
-            snippetBindings.append((id: snippet.id, combo: combo, action: { [weak self] in
+        // 0. Clipboard Pack Hotkey
+        if launcher.pluginStore.isPackEnabled(.clipboard),
+           let clipCombo = KeyCombo(model.settings.clipboardHotkey) {
+            let ok = hotkeys.register(id: "app.clipboard", combo: clipCombo) { [weak self] in
+                self?.panel.toggleClipboard()
+            }
+            model.clipboardHotkey = ok ? clipCombo : nil
+        } else {
+            hotkeys.unregister(id: "app.clipboard")
+            model.clipboardHotkey = nil
+        }
+
+        var claimedSpecs: Set<String> = [model.settings.hotkey.lowercased()]
+        if let clipSpec = model.clipboardHotkey?.spec.lowercased() {
+            claimedSpecs.insert(clipSpec)
+        }
+
+        // 1. Personal `.pgflow` Workflows (`workflows/*.pgflow`)
+        var flowBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
+        for flow in launcher.pluginStore.workflows where flow.enabled && launcher.pluginStore.isTrusted(flow) {
+            guard let spec = flow.trigger.hotkey, let combo = KeyCombo(spec) else { continue }
+            guard claimedSpecs.insert(combo.spec.lowercased()).inserted else { continue }
+            let recipe = launcher.pluginStore.approvedRecipeIR(for: flow)
+            flowBindings.append((id: flow.id, combo: combo, action: { [weak self] in
                 guard let self else { return }
-                self.launcher.autoPaste.pasteText(
-                    snippet.content,
-                    autoPaste: snippet.autoPaste,
-                    clipboardMonitor: self.launcher.clipboardMonitor,
-                    hidePanel: nil
-                ) { outcome in
-                    if outcome == .copiedOnlyNoAccessibility {
-                        log("snippet \(snippet.name): copied (Accessibility not granted for Auto-Paste)")
+                let ctx = ContextPacket.captureLive(provenance: self.launcher.provenance)
+                if recipe.computedTier() >= .t2DestructiveOrExternal {
+                    self.panel.presentRecipeConfirmation(recipe, context: ctx)
+                    return
+                }
+                let token = self.launcher.gestureIssuer.issue(forRecipeID: recipe.id)
+                Task {
+                    do {
+                        let report = try await self.launcher.recipeExecutor.execute(recipe: recipe, context: ctx, token: token)
+                        log("pgflow \(flow.id): completed \(report.stepsExecuted) step(s)")
+                    } catch {
+                        log("pgflow \(flow.id): execution failed")
                     }
                 }
             }))
         }
+        _ = hotkeys.replaceAll(prefix: "pgflow:", bindings: flowBindings)
+
+        // 2. Hotkey Snippets (`snippets.json`)
+        var snippetBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
+        if launcher.pluginStore.isPackEnabled(.clipboard) {
+            for snippet in launcher.dataStore.snippets {
+                guard let spec = snippet.hotkey, let combo = KeyCombo(spec) else { continue }
+                guard claimedSpecs.insert(combo.spec.lowercased()).inserted else { continue }
+                snippetBindings.append((id: snippet.id, combo: combo, action: { [weak self] in
+                    guard let self else { return }
+                    self.launcher.autoPaste.pasteText(
+                        snippet.content,
+                        autoPaste: snippet.autoPaste,
+                        clipboardMonitor: self.launcher.clipboardMonitor,
+                        hidePanel: nil
+                    ) { outcome in
+                        if outcome == .copiedOnlyNoAccessibility {
+                            log("snippet \(snippet.name): copied (Accessibility not granted for Auto-Paste)")
+                        }
+                    }
+                }))
+            }
+        }
         _ = hotkeys.replaceAll(prefix: "snippet:", bindings: snippetBindings)
 
-        // 2. Declarative Actions (`actions.json`)
+        // 3. Declarative Actions (`actions.json`)
         var actionBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
         for (idx, item) in launcher.dataStore.actions.enumerated() where item.enabled {
             guard let spec = item.hotkey, let combo = KeyCombo(spec) else { continue }
+            guard claimedSpecs.insert(combo.spec.lowercased()).inserted else { continue }
             actionBindings.append((id: "\(item.id)#\(idx)", combo: combo, action: { [weak self] in
                 guard let self else { return }
                 self.launcher.executeAction(
@@ -337,23 +387,27 @@ final class AppController {
             log("actions: registered \(actionBindings.count - failedActions.count)/\(actionBindings.count) hotkey action(s)")
         }
 
-        // 3. Native Window Management (`window_shortcuts.json`)
+        // 4. Window Tiling Plugin Pack (`window-tiling` — unregistered cleanly when pack is disabled)
         var windowBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
-        for winAction in WindowAction.allCases {
-            guard let spec = launcher.windowManager.config.shortcutSpec(for: winAction),
-                  let combo = KeyCombo(spec) else { continue }
-            windowBindings.append((id: winAction.rawValue, combo: combo, action: { [weak self] in
-                guard let self else { return }
-                let msg = self.launcher.windowManager.perform(winAction)
-                log("window \(winAction.rawValue): \(msg)")
-            }))
+        if launcher.pluginStore.isPackEnabled(.windowTiling) {
+            for winAction in WindowAction.allCases {
+                guard let spec = launcher.windowManager.config.shortcutSpec(for: winAction),
+                      let combo = KeyCombo(spec) else { continue }
+                guard claimedSpecs.insert(combo.spec.lowercased()).inserted else { continue }
+                windowBindings.append((id: winAction.rawValue, combo: combo, action: { [weak self] in
+                    guard let self else { return }
+                    let msg = self.launcher.windowManager.perform(winAction)
+                    log("window \(winAction.rawValue): \(msg)")
+                }))
+            }
         }
         _ = hotkeys.replaceAll(prefix: "window:", bindings: windowBindings)
 
-        // 4. Promoted Reflex Recipes (`recipes/*.json`)
+        // 5. Promoted Reflex Recipes (`recipes/*.json`)
         var recipeBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
         for recipe in launcher.recipeStore.recipes where recipe.isApproved {
             guard let spec = recipe.hotkey, let combo = KeyCombo(spec) else { continue }
+            guard claimedSpecs.insert(combo.spec.lowercased()).inserted else { continue }
             recipeBindings.append((id: recipe.id, combo: combo, action: { [weak self] in
                 guard let self else { return }
                 let ctx = ContextPacket.captureLive(provenance: self.launcher.provenance)
@@ -481,6 +535,17 @@ final class AppController {
 
     func showSettings(_ tab: SettingsTab = .general) {
         settingsWindow.show(tab)
+    }
+
+    /// Opens a `.pgflow` file (e.g. double-clicked in Finder) in Settings → Plugins & Workflows for review & approval.
+    func openPGFlowFile(_ url: URL) {
+        guard url.pathExtension.lowercased() == "pgflow",
+              let data = try? Data(contentsOf: url),
+              let doc = try? PGFlowDocument.decode(from: data) else {
+            return
+        }
+        settingsWindow.state.pendingImportFlow = doc
+        showSettings(.workflows)
     }
 
     /// Invoked on `⌘Q`: hides the quick search panel or closes the key window while keeping Perglasses alive in the menu bar.

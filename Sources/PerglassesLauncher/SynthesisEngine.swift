@@ -146,7 +146,33 @@ public nonisolated enum OfflineIntentCompiler {
     public static func compile(intent rawIntent: String, context: ContextPacket) -> RecipeIR {
         let intent = rawIntent.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = intent.lowercased()
-        let stableID = "recipe-\(UUID().uuidString.prefix(8).lowercased())"
+        let stableID = "flow-\(UUID().uuidString.prefix(8).lowercased())"
+        let spokenHotkey = extractSpokenHotkey(from: lower)
+
+        // 0. Natural voice/text paste-text workflow ("option command 7 pastes alice@example.com" / "press opt+cmd+7 to paste ...")
+        if let pasteText = extractPastePayload(from: intent) {
+            let shortName = pasteText.count > 28 ? "Paste \(pasteText.prefix(28))…" : "Paste \(pasteText)"
+            return RecipeIR(
+                id: stableID,
+                name: shortName,
+                keyword: nil,
+                hotkey: spokenHotkey,
+                requiredContext: [],
+                steps: [.pasteText(template: pasteText, autoPaste: true)]
+            )
+        }
+
+        // 0.5. Natural web / Google AI Mode search ("search <X> on google" / "ask google ai about <X>")
+        if let (name, urlTemplate) = matchWebSearchIntent(intent: intent, lower: lower) {
+            return RecipeIR(
+                id: stableID,
+                name: name,
+                keyword: nil,
+                hotkey: spokenHotkey,
+                requiredContext: [],
+                steps: [.openURL(template: urlTemplate)]
+            )
+        }
 
         // 1. Window management intents
         if let winAction = matchWindowAction(lower) {
@@ -154,7 +180,7 @@ public nonisolated enum OfflineIntentCompiler {
                 id: stableID,
                 name: winAction.title,
                 keyword: nil,
-                hotkey: nil,
+                hotkey: spokenHotkey,
                 requiredContext: [.readFrontmostApp],
                 steps: [.windowAction(action: winAction)]
             )
@@ -307,6 +333,98 @@ public nonisolated enum OfflineIntentCompiler {
         if lower.contains("slug") { return ("slug", "Slugify Text") }
         if lower.contains("pretty json") || lower.contains("format json") { return ("jsonPretty", "Format JSON") }
         if lower.contains("strip markdown") || lower.contains("plain text") { return ("stripMarkdown", "Strip Markdown") }
+        return nil
+    }
+
+    /// Extracts a canonical hotkey spec from spoken or typed phrases like
+    /// "option command 7", "press ctrl+opt+left", or "shift command space".
+    public static func extractSpokenHotkey(from lower: String) -> String? {
+        let normalized = lower
+            .replacingOccurrences(of: "+", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+        let rawTokens = normalized.split(whereSeparator: { $0.isWhitespace || $0 == "," || $0 == "." })
+            .map(String.init)
+        let modMap: [String: String] = [
+            "ctrl": "ctrl", "control": "ctrl", "ctl": "ctrl",
+            "opt": "opt", "option": "opt", "alt": "opt",
+            "shift": "shift",
+            "cmd": "cmd", "command": "cmd", "meta": "cmd",
+        ]
+        let keyAlias: [String: String] = [
+            "space": "space", "return": "return", "enter": "return", "tab": "tab",
+            "left": "left", "right": "right", "up": "up", "down": "down",
+            "backslash": "backslash", "slash": "slash", "delete": "delete",
+            "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+            "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+        ]
+        var idx = 0
+        while idx < rawTokens.count {
+            var mods: [String] = []
+            var j = idx
+            while j < rawTokens.count, let m = modMap[rawTokens[j]] {
+                if !mods.contains(m) { mods.append(m) }
+                j += 1
+            }
+            if !mods.isEmpty, j < rawTokens.count {
+                let candidate = rawTokens[j]
+                let key: String?
+                if let mapped = keyAlias[candidate] {
+                    key = mapped
+                } else if candidate.count == 1, let ch = candidate.first, ch.isASCII && (ch.isLetter || ch.isNumber) {
+                    key = candidate
+                } else {
+                    key = nil
+                }
+                if let key {
+                    let ordered = ["ctrl", "opt", "shift", "cmd"].filter { mods.contains($0) }
+                    return (ordered + [key]).joined(separator: "+")
+                }
+            }
+            idx += 1
+        }
+        return nil
+    }
+
+    private static func extractPastePayload(from intent: String) -> String? {
+        let lower = intent.lowercased()
+        let markers = ["to paste ", "pastes ", "paste ", "types ", "type ", "insert "]
+        for marker in markers {
+            if let range = lower.range(of: marker) {
+                var payload = String(intent[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if (payload.hasPrefix("\"") && payload.hasSuffix("\""))
+                    || (payload.hasPrefix("'") && payload.hasSuffix("'")) {
+                    payload = String(payload.dropFirst().dropLast())
+                }
+                if !payload.isEmpty { return payload }
+            }
+        }
+        return nil
+    }
+
+    private static func matchWebSearchIntent(intent: String, lower: String) -> (String, String)? {
+        if lower.contains("google ai") || lower.contains("ai mode") {
+            let cleaned = intent
+                .replacingOccurrences(of: "ask google ai about ", with: "", options: .caseInsensitive)
+                .replacingOccurrences(of: "ask google ai ", with: "", options: .caseInsensitive)
+                .replacingOccurrences(of: "on google ai mode", with: "", options: .caseInsensitive)
+                .replacingOccurrences(of: "with google ai", with: "", options: .caseInsensitive)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let q = cleaned.isEmpty ? "{query}" : cleaned
+            let encoded = q == "{query}" ? "{query}" : (q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q)
+            return ("Ask Google AI: \(q == "{query}" ? "Query" : String(q.prefix(32)))",
+                    "https://www.google.com/search?q=\(encoded)&udm=50")
+        }
+        if lower.contains(" on google") || lower.hasPrefix("google ") {
+            let cleaned = intent
+                .replacingOccurrences(of: "search ", with: "", options: .caseInsensitive)
+                .replacingOccurrences(of: " on google", with: "", options: .caseInsensitive)
+                .replacingOccurrences(of: "google ", with: "", options: .caseInsensitive)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let q = cleaned.isEmpty ? "{query}" : cleaned
+            let encoded = q == "{query}" ? "{query}" : (q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q)
+            return ("Search Google: \(q == "{query}" ? "Query" : String(q.prefix(32)))",
+                    "https://www.google.com/search?q=\(encoded)")
+        }
         return nil
     }
 

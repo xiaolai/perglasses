@@ -6,19 +6,15 @@ import Observation
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, launcher, clipboard, windows, synthesis, folders, code, control, storage, about
+    case general, workflows, indexing, permissions, aiStorage, about
 
     var title: String {
         switch self {
         case .general: "General"
-        case .launcher: "Launcher & Actions"
-        case .clipboard: "Clipboard & Snippets"
-        case .windows: "Window Management"
-        case .synthesis: "AI & Recipes"
-        case .folders: "Folders"
-        case .code: "Code"
-        case .control: "OS Control"
-        case .storage: "Storage"
+        case .workflows: "Plugins & Workflows"
+        case .indexing: "Folders & Code"
+        case .permissions: "Permissions & Trust"
+        case .aiStorage: "AI & Storage"
         case .about: "About"
         }
     }
@@ -28,20 +24,16 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: "gearshape"
-        case .launcher: "command"
-        case .clipboard: "doc.on.clipboard"
-        case .windows: "macwindow.on.rectangle"
-        case .synthesis: "sparkles"
-        case .folders: "folder"
-        case .code: "chevron.left.forwardslash.chevron.right"
-        case .control: "hand.raised.circle"
-        case .storage: "internaldrive"
+        case .workflows: "puzzlepiece.extension"
+        case .indexing: "folder"
+        case .permissions: "hand.raised.circle"
+        case .aiStorage: "sparkles"
         case .about: "info.circle"
         }
     }
 }
 
-/// Native macOS 27 Sidebar Settings (`NavigationSplitView`) with 10 focused panes.
+/// Native macOS 27 Sidebar Settings (`NavigationSplitView`) with 6 timeless panes.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     let state: SettingsState
     /// Folders → Add Folders…, a sheet on this window.
@@ -156,6 +148,9 @@ final class SettingsState {
     var actions: [LauncherAction] = []
     var webSearches: [WebSearchTemplate] = []
     var recipes: [RecipeIR] = []
+    var packState = PluginPackState()
+    var workflows: [PGFlowDocument] = []
+    var pendingImportFlow: PGFlowDocument?
     var synthesisConfig = SynthesisConfig()
     var windowConfig = WindowShortcutsConfig()
     var rectangleImportSummary: String?
@@ -186,6 +181,8 @@ final class SettingsState {
         actions = app.launcher.dataStore.actions
         webSearches = app.launcher.dataStore.webSearches
         recipes = app.launcher.recipeStore.recipes
+        packState = app.launcher.pluginStore.packState
+        workflows = app.launcher.pluginStore.workflows
         synthesisConfig = app.launcher.synthesisConfig
         windowConfig = app.launcher.windowManager.config
         app.control.refresh()
@@ -222,24 +219,11 @@ private struct SettingsRootView: View {
                 set: { if let next = $0 { state.tab = next } }
             )) {
                 sidebarRow(.general)
-
-                Section("Launcher & Workflows") {
-                    sidebarRow(.launcher)
-                    sidebarRow(.clipboard)
-                    sidebarRow(.windows)
-                    sidebarRow(.synthesis)
-                }
-
-                Section("Search & Index") {
-                    sidebarRow(.folders)
-                    sidebarRow(.code)
-                }
-
-                Section("System") {
-                    sidebarRow(.control)
-                    sidebarRow(.storage)
-                    sidebarRow(.about)
-                }
+                sidebarRow(.workflows)
+                sidebarRow(.indexing)
+                sidebarRow(.permissions)
+                sidebarRow(.aiStorage)
+                sidebarRow(.about)
             }
             .listStyle(.sidebar)
             .toolbar(removing: .sidebarToggle)
@@ -252,14 +236,10 @@ private struct SettingsRootView: View {
             Group {
                 switch state.tab {
                 case .general: GeneralSettings(state: state)
-                case .launcher: LauncherSettings(state: state)
-                case .clipboard: ClipboardSnippetsSettings(state: state)
-                case .windows: WindowManagementSettings(state: state)
-                case .synthesis: SynthesisRecipesSettings(state: state)
-                case .folders: FolderSettings(state: state)
-                case .code: CodeSettings(state: state)
-                case .control: ControlSettings(state: state)
-                case .storage: StorageSettings(state: state)
+                case .workflows: PluginsWorkflowsSettings(state: state)
+                case .indexing: IndexingSettings(state: state)
+                case .permissions: PermissionsTrustSettings(state: state)
+                case .aiStorage: AIStorageSettings(state: state)
                 case .about: AboutSettings()
                 }
             }
@@ -529,7 +509,7 @@ private struct LauncherSettings: View {
 
             Section {
                 if state.actions.isEmpty {
-                    Text("No hotkey actions yet. Create declarative actions or import safe Alfred workflows.")
+                    Text("No hotkey actions yet. Create declarative actions or .pgflow workflows.")
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 } else {
@@ -586,9 +566,6 @@ private struct LauncherSettings: View {
                         Label("Add Action…", systemImage: "plus")
                     }
                     Spacer()
-                    Button("Import Alfred Workflows…") {
-                        importAlfredWorkflows()
-                    }
                 }
                 if let summary = state.importSummary {
                     Text(summary)
@@ -778,28 +755,9 @@ private struct LauncherSettings: View {
         }
     }
 
-    private func importAlfredWorkflows() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.message = "Select Alfred.alfredpreferences to import safe hotkey/keyword workflows."
-        if panel.runModal() == .OK, let url = panel.url {
-            let res = AlfredImporter.importWorkflows(from: url)
-            let existing = state.app.launcher.dataStore.actions
-            let merged = existing + res.actions.filter { imp in !existing.contains(where: { $0.id == imp.id }) }
-            do {
-                try state.app.launcher.dataStore.saveActions(merged)
-                state.actions = state.app.launcher.dataStore.actions
-                state.app.reloadDynamicHotkeys()
-                state.importSummary = "Imported \(res.actions.count) workflow action(s); skipped \(res.skippedSecrets) secret-like and \(res.skippedUnsupported) unsupported."
-            } catch {
-                state.importSummary = "Could not save imported workflows: \(error.localizedDescription)"
-            }
-        }
-    }
 }
 
-private struct ClipboardSnippetsSettings: View {
+struct ClipboardSnippetsSettings: View {
     @Bindable var state: SettingsState
     @AppStorage(AutoPasteService.restoreClipboardDefaultsKey, store: AppSettings.defaults)
     private var restoreClipboardAfterPaste = false
@@ -869,7 +827,7 @@ private struct ClipboardSnippetsSettings: View {
 
             Section {
                 if state.snippets.isEmpty {
-                    Text("No snippets yet. Add one or import from Alfred.")
+                    Text("No snippets yet. Add one here or create a 1-step paste .pgflow workflow.")
                         .font(.system(size: PerglassesTokens.fontCaption))
                         .foregroundStyle(.secondary)
                 } else {
@@ -916,9 +874,6 @@ private struct ClipboardSnippetsSettings: View {
                         Label("Add Snippet…", systemImage: "plus")
                     }
                     Spacer()
-                    Button("Import Alfred Snippets…") {
-                        importAlfredSnippets()
-                    }
                 }
                 if let summary = state.importSummary {
                     Text(summary)
@@ -979,28 +934,9 @@ private struct ClipboardSnippetsSettings: View {
         }
     }
 
-    private func importAlfredSnippets() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.message = "Select Alfred.alfredpreferences (passwords & clipboard DB are never imported)."
-        if panel.runModal() == .OK, let url = panel.url {
-            let res = AlfredImporter.importSnippets(from: url)
-            let existing = state.app.launcher.dataStore.snippets
-            let merged = existing + res.imported.filter { imp in !existing.contains(where: { $0.id == imp.id }) }
-            do {
-                try state.app.launcher.dataStore.saveSnippets(merged)
-                state.snippets = state.app.launcher.dataStore.snippets
-                state.app.reloadDynamicHotkeys()
-                state.importSummary = "Imported \(res.imported.count) snippet(s); skipped \(res.skippedSecrets) secret-like item(s)."
-            } catch {
-                state.importSummary = "Could not save imported snippets: \(error.localizedDescription)"
-            }
-        }
-    }
 }
 
-private struct WindowManagementSettings: View {
+struct WindowManagementSettings: View {
     @Bindable var state: SettingsState
     @AppStorage(WindowManager.dragSnapDefaultsKey, store: AppSettings.defaults)
     private var dragSnapEnabled = false
@@ -1138,7 +1074,7 @@ private struct WindowManagementSettings: View {
     }
 }
 
-private struct SynthesisRecipesSettings: View {
+struct SynthesisRecipesSettings: View {
     @Bindable var state: SettingsState
     @State private var showingImportRecipe = false
     @State private var apiKeyInput = ""
@@ -1332,6 +1268,33 @@ private struct GeneralSettings: View {
                                      listening: { state.app.hotkeyRecording($0) },
                                      alignment: .trailing)
                 }
+                if state.handoffStatus != .claimedByPerglasses {
+                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                        Text(state.handoffStatus == .available
+                             ? "⌘Space is free to claim as your primary launcher."
+                             : "Disable Spotlight's ⌘Space in System Settings to claim ⌘Space.")
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        if state.handoffStatus == .available {
+                            Button("Claim ⌘Space") {
+                                if let combo = KeyCombo("cmd+space") {
+                                    state.handoffMessage = state.app.setHotkey(combo)
+                                    Task { await state.refresh() }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        } else {
+                            Button("Keyboard Shortcuts…") {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
             }
             Section {
                 SettingsToggleRow(
@@ -1368,7 +1331,7 @@ private struct GeneralSettings: View {
     }
 }
 
-private struct FolderSettings: View {
+struct FolderSettings: View {
     @Bindable var state: SettingsState
     @State private var removing: Engine.RootSummary?
 
@@ -1688,7 +1651,7 @@ private struct FolderStatusRow: View {
     }
 }
 
-private struct StorageSettings: View {
+struct StorageSettings: View {
     let state: SettingsState
 
     var body: some View {
@@ -1762,7 +1725,7 @@ private struct StorageSettings: View {
 }
 
 /// Code search: its folders and how far along their index is, the editor results open in, and turning it off.
-private struct CodeSettings: View {
+struct CodeSettings: View {
     @Bindable var state: SettingsState
     @State private var turningOff = false
     @State private var removing: Engine.RootSummary?

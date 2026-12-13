@@ -161,12 +161,15 @@ final class LauncherServices {
     let windowManager: WindowManager
     let gestureIssuer = HumanGestureIssuer()
     let synthesisEngine = SynthesisEngine()
+    let voiceInput = VoiceInputService()
     let recipeTrustStore: LocalRecipeTrustStore
     private(set) var recipeStore: RecipeStore
+    private(set) var pluginStore: PluginPackStore
     private(set) var recipeExecutor: RecipeExecutor!
     var synthesisConfig: SynthesisConfig
     private(set) var dataStore: LauncherDataStore
     var onRecipeSearchRequest: ((String, String?) -> Void)?
+    var onPluginsHotReload: (() -> Void)?
     private var appWatcher: FolderWatcher?
     private var appReloadWork: DispatchWorkItem?
     private let reloadQueue = DispatchQueue(label: "Perglasses.launcher.reload", qos: .utility)
@@ -190,6 +193,11 @@ final class LauncherServices {
         let localTrustDir = supportRoot.appendingPathComponent(".local-trust", isDirectory: true)
         recipeTrustStore = LocalRecipeTrustStore(fileURL: localTrustDir.appendingPathComponent("recipe-trust.json"))
         recipeStore = RecipeStore(syncDirectory: settings.launcherSyncDirectory, trustStore: recipeTrustStore)
+        pluginStore = PluginPackStore(syncDirectory: settings.launcherSyncDirectory, localTrustDirectory: localTrustDir)
+        let migrated = pluginStore.migrateLegacyFilesIfNeeded(dataStore: dataStore, recipeStore: recipeStore)
+        if migrated > 0 {
+            log("pgflow: auto-migrated \(migrated) legacy workflow(s) into workflows/*.pgflow")
+        }
         synthesisConfig = SynthesisConfig.load(from: AppSettings.defaults)
         let undoURL = supportRoot.appendingPathComponent("recipe-undo.json")
         let undoJournal = RecipeUndoJournal(fileURL: undoURL)
@@ -213,8 +221,16 @@ final class LauncherServices {
 
     func start() {
         provenance.start()
-        clipboardMonitor?.start()
-        windowManager.start()
+        if pluginStore.isPackEnabled(.clipboard) {
+            clipboardMonitor?.start()
+        }
+        if pluginStore.isPackEnabled(.windowTiling) {
+            windowManager.start()
+        }
+        pluginStore.onHotReload = { [weak self] in
+            Task { @MainActor [weak self] in self?.onPluginsHotReload?() }
+        }
+        pluginStore.startWatching()
         let watchPaths = ["/Applications", FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
             .filter { FileManager.default.fileExists(atPath: $0) }
         if !watchPaths.isEmpty {
@@ -226,6 +242,8 @@ final class LauncherServices {
     }
 
     func stop() {
+        pluginStore.stopWatching()
+        voiceInput.stop(deliverFinal: false)
         clipboardMonitor?.stop()
         provenance.stop()
         windowManager.stop()
@@ -233,9 +251,30 @@ final class LauncherServices {
     }
 
     func updateSyncDirectory(_ url: URL) {
+        pluginStore.stopWatching()
         dataStore = LauncherDataStore(syncDirectory: url)
         windowManager.updateSyncDirectory(url)
         recipeStore = RecipeStore(syncDirectory: url, trustStore: recipeTrustStore)
+        let localTrustDir = recipeTrustStore.fileURL.deletingLastPathComponent()
+        pluginStore = PluginPackStore(syncDirectory: url, localTrustDirectory: localTrustDir)
+        _ = pluginStore.migrateLegacyFilesIfNeeded(dataStore: dataStore, recipeStore: recipeStore)
+        pluginStore.onHotReload = { [weak self] in
+            Task { @MainActor [weak self] in self?.onPluginsHotReload?() }
+        }
+        pluginStore.startWatching()
+    }
+
+    func setPackEnabled(_ pack: PluginPackID, _ enabled: Bool) {
+        try? pluginStore.setPackEnabled(pack, enabled)
+        switch pack {
+        case .clipboard:
+            if enabled { clipboardMonitor?.start() } else { clipboardMonitor?.stop() }
+        case .windowTiling:
+            if enabled { windowManager.start() } else { windowManager.stop() }
+        case .webSearch:
+            break
+        }
+        onPluginsHotReload?()
     }
 
     func updateSynthesisConfig(_ next: SynthesisConfig) {
@@ -325,25 +364,27 @@ final class LauncherServices {
         }
 
         // 2.5. Direct URL / bare domain open (`https://...` or `claviger.pro`)
-        if let directURL = WebSearchTemplate.directURL(from: trimmed),
-           let directTemplate = WebSearchTemplate(
-               id: "direct-url",
-               name: "Open URL",
-               keyword: "url",
-               urlTemplate: "https://example.com/?q={query}"
-           ) {
-            entries.append(.webSearch(WebSearchMatch(
-                template: directTemplate,
-                argument: trimmed,
-                url: directURL,
-                isFallback: false,
-                isDirectURL: true
-            )))
-        }
+        if pluginStore.isPackEnabled(.webSearch) {
+            if let directURL = WebSearchTemplate.directURL(from: trimmed),
+               let directTemplate = WebSearchTemplate(
+                   id: "direct-url",
+                   name: "Open URL",
+                   keyword: "url",
+                   urlTemplate: "https://example.com/?q={query}"
+               ) {
+                entries.append(.webSearch(WebSearchMatch(
+                    template: directTemplate,
+                    argument: trimmed,
+                    url: directURL,
+                    isFallback: false,
+                    isDirectURL: true
+                )))
+            }
 
-        // 3. Web Search keyword (`g <q>`, `ai <q>`, `gh <q>`, `wiki <q>`, etc.)
-        if let web = dataStore.matchWebSearch(trimmed) {
-            entries.append(.webSearch(WebSearchMatch(template: web.template, argument: web.argument, url: web.url)))
+            // 3. Web Search keyword (`g <q>`, `ai <q>`, `gh <q>`, `wiki <q>`, etc.)
+            if let web = dataStore.matchWebSearch(trimmed) {
+                entries.append(.webSearch(WebSearchMatch(template: web.template, argument: web.argument, url: web.url)))
+            }
         }
 
         // 4. Installed Apps + System Settings (direct dir-walk + frecency)
@@ -361,8 +402,13 @@ final class LauncherServices {
             }
         }
 
-        // 5.5. Promoted Reflex Recipes (`recipes/*.json` — 0-token System-1 lane)
-        for recipe in recipeStore.match(trimmed, limit: 6) {
+        // 5.5. Personal `.pgflow` Workflows + Promoted Reflex Recipes (0-token System-1 lane)
+        var seenFlowIDs: Set<String> = []
+        for flow in pluginStore.matchWorkflows(trimmed, limit: 6) {
+            seenFlowIDs.insert(flow.id)
+            entries.append(.recipe(pluginStore.approvedRecipeIR(for: flow)))
+        }
+        for recipe in recipeStore.match(trimmed, limit: 6) where !seenFlowIDs.contains(recipe.id) {
             entries.append(.recipe(recipe))
         }
 
@@ -371,8 +417,8 @@ final class LauncherServices {
             entries.append(.action(action, argument: arg))
         }
 
-        // 7. Native Window Management commands (Rectangle replacement)
-        if trimmed.count >= 2 {
+        // 7. Native Window Management commands (Window Tiling pack)
+        if pluginStore.isPackEnabled(.windowTiling), trimmed.count >= 2 {
             let matchedWindows = WindowAction.allCases.filter { win in
                 win.title.lowercased().contains(lower)
                     || win.keywords.contains(where: { $0.contains(lower) || lower.hasPrefix($0) })

@@ -143,7 +143,7 @@ import PerglassesCore
         #expect(store.search(now: 500 + 31 * 86_400).isEmpty)
     }
 
-    @Test func webSearchValidationAlfredNonSecretImportPathNavAndTransforms() throws {
+    @Test func webSearchValidationPathNavAndTransforms() throws {
         // Strict http/https validation
         #expect(WebSearchTemplate(name: "BadJS", keyword: "x", urlTemplate: "javascript:alert(1)") == nil)
         #expect(WebSearchTemplate(name: "BadFile", keyword: "f", urlTemplate: "file:///etc/passwd") == nil)
@@ -151,25 +151,18 @@ import PerglassesCore
         #expect(good?.resolvedURL(for: "swift 6")?.absoluteString == "https://example.com/?q=swift%206")
         #expect(good?.resolvedURL(for: "a&b+c")?.absoluteString == "https://example.com/?q=a%26b%2Bc")
 
-        // Alfred importer MUST skip SUDO_PASSWORD and other secrets
-        let alfredDir = FileManager.default.temporaryDirectory.appendingPathComponent("AlfredTest-\(UUID().uuidString)")
-        let catDir = alfredDir.appendingPathComponent("snippets/General")
-        try FileManager.default.createDirectory(at: catDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: alfredDir) }
-
-        let safeJSON = #"{"alfredsnippet":{"snippet":"Best regards,","uid":"1","name":"Signoff","keyword":";br"}}"#
-        let secretJSON = #"{"alfredsnippet":{"snippet":"hunter2","uid":"2","name":"SUDO_PASSWORD","keyword":";sudo"}}"#
-        try Data(safeJSON.utf8).write(to: catDir.appendingPathComponent("safe.json"))
-        try Data(secretJSON.utf8).write(to: catDir.appendingPathComponent("secret.json"))
-
-        let result = AlfredImporter.importSnippets(from: alfredDir)
-        #expect(result.imported.count == 1)
-        #expect(result.imported.first?.name == "Signoff")
-        #expect(result.skippedSecrets == 1)
+        // Secret-like filter catches credentials
+        #expect(ClipboardPrivacyFilter.isSecretLike(name: "SUDO_PASSWORD", keyword: ";sudo", content: "hunter2") == true)
+        #expect(ClipboardPrivacyFilter.isSecretLike(name: "Signoff", keyword: ";br", content: "Best regards,") == false)
 
         // Path navigator
-        let entries = PathNavigator.list(for: catDir.path + "/")
-        #expect(entries.map(\.name).sorted() == ["safe.json", "secret.json"])
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("PathNavTest-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try Data("a".utf8).write(to: tmpDir.appendingPathComponent("alpha.txt"))
+        try Data("b".utf8).write(to: tmpDir.appendingPathComponent("beta.txt"))
+        let entries = PathNavigator.list(for: tmpDir.path + "/")
+        #expect(entries.map(\.name).sorted() == ["alpha.txt", "beta.txt"])
 
         // Text transforms
         #expect(TextTransformer.evaluate("b64 hello")?.output == "aGVsbG8=")
@@ -252,64 +245,6 @@ import PerglassesCore
         #expect(reloaded.snippets.first?.hotkey == "opt+cmd+7")
         #expect(reloaded.actions.count == 1)
         #expect(reloaded.matchActions("notes").first?.action.id == "a1")
-
-        // Alfred workflow importer: safe hotkey->clipboard + secret workflow skipped
-        let alfredDir = FileManager.default.temporaryDirectory.appendingPathComponent("AlfredWF-\(UUID().uuidString)")
-        let safeWF = alfredDir.appendingPathComponent("workflows/user.workflow.safe")
-        let secretWF = alfredDir.appendingPathComponent("workflows/user.workflow.secret")
-        try FileManager.default.createDirectory(at: safeWF, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: secretWF, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: alfredDir) }
-
-        let safePlist: [String: Any] = [
-            "name": "Paste Greeting",
-            "disabled": false,
-            "objects": [
-                [
-                    "uid": "TRIG1",
-                    "type": "alfred.workflow.trigger.hotkey",
-                    "config": ["hotkey": 26, "hotmod": (1 << 19) | (1 << 20), "argument": 0],
-                ],
-                [
-                    "uid": "OUT1",
-                    "type": "alfred.workflow.output.clipboard",
-                    "config": ["clipboardtext": "Hello from workflow!", "autopaste": true],
-                ],
-            ],
-            "connections": [
-                "TRIG1": [["destinationuid": "OUT1"]],
-            ],
-        ]
-        let secretPlist: [String: Any] = [
-            "name": "SUDO_PASSWORD Paste",
-            "disabled": false,
-            "objects": [
-                [
-                    "uid": "TRIG2",
-                    "type": "alfred.workflow.trigger.hotkey",
-                    "config": ["hotkey": 28, "hotmod": (1 << 19) | (1 << 20), "argument": 0],
-                ],
-                [
-                    "uid": "OUT2",
-                    "type": "alfred.workflow.output.clipboard",
-                    "config": ["clipboardtext": "hunter2", "autopaste": true],
-                ],
-            ],
-            "connections": [
-                "TRIG2": [["destinationuid": "OUT2"]],
-            ],
-        ]
-        try PropertyListSerialization.data(fromPropertyList: safePlist, format: .xml, options: 0)
-            .write(to: safeWF.appendingPathComponent("info.plist"))
-        try PropertyListSerialization.data(fromPropertyList: secretPlist, format: .xml, options: 0)
-            .write(to: secretWF.appendingPathComponent("info.plist"))
-
-        let imported = AlfredImporter.importWorkflows(from: alfredDir)
-        #expect(imported.actions.count == 1)
-        #expect(imported.actions.first?.title == "Paste Greeting")
-        #expect(imported.actions.first?.hotkey == "opt+cmd+7")
-        #expect(imported.actions.first?.action == .pasteSnippet)
-        #expect(imported.skippedSecrets == 1)
     }
 
     @Test func windowLayoutEngineGeometryGapsCyclingAndMultiDisplay() {
@@ -382,60 +317,17 @@ import PerglassesCore
         #expect(parsed[WindowAction.bottomHalf.rawValue] == nil)
     }
 
-    @Test func alfredDuplicatedWorkflowsProduceDistinctActionIDsAndAutoHealLegacyDuplicates() throws {
-        // Reproduce Alfred's duplicate-workflow behavior: two different workflow directories
-        // sharing the EXACT SAME internal trigger/output UIDs (8DA02EA6-... -> DD4414B3-...).
-        let alfredDir = FileManager.default.temporaryDirectory.appendingPathComponent("AlfredDupWF-\(UUID().uuidString)")
-        let wfA = alfredDir.appendingPathComponent("workflows/user.workflow.AAA111")
-        let wfB = alfredDir.appendingPathComponent("workflows/user.workflow.BBB222")
-        try FileManager.default.createDirectory(at: wfA, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: wfB, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: alfredDir) }
-
-        func makePlist(name: String, keyCode: Int, email: String) -> [String: Any] {
-            [
-                "name": name,
-                "disabled": false,
-                "objects": [
-                    [
-                        "uid": "8DA02EA6-B2AB-4561-B6A6-08BBD630DD0D",
-                        "type": "alfred.workflow.trigger.hotkey",
-                        "config": ["hotkey": keyCode, "hotmod": 1_572_864, "argument": 0], // opt+cmd
-                    ],
-                    [
-                        "uid": "DD4414B3-7BA4-42DA-986A-72767CECF554",
-                        "type": "alfred.workflow.output.clipboard",
-                        "config": ["clipboardtext": email, "autopaste": true, "transient": true],
-                    ],
-                ],
-                "connections": [
-                    "8DA02EA6-B2AB-4561-B6A6-08BBD630DD0D": [["destinationuid": "DD4414B3-7BA4-42DA-986A-72767CECF554"]],
-                ],
-            ]
+    @Test func pgflowPluginPacksLegacyMigrationAndVoiceToWorkflow() throws {
+        let syncDir = FileManager.default.temporaryDirectory.appendingPathComponent("PGFlowSync-\(UUID().uuidString)")
+        let trustDir = FileManager.default.temporaryDirectory.appendingPathComponent("PGFlowTrust-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: syncDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: trustDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: syncDir)
+            try? FileManager.default.removeItem(at: trustDir)
         }
 
-        try PropertyListSerialization.data(
-            fromPropertyList: makePlist(name: "Primary Email", keyCode: 26, email: "alice@example.com"),
-            format: .xml, options: 0
-        ).write(to: wfA.appendingPathComponent("info.plist"))
-        try PropertyListSerialization.data(
-            fromPropertyList: makePlist(name: "Secondary Email", keyCode: 22, email: "bob@example.com"),
-            format: .xml, options: 0
-        ).write(to: wfB.appendingPathComponent("info.plist"))
-
-        let imported = AlfredImporter.importWorkflows(from: alfredDir)
-        #expect(imported.actions.count == 2)
-        let ids = Set(imported.actions.map(\.id))
-        #expect(ids.count == 2)
-        let hotkeys = Set(imported.actions.compactMap(\.hotkey))
-        #expect(hotkeys == ["opt+cmd+7", "opt+cmd+6"])
-        #expect(imported.actions.allSatisfy { $0.autoPaste == true })
-
-        // Verify LauncherDataStore.reload() auto-heals pre-existing actions.json containing duplicate IDs
-        let syncDir = FileManager.default.temporaryDirectory.appendingPathComponent("SyncHeal-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: syncDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: syncDir) }
-
+        // 1. Seed legacy actions.json + snippets.json + window_shortcuts.json (with opt+cmd+7 & custom thirds)
         let dupJSON = """
         [
           {"id":"dup-id","title":"Email 1","enabled":true,"hotkey":"opt+cmd+7","input":"none","action":"pasteSnippet","target":"alice@example.com","autoPaste":true},
@@ -444,10 +336,62 @@ import PerglassesCore
         """
         try Data(dupJSON.utf8).write(to: syncDir.appendingPathComponent("actions.json"))
 
-        let store = LauncherDataStore(syncDirectory: syncDir)
-        #expect(store.actions.count == 2)
-        #expect(Set(store.actions.map(\.id)).count == 2)
-        #expect(Set(store.actions.compactMap(\.hotkey)) == ["opt+cmd+7", "opt+cmd+6"])
+        let dataStore = LauncherDataStore(syncDirectory: syncDir)
+        #expect(dataStore.actions.count == 2)
+        #expect(Set(dataStore.actions.map(\.id)).count == 2)
+
+        let recipeTrust = LocalRecipeTrustStore(fileURL: trustDir.appendingPathComponent("recipe-trust.json"))
+        let recipeStore = RecipeStore(syncDirectory: syncDir, trustStore: recipeTrust)
+        let pluginStore = PluginPackStore(syncDirectory: syncDir, localTrustDirectory: trustDir)
+
+        // 2. Zero-data-loss migration backs up legacy files & writes workflows/*.pgflow preserving opt+cmd+7
+        let migrated = pluginStore.migrateLegacyFilesIfNeeded(dataStore: dataStore, recipeStore: recipeStore)
+        #expect(migrated == 2)
+        #expect(FileManager.default.fileExists(atPath: syncDir.appendingPathComponent(".migrated-backup/actions.json").path))
+        #expect(Set(pluginStore.workflows.compactMap(\.trigger.hotkey)) == ["opt+cmd+7", "opt+cmd+6"])
+        #expect(pluginStore.workflows.allSatisfy { pluginStore.isTrusted($0) })
+        // Second migration call is strictly idempotent
+        #expect(pluginStore.migrateLegacyFilesIfNeeded(dataStore: dataStore, recipeStore: recipeStore) == 0)
+
+        // 3. Plugin Pack toggles (disabling window-tiling empties bundledWindowFlows)
+        #expect(pluginStore.isPackEnabled(.windowTiling) == true)
+        #expect(pluginStore.bundledWindowFlows(shortcuts: WindowShortcutsConfig.defaultShortcuts).count == WindowAction.allCases.count)
+        try pluginStore.setPackEnabled(.windowTiling, false)
+        #expect(pluginStore.isPackEnabled(.windowTiling) == false)
+        #expect(pluginStore.bundledWindowFlows(shortcuts: WindowShortcutsConfig.defaultShortcuts).isEmpty)
+
+        // 4. Canonical .pgflow JSON never embeds approval digests & rejects tampered schemas/shells
+        let sample = PGFlowDocument(
+            id: "voice-1",
+            name: "Paste Email",
+            prompt: "Option Command 7 pastes alice@example.com",
+            trigger: PGFlowTrigger(hotkey: "opt+cmd+7"),
+            steps: [.pasteText(template: "alice@example.com", autoPaste: true)]
+        )
+        let encoded = try sample.encodeCanonicalJSON()
+        let encodedStr = String(decoding: encoded, as: UTF8.self)
+        #expect(encodedStr.contains(#""schema" : "pgflow/1""#))
+        #expect(!encodedStr.contains("approvedDigest"))
+        let decoded = try PGFlowDocument.decode(from: encoded)
+        #expect(decoded.canonicalDigest() == sample.canonicalDigest())
+
+        // 5. Voice-to-Workflow offline compiler extracts spoken hotkey + paste payload
+        let compiled = OfflineIntentCompiler.compile(
+            intent: "Press Option Command 7 to paste alice@example.com",
+            context: ContextPacket()
+        )
+        #expect(compiled.hotkey == "opt+cmd+7")
+        #expect(compiled.steps == [.pasteText(template: "alice@example.com", autoPaste: true)])
+
+        let compiledAI = OfflineIntentCompiler.compile(
+            intent: "Ask Google AI about swift 6 actors",
+            context: ContextPacket()
+        )
+        if case let .openURL(tpl) = compiledAI.steps.first {
+            #expect(tpl.contains("udm=50"))
+        } else {
+            Issue.record("Expected openURL step for Google AI voice intent")
+        }
     }
 
     @Test func quickSearchPanelIsNonActivatingAndCmdQNeverQuitsApp() throws {
@@ -513,7 +457,7 @@ import PerglassesCore
         #expect(controllerSrc.contains("if showWindow, !settings.onboarded, settings.roots.isEmpty"))
     }
 
-    @Test func forgeSecurityRegressionsAlfredSymlinksPasswordsDedupAndWindowConfigClamp() throws {
+    @Test func forgeSecurityRegressionsDedupAndWindowConfigClamp() throws {
         // 1. deduplicateActionIDs avoids generating colliding IDs for ["a", "a", "a-2"]
         let dupes = [
             LauncherAction(id: "a", title: "1", action: .pasteSnippet, target: "x"),
@@ -524,65 +468,12 @@ import PerglassesCore
         #expect(changed == true)
         #expect(Set(healed.map(\.id)).count == 3)
 
-        // 2. AlfredImporter filters Passwords collection name, skips symlinks outside tree, and skips unsafe {query} scripts
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("AlfredSec-\(UUID().uuidString)")
-        let passCat = root.appendingPathComponent("snippets/Passwords")
-        let wfInline = root.appendingPathComponent("workflows/user.workflow.inline")
-        let wfArgv = root.appendingPathComponent("workflows/user.workflow.argv")
-        let outsideFile = FileManager.default.temporaryDirectory.appendingPathComponent("outside-\(UUID().uuidString).json")
-        try FileManager.default.createDirectory(at: passCat, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: wfInline, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: wfArgv, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.removeItem(at: root)
-            try? FileManager.default.removeItem(at: outsideFile)
-        }
-
-        // Neutral snippet inside Passwords collection MUST be skipped
-        let neutralInPass = #"{"alfredsnippet":{"snippet":"abc123","uid":"p1","name":"Server","keyword":";srv"}}"#
-        try Data(neutralInPass.utf8).write(to: passCat.appendingPathComponent("srv.json"))
-        // Symlinked JSON pointing outside root MUST be ignored
-        let safeOutside = #"{"alfredsnippet":{"snippet":"hello","uid":"o1","name":"Outside","keyword":";out"}}"#
-        try Data(safeOutside.utf8).write(to: outsideFile)
-        try FileManager.default.createSymbolicLink(
-            atPath: root.appendingPathComponent("snippets/leak.json").path,
-            withDestinationPath: outsideFile.path
-        )
-        let snipRes = AlfredImporter.importSnippets(from: root)
-        #expect(snipRes.imported.isEmpty)
-        #expect(snipRes.skippedSecrets == 1)
-
-        // Unsafe inline {query} script (scriptargtype=0) skipped; argv script (scriptargtype=1) imported
-        func scriptPlist(name: String, argType: Int, script: String) -> [String: Any] {
-            [
-                "name": name,
-                "disabled": false,
-                "objects": [
-                    ["uid": "T1", "type": "alfred.workflow.input.keyword", "config": ["keyword": "run", "argumenttype": 0]],
-                    ["uid": "S1", "type": "alfred.workflow.action.script", "config": ["script": script, "scriptargtype": argType]],
-                ],
-                "connections": ["T1": [["destinationuid": "S1"]]],
-            ]
-        }
-        try PropertyListSerialization.data(
-            fromPropertyList: scriptPlist(name: "Unsafe Inline", argType: 0, script: "echo {query}"),
-            format: .xml, options: 0
-        ).write(to: wfInline.appendingPathComponent("info.plist"))
-        try PropertyListSerialization.data(
-            fromPropertyList: scriptPlist(name: "Safe Argv", argType: 1, script: "echo \"$1\""),
-            format: .xml, options: 0
-        ).write(to: wfArgv.appendingPathComponent("info.plist"))
-        let wfRes = AlfredImporter.importWorkflows(from: root)
-        #expect(wfRes.actions.count == 1)
-        #expect(wfRes.actions.first?.title == "Safe Argv")
-        #expect(wfRes.skippedUnsupported == 1)
-
-        // 3. WindowShortcutsConfig clamps extreme windowGap on decode (prevents Int trap in Settings)
+        // 2. WindowShortcutsConfig clamps extreme windowGap on decode (prevents Int trap in Settings)
         let extremeJSON = #"{"shortcuts":{},"windowGap":1e30,"cycleOnRepeat":true,"ignoredBundleIDs":[]}"#
         let decoded = try JSONDecoder().decode(WindowShortcutsConfig.self, from: Data(extremeJSON.utf8))
         #expect(decoded.windowGap == 48)
 
-        // 4. RectangleDefaultsImporter clears unsupported override instead of leaving seeded default active
+        // 3. RectangleDefaultsImporter clears unsupported override instead of leaving seeded default active
         let rectDict: [String: Any] = [
             "leftHalf": ["keyCode": 9999, "modifierFlags": 1 << 20],
         ]

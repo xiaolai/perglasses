@@ -519,7 +519,7 @@ struct SearchWindowView: View {
                 ProgressView(value: progress).progressViewStyle(.circular).controlSize(.mini)
             }
             // What's indexed: a click shows the folders and their progress.
-            Button(model.statusLine) { app.showSettings(.folders) }
+            Button(model.statusLine) { app.showSettings(.indexing) }
                 .buttonStyle(.plain)
                 .lineLimit(1)
                 .help("Folders and indexing")

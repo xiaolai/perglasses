@@ -186,7 +186,7 @@ final class SearchPanelController {
     /// Fallback web search rows (e.g. Google + Google AI Mode) shown at the bottom of unified results
     /// and promoted to the top automatically when 0 local apps/files match.
     var fallbackWebEntries: [PanelEntry] {
-        guard mode == .unified, scope == nil, !isCode else { return [] }
+        guard mode == .unified, scope == nil, !isCode, launcher.pluginStore.isPackEnabled(.webSearch) else { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               !Self.isDedicatedInstantPrefix(trimmed),
@@ -507,6 +507,18 @@ final class SearchPanelController {
         return raw
     }
 
+    var isVoiceListening: Bool { launcher.voiceInput.isListening }
+
+    func toggleVoiceWorkflow() {
+        launcher.voiceInput.toggle { [weak self] text, isFinal in
+            guard let self else { return }
+            self.query = "? \(text)"
+            if isFinal {
+                self.enterSynthesisMode(intent: text)
+            }
+        }
+    }
+
     func enterSynthesisMode(intent rawIntent: String? = nil) {
         let text = (rawIntent ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleaned = text.hasPrefix("? ") ? String(text.dropFirst(2)).trimmingCharacters(in: .whitespaces) : text
@@ -625,9 +637,11 @@ final class SearchPanelController {
         let pinned = recipe.pinningApproval()
         do {
             try launcher.recipeStore.save(pinned)
+            let flow = PGFlowDocument.fromRecipeIR(pinned, prompt: result.intent)
+            _ = try? launcher.pluginStore.save(flow, pinTrust: true)
             app.reloadDynamicHotkeys()
             showingPromoteStrip = false
-            flash("Promoted “\(pinned.name)” to 0-token Reflex")
+            flash("Saved “\(pinned.name)” as .pgflow")
             hide()
         } catch {
             flash(error.localizedDescription)
@@ -1123,6 +1137,7 @@ final class SearchPanelController {
 
     /// Instant zero-navigation web search: `⌃↩` (Google) or `⌥↩` (Google AI Mode `udm=50`) on any non-empty query.
     func openQuickWebSearch(aiMode: Bool) {
+        guard launcher.pluginStore.isPackEnabled(.webSearch) else { return }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         guard let resolved = launcher.dataStore.quickWebSearchURL(for: trimmed, aiMode: aiMode) else { return }

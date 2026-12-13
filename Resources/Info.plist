@@ -46,5 +46,47 @@
 	<true/>
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>Perglasses indexes the folders you choose so you can search them by describing what's inside. Everything stays on this Mac.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Perglasses uses your microphone for on-device Voice-to-Workflow dictation when you click the mic button.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Perglasses uses on-device Speech Recognition to turn spoken workflow descriptions into local .pgflow workflows.</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Perglasses Workflow</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.perglasses.pgflow</string>
+			</array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.perglasses.pgflow</string>
+			<key>UTTypeDescription</key>
+			<string>Perglasses Workflow (.pgflow)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>pgflow</string>
+				</array>
+				<key>public.mime-type</key>
+				<string>application/vnd.perglasses.flow+json</string>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>

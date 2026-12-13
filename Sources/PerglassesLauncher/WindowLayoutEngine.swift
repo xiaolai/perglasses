@@ -521,7 +521,7 @@ public nonisolated enum RectangleDefaultsImporter {
                     result.removeValue(forKey: action.rawValue)
                 } else if let keyCode = entry["keyCode"] as? Int,
                           let modFlags = entry["modifierFlags"] as? Int,
-                          let spec = AlfredImporter.keySpec(keyCode: keyCode, cocoaModifiers: modFlags) {
+                          let spec = Self.keySpec(keyCode: keyCode, cocoaModifiers: modFlags) {
                     result[action.rawValue] = spec
                 } else {
                     // Unsupported custom binding in Rectangle: do NOT silently fall back to a different default chord.
@@ -532,4 +532,31 @@ public nonisolated enum RectangleDefaultsImporter {
 
         return result
     }
+
+    /// Maps an Apple virtual keyCode + Cocoa modifier mask to a canonical KeyCombo spec.
+    public static func keySpec(keyCode: Int, cocoaModifiers: Int) -> String? {
+        guard let keyName = virtualKeyNames[keyCode] else { return nil }
+        var parts: [String] = []
+        if cocoaModifiers & (1 << 18) != 0 { parts.append("ctrl") }
+        if cocoaModifiers & (1 << 19) != 0 { parts.append("opt") }
+        if cocoaModifiers & (1 << 17) != 0 { parts.append("shift") }
+        if cocoaModifiers & (1 << 20) != 0 { parts.append("cmd") }
+        let isFunctionKey = keyName.hasPrefix("f") && keyName.count >= 2 && Int(keyName.dropFirst()) != nil
+        guard !parts.isEmpty || isFunctionKey else { return nil }
+        parts.append(keyName)
+        return parts.joined(separator: "+")
+    }
+
+    private static let virtualKeyNames: [Int: String] = [
+        0: "a", 1: "s", 2: "d", 3: "f", 4: "h", 5: "g", 6: "z", 7: "x", 8: "c", 9: "v",
+        11: "b", 12: "q", 13: "w", 14: "e", 15: "r", 16: "y", 17: "t", 18: "1", 19: "2",
+        20: "3", 21: "4", 22: "6", 23: "5", 24: "equal", 25: "9", 26: "7", 27: "minus",
+        28: "8", 29: "0", 30: "bracketright", 31: "o", 32: "u", 33: "bracketleft", 34: "i",
+        35: "p", 36: "return", 37: "l", 38: "j", 39: "quote", 40: "k", 41: "semicolon",
+        42: "backslash", 43: "comma", 44: "slash", 45: "n", 46: "m", 47: "period", 48: "tab",
+        49: "space", 50: "grave", 51: "delete", 53: "escape", 76: "return",
+        96: "f5", 97: "f6", 98: "f7", 99: "f3", 100: "f8", 101: "f9", 103: "f11",
+        109: "f10", 111: "f12", 117: "forwarddelete", 118: "f4", 120: "f2", 122: "f1",
+        123: "left", 124: "right", 125: "down", 126: "up",
+    ]
 }

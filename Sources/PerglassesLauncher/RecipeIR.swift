@@ -388,7 +388,7 @@ public nonisolated enum RecipeValidator {
                     throw RecipeValidationError.invalidTransformMode(mode)
                 }
             case let .pasteText(template, _):
-                if AlfredImporter.isSecretLike(name: recipe.name, keyword: recipe.keyword ?? "", content: template) {
+                if ClipboardPrivacyFilter.isSecretLike(name: recipe.name, keyword: recipe.keyword ?? "", content: template) {
                     throw RecipeValidationError.secretLikeContent("pasteText")
                 }
             default:

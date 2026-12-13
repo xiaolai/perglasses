@@ -121,6 +121,19 @@ public nonisolated enum ClipboardPrivacyFilter {
         }
         return false
     }
+
+    private static let secretPatterns = [
+        "sudo_password", "password", "passwd", "passphrase", "secret", "credential",
+        "api_key", "apikey", "api-key", "access_token", "auth_token", "private_key",
+        "private key", "bearer ", "sk-", "ghp_", "gho_", "github_pat_",
+        "1password", "claviger", "keychain", "vault",
+    ]
+
+    /// Returns `true` if a workflow, snippet, or template looks like a secret/credential and must be blocked/redacted.
+    public static func isSecretLike(name: String, keyword: String = "", content: String, category: String = "") -> Bool {
+        let combined = "\(category) \(name) \(keyword) \(content)".lowercased()
+        return secretPatterns.contains { combined.contains($0) }
+    }
 }
 
 /// Split-storage local clipboard history under `clipboard.noindex/`:

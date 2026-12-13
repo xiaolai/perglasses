@@ -48,7 +48,7 @@ class FeatureLedgerVerifierTests(unittest.TestCase):
         self.assertEqual(stats["cli_count"], 11)
         self.assertEqual(stats["mcp_count"], 7)
         self.assertEqual(stats["xpc_count"], 9)
-        self.assertEqual(stats["settings_tabs_count"], 10)
+        self.assertEqual(stats["settings_tabs_count"], 6)
         self.assertEqual(stats["legacy_guard"]["forbidden_hits"], 0)
 
     def test_fails_on_missing_symbol_anchor(self) -> None:
@@ -113,8 +113,8 @@ class FeatureLedgerVerifierTests(unittest.TestCase):
             text = settings.read_text(encoding="utf-8")
             settings.write_text(
                 text.replace(
-                    "case general, launcher, clipboard, windows, synthesis, folders, code, control, storage, about",
-                    "case general, launcher, clipboard, windows, synthesis, folders, code, control, storage, about, rogueTab",
+                    "case general, workflows, indexing, permissions, aiStorage, about",
+                    "case general, workflows, indexing, permissions, aiStorage, about, rogueTab",
                 ),
                 encoding="utf-8",
             )

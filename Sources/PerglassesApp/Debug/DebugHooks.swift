@@ -507,7 +507,7 @@ enum DebugHooks {
             var choices: () -> FolderChoices? = { nil }
             switch parts[0] {
             case "settings" where parts.count > 1 && parts[1] == "addcode":
-                app.showSettings(.code)
+                app.showSettings(.indexing)
                 app.settingsWindow.addCodeFolders()
                 let sheet = app.settingsWindow.codeSheet
                 choices = { sheet.choices }
@@ -515,7 +515,7 @@ enum DebugHooks {
                 draw = { try sheet.snapshot(to: $0) }
                 close = { sheet.end() }
             case "settings" where parts.count > 1 && parts[1] == "add":
-                app.showSettings(.folders)
+                app.showSettings(.indexing)
                 app.settingsWindow.addFolders()
                 let sheet = app.settingsWindow.addSheet
                 choices = { sheet.choices }

@@ -61,6 +61,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// Double-clicking a `.pgflow` file in Finder opens the adaptive review & local-trust approval sheet.
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        for url in urls where url.pathExtension.lowercased() == "pgflow" {
+            app?.openPGFlowFile(url)
+            break
+        }
+    }
+
     /// `⌘Q` closes/hides the active Perglasses window instead of quitting the menu-bar launcher.
     /// Explicit Menu Bar / App Menu "Quit Perglasses", AppleEvents, and macOS shutdown still terminate cleanly.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

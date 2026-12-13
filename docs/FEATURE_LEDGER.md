@@ -9,7 +9,7 @@ Machine-checked single source of truth generated deterministically from [`contra
 - **XPC Control Mach Service:** `com.perglasses.app.control`
 - **Capabilities Tracked:** `39` (`FEAT-*` across `8` surfaces)
 - **SwiftPM Targets:** `8` source + `4` test
-- **Bidirectional Surface Parity:** CLI `11/11` · MCP `7/7` · XPC ops `9/9` · Settings tabs `10/10`
+- **Bidirectional Surface Parity:** CLI `11/11` · MCP `7/7` · XPC ops `9/9` · Settings tabs `6/6`
 - **Surface Cells:** `95` Shipped · `2` Partial · `0` Missing · `215` N/A
 - **Legacy Guard:** `0` forbidden leaks · `1` allowlisted migration shim
 
@@ -34,7 +34,7 @@ Machine-checked single source of truth generated deterministically from [`contra
 | `FEAT-LNCH-06` | `M1` | System Commands with Two-Step Confirmation Guard | **Shipped** — `PanelEntry.swift` (`SystemCommandKind`) (+2) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-07` | `M1` | Interactive Path Navigation (/ & ~) & ⌘K Action Palette | **Shipped** — `LauncherData.swift` (`PathEntry`) (+3) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-08` | `M1` | Global Hotkey Center & ⌘Space Spotlight Handoff | **Shipped** — `Hotkey.swift` (`HotkeyCenter`) | N/A | **Shipped** — `LauncherServices.swift` (`SpotlightHandoff`) (+2) | N/A | N/A | N/A | N/A | N/A |
-| `FEAT-LNCH-09` | `M2` | Declarative Hotkey Actions (actions.json) & Alfred Workflow Importer | **Shipped** — `LauncherData.swift` (`LauncherAction`) (+2) | N/A | **Shipped** — `LauncherEditors.swift` (`ActionEditorSheet`) (+1) | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-LNCH-09` | `M2` | Canonical .pgflow Plugin Packs & On-Device Voice-to-Workflow | **Shipped** — `PGFlow.swift` (`PGFlowDocument`) (+3) | N/A | **Shipped** — `PluginsWorkflowsSettings.swift` (`PluginsWorkflowsSettings`) (+1) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-10` | `M2` | Native Window Management (Rectangle Replacement) | **Shipped** — `WindowLayoutEngine.swift` (`WindowLayoutEngine`) (+3) | N/A | **Shipped** — `SettingsWindow.swift` (`Import Rectangle Shortcuts`) (+1) | N/A | N/A | N/A | N/A | N/A |
 
 ## Domain 3 — AI-Era Reflex & Recipe Engine
@@ -53,7 +53,7 @@ Machine-checked single source of truth generated deterministically from [`contra
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `FEAT-UI-01` | `M1` | macOS 27 Liquid Glass Spotlight Panel & Quick Look Moments | **Shipped** — `SearchPanel.swift` (`SearchPanelController`) (+5) | **Shipped** — `SearchWindowController.swift` (`QuickLookWindow`) | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-UI-02` | `M1` | Main Search Window, Toolbar Scope Dropdown & Preview Inspector | N/A | **Shipped** — `SearchWindowController.swift` (`SearchWindowController`) (+5) | N/A | N/A | N/A | N/A | N/A | N/A |
-| `FEAT-UI-03` | `M1` | macOS 27 Sidebar Settings Window (10 Panes via NavigationSplitView) | N/A | N/A | **Shipped** — `SettingsWindow.swift` (`enum SettingsTab`) (+12) | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-UI-03` | `M1` | macOS 27 Sidebar Settings Window (6 Timeless Panes via NavigationSplitView) | N/A | N/A | **Shipped** — `SettingsWindow.swift` (`enum SettingsTab`) (+8) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-UI-04` | `M1` | Menu Bar Status Controller & First-Run Onboarding | N/A | N/A | **Shipped** — `StatusMenu.swift` (`StatusMenuController`) (+3) | N/A | N/A | N/A | N/A | N/A |
 
 ## Domain 5 — XAG Multi-Hop Deep Search

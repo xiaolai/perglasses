@@ -462,8 +462,8 @@
       "xpc_operations": [],
       "settings_tabs": [],
       "tests": [
-        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "webSearchValidationAlfredNonSecretImportPathNavAndTransforms" },
-        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "hotkeySnippetsActionsAndAlfredWorkflowImporter" }
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "webSearchValidationPathNavAndTransforms" },
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "pgflowPluginPacksLegacyMigrationAndVoiceToWorkflow" }
       ],
       "surfaces": {
         "spotlight_panel": {
@@ -501,7 +501,7 @@
       "xpc_operations": [],
       "settings_tabs": [],
       "tests": [
-        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "webSearchValidationAlfredNonSecretImportPathNavAndTransforms" }
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "webSearchValidationPathNavAndTransforms" }
       ],
       "surfaces": {
         "spotlight_panel": {
@@ -564,7 +564,7 @@
       "xpc_operations": [],
       "settings_tabs": [],
       "tests": [
-        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "webSearchValidationAlfredNonSecretImportPathNavAndTransforms" }
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "webSearchValidationPathNavAndTransforms" }
       ],
       "surfaces": {
         "spotlight_panel": {
@@ -622,29 +622,30 @@
       "id": "FEAT-LNCH-09",
       "domain": "Spotlight + Alfred Replacement",
       "milestone": "M2",
-      "name": "Declarative Hotkey Actions (actions.json) & Alfred Workflow Importer",
+      "name": "Canonical .pgflow Plugin Packs & On-Device Voice-to-Workflow",
       "cli_commands": [],
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
       "tests": [
-        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "hotkeySnippetsActionsAndAlfredWorkflowImporter" }
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "pgflowPluginPacksLegacyMigrationAndVoiceToWorkflow" }
       ],
       "surfaces": {
         "spotlight_panel": {
           "status": "shipped",
           "evidence": [
-            { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "LauncherAction" },
-            { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "importWorkflows" },
+            { "file": "Sources/PerglassesLauncher/PGFlow.swift", "symbol": "PGFlowDocument" },
+            { "file": "Sources/PerglassesLauncher/PGFlow.swift", "symbol": "PluginPackStore" },
+            { "file": "Sources/PerglassesApp/Launcher/VoiceInputService.swift", "symbol": "VoiceInputService" },
             { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "executeAction" }
           ]
         },
-        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Hotkey actions trigger globally or from the Spotlight panel." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Workflows trigger globally or from the Spotlight panel." },
         "settings_ui": {
           "status": "shipped",
           "evidence": [
-            { "file": "Sources/PerglassesApp/Settings/LauncherEditors.swift", "symbol": "ActionEditorSheet" },
-            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "importAlfredWorkflows" }
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "PluginsWorkflowsSettings" },
+            { "file": "Sources/PerglassesApp/Settings/LauncherEditors.swift", "symbol": "WebSearchEditorSheet" }
           ]
         },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only hotkey actions and workflow importer." },
@@ -932,20 +933,16 @@
       "id": "FEAT-UI-03",
       "domain": "Main Window, Inspector & Settings",
       "milestone": "M1",
-      "name": "macOS 27 Sidebar Settings Window (10 Panes via NavigationSplitView)",
+      "name": "macOS 27 Sidebar Settings Window (6 Timeless Panes via NavigationSplitView)",
       "cli_commands": [],
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [
         "general",
-        "launcher",
-        "clipboard",
-        "windows",
-        "synthesis",
-        "folders",
-        "code",
-        "control",
-        "storage",
+        "workflows",
+        "indexing",
+        "permissions",
+        "aiStorage",
         "about"
       ],
       "tests": [
@@ -962,14 +959,10 @@
             { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "enum SettingsTab" },
             { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "SettingsRootView" },
             { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "GeneralSettings" },
-            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "LauncherSettings" },
-            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "ClipboardSnippetsSettings" },
-            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "WindowManagementSettings" },
-            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "SynthesisRecipesSettings" },
-            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "ControlSettings" },
-            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "FolderSettings" },
-            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "CodeSettings" },
-            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "StorageSettings" },
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "PluginsWorkflowsSettings" },
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "IndexingSettings" },
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "PermissionsTrustSettings" },
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "AIStorageSettings" },
             { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "AboutSettings" },
             { "file": "Sources/PerglassesApp/Settings/AddFolders.swift", "symbol": "AddFolders" }
           ]

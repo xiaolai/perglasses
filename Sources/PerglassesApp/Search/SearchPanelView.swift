@@ -58,6 +58,20 @@ struct SearchPanelView: View {
             ) {
                 controller.field = $0
             }
+            if controller.mode != .clipboard {
+                Button {
+                    controller.toggleVoiceWorkflow()
+                } label: {
+                    Image(systemName: controller.isVoiceListening ? "waveform.circle.fill" : "mic.fill")
+                        .font(.system(size: PerglassesTokens.panelHeaderIconSize, weight: .medium))
+                        .foregroundStyle(controller.isVoiceListening ? Color.red : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(controller.isVoiceListening
+                      ? "Stop dictation and synthesize .pgflow workflow"
+                      : "Speak to create a .pgflow workflow (on-device Speech)")
+                .accessibilityLabel(controller.isVoiceListening ? "Stop voice dictation" : "Voice to Workflow")
+            }
             if controller.mode == .clipboard {
                 Button {
                     controller.toggleClipboardPause()
