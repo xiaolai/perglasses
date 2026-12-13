@@ -123,12 +123,14 @@ struct PanelAction: Identifiable, Equatable, Sendable {
 /// Unified entry model for the sub-15ms Spotlight + Alfred panel.
 enum PanelEntry: Identifiable, Equatable {
     case app(AppItem, isRunning: Bool)
+    case menuCommand(MenuBarCommand)
+    case shortcut(ShortcutMatch)
     case calculation(CalculationResult)
     case conversion(ConversionResult)
     case allSnippets(count: Int)
     case clipboard(ClipboardItem)
     case snippet(SnippetItem)
-    case recipe(RecipeIR)
+    case recipe(RecipeIR, argument: String = "", quickKey: String? = nil)
     case symbol(SymbolItem)
     case action(LauncherAction, argument: String)
     case windowAction(WindowAction)
@@ -143,12 +145,14 @@ enum PanelEntry: Identifiable, Equatable {
     var id: String {
         switch self {
         case let .app(item, _): return "app:\(item.id)"
+        case let .menuCommand(cmd): return cmd.id
+        case let .shortcut(match): return "shortcut:\(match.item.name):\(match.argument)"
         case let .calculation(res): return "calc:\(res.expression)"
         case let .conversion(res): return "conv:\(res.category.rawValue):\(res.inputExpression)"
         case .allSnippets: return "all-snippets"
         case let .clipboard(item): return "clip:\(item.id)"
         case let .snippet(item): return "snip:\(item.id)"
-        case let .recipe(item): return "recipe:\(item.id)"
+        case let .recipe(item, arg, _): return arg.isEmpty ? "recipe:\(item.id)" : "recipe:\(item.id):\(arg)"
         case let .symbol(item): return "sym:\(item.id)"
         case let .action(item, arg): return "act:\(item.id):\(arg)"
         case let .windowAction(act): return "win:\(act.rawValue)"
@@ -167,6 +171,8 @@ enum PanelEntry: Identifiable, Equatable {
         case .calculation: "Calculator"
         case .conversion: "Converter"
         case let .app(item, _): item.isSystemSetting ? "System Settings" : "Applications"
+        case .menuCommand: "Menu Commands"
+        case .shortcut: "Shortcuts"
         case .allSnippets: "Clipboard & Snippets"
         case .clipboard: "Clipboard History"
         case .snippet: "Snippets"
@@ -187,12 +193,14 @@ enum PanelEntry: Identifiable, Equatable {
     var title: String {
         switch self {
         case let .app(item, _): item.name
+        case let .menuCommand(cmd): cmd.title
+        case let .shortcut(match): match.item.name
         case let .calculation(res): res.formattedValue
         case let .conversion(res): res.formattedValue
         case .allSnippets: "All Snippets"
         case let .clipboard(item): item.previewTitle
         case let .snippet(item): item.name
-        case let .recipe(item): item.name
+        case let .recipe(item, _, _): item.name
         case let .symbol(item): "\(item.glyph)  \(item.name)"
         case let .action(item, arg): arg.isEmpty ? item.title : "\(item.title): \(arg)"
         case let .windowAction(act): act.title
@@ -216,6 +224,19 @@ enum PanelEntry: Identifiable, Equatable {
         case let .app(item, running):
             if item.isSystemSetting { return "System Settings" }
             return running ? "Application · Running" : "Application"
+        case let .menuCommand(cmd):
+            return cmd.rowSubtitle
+        case let .shortcut(match):
+            var parts: [String] = []
+            if let folder = match.item.folder, !folder.isEmpty {
+                parts.append(folder)
+            } else {
+                parts.append("Apple Shortcut")
+            }
+            if !match.argument.isEmpty {
+                parts.append("Input: \(match.argument)")
+            }
+            return parts.joined(separator: " · ")
         case let .calculation(res): return res.expression
         case let .conversion(res): return res.subtitle
         case let .allSnippets(count):
@@ -230,8 +251,9 @@ enum PanelEntry: Identifiable, Equatable {
                 return "\(base) · \(combo.display)"
             }
             return base
-        case let .recipe(item):
+        case let .recipe(item, arg, _):
             var parts = ["Workflow", "\(item.steps.count) step\(item.steps.count == 1 ? "" : "s")"]
+            if !arg.isEmpty { parts.append("Input: \(arg)") }
             if let kw = item.keyword, !kw.isEmpty { parts.append(kw) }
             if let hk = item.hotkey, let combo = KeyCombo(hk) { parts.append(combo.display) }
             return parts.joined(separator: " · ")
@@ -266,6 +288,8 @@ enum PanelEntry: Identifiable, Equatable {
     var symbolName: String {
         switch self {
         case let .app(item, _): item.isSystemSetting ? (item.symbolName ?? "gearshape.fill") : "app.fill"
+        case .menuCommand: "menubar.rectangle"
+        case .shortcut: "square.2.layers.3d.top.filled"
         case .calculation: "equal.circle.fill"
         case let .conversion(res): res.category.symbolName
         case .allSnippets: "text.badge.plus"
@@ -276,7 +300,7 @@ enum PanelEntry: Identifiable, Equatable {
             case .image: "photo.on.rectangle"
             }
         case .snippet: "text.badge.plus"
-        case let .recipe(item): item.usesAI ? "sparkles" : "bolt.fill"
+        case let .recipe(item, _, _): item.usesAI ? "sparkles" : "bolt.fill"
         case .symbol: "character.book.closed"
         case let .action(item, _): item.action.symbol
         case let .windowAction(act): act.symbol
@@ -289,6 +313,26 @@ enum PanelEntry: Identifiable, Equatable {
         case .scriptResult: "terminal"
         case let .file(row): row.kind.symbol
         }
+    }
+
+    /// Quick Key pill badge displayed when an entry is promoted by an exact 2–4 char Quick Key (e.g. `"Quick Key: em"`).
+    var quickKeyPillText: String? {
+        switch self {
+        case let .shortcut(match):
+            if let qk = match.matchedQuickKey { return "Quick Key: \(qk)" }
+            return nil
+        case let .recipe(_, _, quickKey):
+            if let qk = quickKey, !qk.isEmpty { return "Quick Key: \(qk)" }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    /// Right-aligned native shortcut pill (e.g. `"⇧⌘E"` on active-app menu commands).
+    var menuShortcutBadge: String? {
+        if case let .menuCommand(cmd) = self { return cmd.shortcutDisplay }
+        return nil
     }
 
     var fileURL: URL? {

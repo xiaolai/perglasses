@@ -1955,21 +1955,36 @@
       "cli_commands": [],
       "mcp_tools": [],
       "xpc_operations": [],
-      "settings_tabs": [],
-      "tests": [],
+      "settings_tabs": ["general"],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/MenuBarSearchTests.swift", "symbol": "breadcrumbFormatting" },
+        { "file": "Tests/PerglassesLauncherTests/MenuBarSearchTests.swift", "symbol": "filteringSkippableItems" },
+        { "file": "Tests/PerglassesLauncherTests/MenuBarSearchTests.swift", "symbol": "shortcutFormatter" },
+        { "file": "Tests/PerglassesLauncherTests/MenuBarSearchTests.swift", "symbol": "multiWordAndBreadcrumbMatching" },
+        { "file": "Tests/PerglassesLauncherTests/MenuBarSearchTests.swift", "symbol": "multilingualMatching" },
+        { "file": "Tests/PerglassesLauncherTests/MenuBarSearchTests.swift", "symbol": "snapshotLimitsGuard" }
+      ],
       "surfaces": {
         "spotlight_panel": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 2 P1 (G6): off-main-thread MenuBarCatalog (150ms budget, (pid, menuHash) LRU cache) surfacing frontmost-app menu items with breadcrumbs and shortcut badges.",
-          "tracking_task": "SPOTLIGHT-G6"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/MenuBarIndex.swift", "symbol": "MenuBarCommand" },
+            { "file": "Sources/PerglassesLauncher/MenuBarIndex.swift", "symbol": "MenuBarShortcutFormatter" },
+            { "file": "Sources/PerglassesLauncher/MenuBarIndex.swift", "symbol": "MenuBarIndex" },
+            { "file": "Sources/PerglassesApp/Launcher/MenuBarCatalog.swift", "symbol": "MenuBarCatalog" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case menuCommand" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "prepareForFrontmostApp" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "case let .menuCommand(cmd):" }
+          ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Active-app menu search is invoked from the floating Spotlight panel." },
         "settings_ui": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 2 P1 (G6): opt-in Active-App Menu Bar Search toggle with Accessibility permission status in Settings.",
-          "tracking_task": "SPOTLIGHT-G6"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/App/AppSettings.swift", "symbol": "menuBarSearchEnabled" },
+            { "file": "Sources/PerglassesApp/App/AppController.swift", "symbol": "setMenuBarSearchEnabled" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "Search active app menu bar" }
+          ]
         },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "Interactive human GUI feature." },
         "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Menu bar search executes human-initiated actions in-app via Accessibility TCC while keeping XPC broker least-privilege for MCP grants." },
@@ -1986,21 +2001,36 @@
       "cli_commands": [],
       "mcp_tools": [],
       "xpc_operations": [],
-      "settings_tabs": [],
-      "tests": [],
+      "settings_tabs": ["workflows"],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/ShortcutsCatalogTests.swift", "symbol": "parseShortcutsListOutput" },
+        { "file": "Tests/PerglassesLauncherTests/ShortcutsCatalogTests.swift", "symbol": "quickKeyValidation" },
+        { "file": "Tests/PerglassesLauncherTests/ShortcutsCatalogTests.swift", "symbol": "quickKeyPromotionAndInlineArgument" },
+        { "file": "Tests/PerglassesLauncherTests/ShortcutsCatalogTests.swift", "symbol": "multilingualAndInlineNameMatching" },
+        { "file": "Tests/PerglassesLauncherTests/ShortcutsCatalogTests.swift", "symbol": "safeRunArguments" },
+        { "file": "Tests/PerglassesLauncherTests/ShortcutsCatalogTests.swift", "symbol": "quickKeyPersistenceRoundTrip" },
+        { "file": "Tests/PerglassesLauncherTests/ReflexKernelTests.swift", "symbol": "pgflowQuickKeyRoundTripAndPromotion" }
+      ],
       "surfaces": {
         "spotlight_panel": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 2 P1 (G7): async ShortcutsCatalog (/usr/bin/shortcuts list/run with zero shell interpolation) and 2-letter PGFlowTrigger.alias Quick Keys with inline arguments.",
-          "tracking_task": "SPOTLIGHT-G7"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/ShortcutsCatalog.swift", "symbol": "ShortcutsCatalog" },
+            { "file": "Sources/PerglassesLauncher/ShortcutsCatalog.swift", "symbol": "QuickKeyNormalizer" },
+            { "file": "Sources/PerglassesLauncher/PGFlow.swift", "symbol": "matchWorkflowsDetailed" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case shortcut" },
+            { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "shortcutsCatalog" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "quickKeyPillText" }
+          ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Shortcuts execution and 2-letter Quick Keys trigger from the Spotlight panel." },
         "settings_ui": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 2 P1 (G7): 2-letter Quick Key assignment UI for .pgflow workflows and Apple Shortcuts in PluginsWorkflowsSettings.",
-          "tracking_task": "SPOTLIGHT-G7"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "Apple Shortcuts" },
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "QuickKeyEditorSheet" },
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "saveQuickKey" }
+          ]
         },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only Spotlight launcher bridge to macOS /usr/bin/shortcuts." },
         "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Shortcuts run locally on explicit human gesture without XPC broker involvement." },

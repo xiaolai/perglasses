@@ -247,6 +247,10 @@ struct SearchPanelView: View {
             return isRunning
                 ? "↩ Launch   ⌘↩ Reveal   ⌘Q Quit   ⌘K Actions"
                 : "↩ Launch   ⌘↩ Reveal   ⌘K Actions"
+        case .menuCommand:
+            return "↩ Run Menu Command   ⎋ Close"
+        case .shortcut:
+            return "↩ Run Shortcut   ⎋ Close"
         case .calculation:
             return "↩ Copy Result   ⌘C Copy"
         case .conversion:
@@ -454,7 +458,32 @@ private struct InstantEntryRow: View {
                 }
             }
             Spacer(minLength: 0)
-            if case let .recipe(recipe) = entry, recipe.usesAI {
+            if let quickKeyPill = entry.quickKeyPillText {
+                Text(quickKeyPill)
+                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                    .foregroundStyle(selected
+                        ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor))
+                        : AnyShapeStyle(Color.accentColor))
+                    .padding(.horizontal, PerglassesTokens.quickKeyPillHorizontalPadding)
+                    .padding(.vertical, PerglassesTokens.quickKeyPillVerticalPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.quickKeyPillCornerRadius, style: .continuous)
+                            .fill(selected
+                                  ? Color.white.opacity(PerglassesTokens.clipboardShortcutBadgeSelectedOpacity)
+                                  : Color.accentColor.opacity(PerglassesTokens.quickKeyPillFillOpacity))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.quickKeyPillCornerRadius, style: .continuous)
+                            .strokeBorder(
+                                selected
+                                    ? Color.white.opacity(PerglassesTokens.quickKeyPillStrokeOpacity)
+                                    : Color.accentColor.opacity(PerglassesTokens.quickKeyPillStrokeOpacity),
+                                lineWidth: PerglassesTokens.hairlineWidth
+                            )
+                    )
+                    .fixedSize()
+            }
+            if case let .recipe(recipe, _, _) = entry, recipe.usesAI {
                 Text("AI")
                     .font(.system(size: PerglassesTokens.fontMicro, weight: .bold))
                     .foregroundStyle(selected
@@ -510,6 +539,17 @@ private struct InstantEntryRow: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
             }
+        case let .menuCommand(cmd):
+            if let appIcon = BundleIconCache.icon(for: cmd.appBundleID) {
+                Image(nsImage: appIcon)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
+            } else {
+                symbolBox(entry.symbolName)
+            }
+        case .shortcut:
+            shortcutsIconBox(size: PerglassesTokens.panelRowIconSide, cornerRadius: PerglassesTokens.panelRowIconCornerRadius, symbolSize: PerglassesTokens.launcherRowIconFontSize)
         case let .clipboard(item):
             if let appIcon = BundleIconCache.icon(for: item.sourceBundleID) {
                 Image(nsImage: appIcon)
@@ -535,6 +575,26 @@ private struct InstantEntryRow: View {
         default:
             symbolBox(entry.symbolName)
         }
+    }
+
+    private func shortcutsIconBox(size: CGFloat, cornerRadius: CGFloat, symbolSize: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color.pink.opacity(PerglassesTokens.shortcutsBadgeGradientTopOpacity),
+                            Color.indigo.opacity(PerglassesTokens.shortcutsBadgeGradientBottomOpacity),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            Image(systemName: "square.2.layers.3d.top.filled")
+                .font(.system(size: symbolSize, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
     }
 
     private func symbolBox(_ name: String) -> some View {
@@ -635,6 +695,135 @@ private struct EntryPreviewPane: View {
                     }
                     Button("Actions (⌘K)") { controller.toggleActionPalette() }
                         .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .menuCommand(cmd):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if let appIcon = BundleIconCache.icon(for: cmd.appBundleID) {
+                        Image(nsImage: appIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                    } else {
+                        Image(systemName: "menubar.rectangle")
+                            .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                            .background(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                                    .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                            )
+                    }
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(cmd.title)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                            .lineLimit(2)
+                        Text(cmd.appName)
+                            .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                VStack(alignment: .leading, spacing: PerglassesTokens.launcherMetaSpacing) {
+                    HStack {
+                        Text("Menu Path")
+                            .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    }
+                    Text(cmd.fullBreadcrumbDisplay)
+                        .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                        .lineLimit(3)
+                    if let shortcut = cmd.shortcutDisplay {
+                        HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
+                            Text("Shortcut")
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(.secondary)
+                            SettingsShortcutPill(text: shortcut)
+                        }
+                    }
+                }
+                .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button("Run Menu Command (↩)") { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .shortcut(match):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color.pink.opacity(PerglassesTokens.shortcutsBadgeGradientTopOpacity),
+                                        Color.indigo.opacity(PerglassesTokens.shortcutsBadgeGradientBottomOpacity),
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                        Image(systemName: "square.2.layers.3d.top.filled")
+                            .font(.system(size: PerglassesTokens.fontAudioSymbol, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(match.item.name)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                            .lineLimit(2)
+                        Text(match.item.folder ?? "Apple Shortcuts")
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let qk = match.matchedQuickKey ?? match.item.quickKey {
+                    HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
+                        Text("Quick Key")
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(.secondary)
+                        SettingsShortcutPill(text: qk)
+                    }
+                }
+                if !match.argument.isEmpty {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        HStack {
+                            Text("Inline Input")
+                                .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        Text(match.argument)
+                            .font(.system(size: PerglassesTokens.fontBody))
+                            .lineLimit(3)
+                    }
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Text("Runs locally via /usr/bin/shortcuts in the background (human-only).")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button("Run Shortcut (↩)") { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Spacer(minLength: 0)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -835,7 +1024,7 @@ private struct EntryPreviewPane: View {
                     .buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        case let .recipe(recipe):
+        case let .recipe(recipe, arg, quickKey):
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
                 HStack(spacing: PerglassesTokens.synthesisCompactSpacing) {
                     Image(systemName: recipe.usesAI ? "sparkles" : "bolt.fill")
@@ -853,13 +1042,43 @@ private struct EntryPreviewPane: View {
                      : "Unapproved or modified on disk — press Return to review dry-run")
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
+                if let qk = quickKey, !qk.isEmpty {
+                    HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
+                        Text("Quick Key")
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(.secondary)
+                        SettingsShortcutPill(text: qk)
+                    }
+                }
+                if !arg.isEmpty {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        HStack {
+                            Text("Inline Input")
+                                .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        Text(arg)
+                            .font(.system(size: PerglassesTokens.fontBody))
+                            .lineLimit(3)
+                    }
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let hk = recipe.hotkey, let combo = KeyCombo(hk) {
                     Keycaps(caps: combo.caps)
                 }
                 Spacer(minLength: 0)
-                Button("Run Reflex (↩)") { controller.openSelected() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button("Run Reflex (↩)") { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Spacer(minLength: 0)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .action(act, arg):

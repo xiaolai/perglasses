@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import PerglassesCore
 
 // MARK: - Canonical `.pgflow` (`pgflow/1`) Schema
 
@@ -20,6 +21,30 @@ public struct PGFlowTrigger: Codable, Equatable, Sendable {
         self.alias = (al?.isEmpty == false) ? al : nil
         self.fallback = fallback
     }
+
+    /// Normalized 2–4 character lowercase alphanumeric Quick Key when `alias` is configured.
+    public var normalizedQuickKey: String? {
+        QuickKeyNormalizer.normalize(alias)
+    }
+}
+
+/// A matched `.pgflow` workflow entry carrying any inline parameter text and Quick Key promotion metadata.
+public struct PGFlowMatch: Equatable, Sendable {
+    public let flow: PGFlowDocument
+    /// Inline parameter text typed after the Quick Key or keyword (e.g. `"sm hello"` -> `"hello"`).
+    public let argument: String
+    /// Non-nil when matched via an exact 2–4 char Quick Key alias (`PGFlowTrigger.alias`), promoting to Rank #1.
+    public let matchedQuickKey: String?
+    public let score: Double
+
+    public init(flow: PGFlowDocument, argument: String = "", matchedQuickKey: String? = nil, score: Double) {
+        self.flow = flow
+        self.argument = argument
+        self.matchedQuickKey = matchedQuickKey
+        self.score = score
+    }
+
+    public var isExactQuickKeyMatch: Bool { matchedQuickKey != nil }
 }
 
 /// Canonical `.pgflow` (`pgflow/1`) workflow document — plain UTF-8 JSON, sync-safe (never stores approval digests).
@@ -390,6 +415,44 @@ public final class PluginPackStore: @unchecked Sendable {
         try save(flow, pinTrust: wasTrusted)
     }
 
+    /// Updates or clears a workflow's 2–4 character Quick Key alias (`PGFlowTrigger.alias`), preserving local trust.
+    @discardableResult
+    public func setWorkflowAlias(id: String, alias rawAlias: String?) throws -> String? {
+        guard var flow = lock.withLock({ workflows.first(where: { $0.id == id }) }) else { return nil }
+        let trimmed = rawAlias?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let normalized: String?
+        if trimmed.isEmpty {
+            normalized = nil
+        } else {
+            guard let valid = QuickKeyNormalizer.normalize(trimmed) else {
+                throw PGFlowError.validationFailed("Quick Key must be 2–4 letters or digits (e.g. em, cp, sm).")
+            }
+            normalized = valid
+        }
+        let wasTrusted = isTrusted(flow)
+        flow.trigger.alias = normalized
+        try save(flow, pinTrust: wasTrusted)
+        return normalized
+    }
+
+    /// Returns a human-readable conflict message if `alias` is already assigned to another workflow or Apple Shortcut.
+    public func quickKeyConflict(
+        for rawAlias: String,
+        excludingWorkflowID: String? = nil,
+        shortcutQuickKeys: [String: String] = [:],
+        excludingShortcutName: String? = nil
+    ) -> String? {
+        guard let normalized = QuickKeyNormalizer.normalize(rawAlias) else { return nil }
+        let list = lock.withLock { workflows }
+        if let owner = list.first(where: { $0.id != excludingWorkflowID && $0.trigger.normalizedQuickKey == normalized }) {
+            return "Quick Key “\(normalized)” is already assigned to workflow “\(owner.name)”."
+        }
+        if let shortcutOwner = shortcutQuickKeys.first(where: { $0.key != excludingShortcutName && QuickKeyNormalizer.normalize($0.value) == normalized }) {
+            return "Quick Key “\(normalized)” is already assigned to shortcut “\(shortcutOwner.key)”."
+        }
+        return nil
+    }
+
     public func delete(id: String) throws {
         if let url = fileURL(forID: id) {
             try? FileManager.default.removeItem(at: url)
@@ -419,20 +482,112 @@ public final class PluginPackStore: @unchecked Sendable {
     }
 
     public func matchWorkflows(_ rawQuery: String, limit: Int = 6) -> [PGFlowDocument] {
-        let q = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return [] }
+        matchWorkflowsDetailed(rawQuery, limit: limit).map(\.flow)
+    }
+
+    /// Matches enabled `.pgflow` workflows with exact 2–4 char Quick Key (`PGFlowTrigger.alias`) #1 promotion,
+    /// inline parameter capture (`"sm hello"` -> `alias = "sm"`, `argument = "hello"`), and `G1` multilingual matching.
+    public func matchWorkflowsDetailed(_ rawQuery: String, limit: Int = 6) -> [PGFlowMatch] {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, limit > 0 else { return [] }
         let list = lock.withLock { workflows }
-        let firstWord = q.split(separator: " ", maxSplits: 1).first.map(String.init) ?? q
-        return Array(list.filter { flow in
-            guard flow.enabled else { return false }
-            if let kw = flow.trigger.keyword?.lowercased(), kw == firstWord || kw.hasPrefix(firstWord) {
-                return true
+        guard !list.isEmpty else { return [] }
+
+        let (firstWord, trailingArg) = QuickKeyNormalizer.splitFirstToken(trimmed)
+        let prepared = MultilingualSearchNormalizer.prepareQuery(trimmed)
+        guard !prepared.folded.isEmpty else { return [] }
+
+        var scored: [PGFlowMatch] = []
+        scored.reserveCapacity(min(list.count, 16))
+
+        for flow in list where flow.enabled {
+            // 1. Exact 2–4 char Quick Key alias match promotes straight to #1 (with inline argument capture).
+            if let qk = flow.trigger.normalizedQuickKey, qk == firstWord {
+                scored.append(PGFlowMatch(
+                    flow: flow,
+                    argument: trailingArg,
+                    matchedQuickKey: qk,
+                    score: ShortcutsCatalog.exactQuickKeyScore
+                ))
+                continue
             }
-            if let al = flow.trigger.alias?.lowercased(), al == firstWord {
-                return true
+
+            // 2. Fallback exact raw alias match (for legacy 1-char or non-alphanumeric aliases).
+            if let rawAlias = flow.trigger.alias?.lowercased(), rawAlias == firstWord {
+                scored.append(PGFlowMatch(
+                    flow: flow,
+                    argument: trailingArg,
+                    matchedQuickKey: rawAlias,
+                    score: ShortcutsCatalog.exactQuickKeyScore - 1.0
+                ))
+                continue
             }
-            return flow.name.lowercased().contains(q)
-        }.prefix(limit))
+
+            // 3. Keyword match (exact or prefix, capturing trailing argument on exact keyword match).
+            if let kw = flow.trigger.keyword?.lowercased() {
+                if kw == firstWord {
+                    scored.append(PGFlowMatch(
+                        flow: flow,
+                        argument: trailingArg,
+                        matchedQuickKey: nil,
+                        score: 140.0
+                    ))
+                    continue
+                } else if trailingArg.isEmpty && firstWord.count >= 2 && kw.hasPrefix(firstWord) {
+                    scored.append(PGFlowMatch(
+                        flow: flow,
+                        argument: "",
+                        matchedQuickKey: nil,
+                        score: 112.0
+                    ))
+                    continue
+                }
+            }
+
+            // 4. Multilingual name / transliteration match via G1 MultilingualSearchNormalizer.
+            let keys = MultilingualSearchNormalizer.combinedSearchKeys(primaryName: flow.name)
+            let q = prepared.folded
+            let qc = prepared.compact
+            var best: Double?
+            func consider(_ value: Double) {
+                if best == nil || value > best! { best = value }
+            }
+            for folded in keys.foldedNames {
+                if folded == q { consider(120) }
+                else if folded.hasPrefix(q) { consider(100) }
+                else if folded.contains(" " + q) { consider(86) }
+                else if q.count >= 2 && folded.contains(q) { consider(76) }
+            }
+            if prepared.isASCIIAlphaNumeric && qc.count >= 2 {
+                for latin in keys.latinCompact {
+                    if latin == qc { consider(102) }
+                    else if latin.hasPrefix(qc) { consider(88) }
+                }
+                for initStr in keys.initials where initStr.hasPrefix(qc) {
+                    consider(82)
+                }
+            }
+            if prepared.isChoseongOnly && !prepared.choseong.isEmpty {
+                for cho in keys.hangulChoseongs where cho.hasPrefix(prepared.choseong) {
+                    consider(92)
+                }
+            }
+            if let best {
+                scored.append(PGFlowMatch(
+                    flow: flow,
+                    argument: "",
+                    matchedQuickKey: nil,
+                    score: best
+                ))
+            }
+        }
+
+        scored.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.flow.name.localizedCaseInsensitiveCompare(rhs.flow.name) == .orderedAscending
+        }
+
+        return Array(scored.prefix(limit))
     }
 
     // MARK: Directory Hot-Reload (`DispatchSourceFileSystemObject`)

@@ -239,6 +239,26 @@ final class AppController {
         log("spotlight whole-Mac metadata search: \(enabled ? "on" : "off")")
     }
 
+    func setMenuBarSearchEnabled(_ enabled: Bool) {
+        AppSettings.save(menuBarSearchEnabled: enabled)
+        model.settings.menuBarSearchEnabled = enabled
+        launcher.setMenuBarSearchEnabled(enabled)
+        log("active-app menu bar search: \(enabled ? "on" : "off")")
+    }
+
+    func quickKeyConflictMessage(
+        for alias: String,
+        excludingWorkflowID: String? = nil,
+        excludingShortcutName: String? = nil
+    ) -> String? {
+        launcher.pluginStore.quickKeyConflict(
+            for: alias,
+            excludingWorkflowID: excludingWorkflowID,
+            shortcutQuickKeys: launcher.shortcutsCatalog.quickKeys,
+            excludingShortcutName: excludingShortcutName
+        )
+    }
+
     /// "Index only at set hours": on or off, and the hours (kept while it's off).
     func setIndexHours(on: Bool, hours: IndexHours) {
         AppSettings.save(indexHoursOn: on, hours: hours)

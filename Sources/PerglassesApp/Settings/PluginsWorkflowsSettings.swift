@@ -127,6 +127,7 @@ struct PluginsWorkflowsSettings: View {
     @State private var draftHotkey: String?
     @State private var draftStatus: String?
     @State private var showingImportRecipe = false
+    @State private var quickKeyTarget: QuickKeyEditTarget?
 
     private var voice: VoiceInputService { state.app.launcher.voiceInput }
 
@@ -294,6 +295,36 @@ struct PluginsWorkflowsSettings: View {
                 }
             }
 
+            Section {
+                if state.shortcuts.isEmpty {
+                    Text("No macOS Shortcuts found yet. Click Refresh to scan installed Apple Shortcuts.")
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(state.shortcuts.prefix(24)) { shortcut in
+                        shortcutRow(shortcut)
+                    }
+                }
+
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button {
+                        state.app.launcher.shortcutsCatalog.refreshInBackground(force: true)
+                        state.shortcuts = state.app.launcher.shortcutsCatalog.allShortcuts
+                    } label: {
+                        Label("Refresh Shortcuts", systemImage: "arrow.clockwise")
+                    }
+                    .controlSize(.small)
+
+                    Spacer(minLength: 0)
+                }
+            } header: {
+                Text("Apple Shortcuts")
+            } footer: {
+                Text("Assign a 2–4 letter Quick Key (e.g. nr, sm) to rank any Shortcut #1 in Quick Search.")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Sync Folder") {
                 LabeledContent("Workflows folder") {
                     HStack(spacing: PerglassesTokens.previewActionsSpacing) {
@@ -356,6 +387,11 @@ struct PluginsWorkflowsSettings: View {
                 }
             )
         }
+        .sheet(item: $quickKeyTarget) { target in
+            QuickKeyEditorSheet(target: target) { newAlias in
+                saveQuickKey(newAlias, for: target)
+            }
+        }
     }
 
     @ViewBuilder
@@ -383,6 +419,9 @@ struct PluginsWorkflowsSettings: View {
             Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
 
             HStack(spacing: PerglassesTokens.settingsWorkflowActionSpacing) {
+                if let qk = flow.trigger.normalizedQuickKey {
+                    SettingsShortcutPill(text: qk)
+                }
                 if let hk = flow.trigger.hotkey, let combo = KeyCombo(hk) {
                     SettingsShortcutPill(text: combo.display)
                 }
@@ -400,6 +439,15 @@ struct PluginsWorkflowsSettings: View {
                 .accessibilityLabel("Enable \(flow.name)")
 
                 Menu {
+                    Button {
+                        quickKeyTarget = .workflow(
+                            id: flow.id,
+                            name: flow.name,
+                            currentAlias: flow.trigger.normalizedQuickKey ?? ""
+                        )
+                    } label: {
+                        Label("Set Quick Key…", systemImage: "key")
+                    }
                     Button {
                         if let url = state.app.launcher.pluginStore.fileURL(forID: flow.id) {
                             NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -494,10 +542,83 @@ struct PluginsWorkflowsSettings: View {
         )
     }
 
+    @ViewBuilder
+    private func shortcutRow(_ shortcut: ShortcutItem) -> some View {
+        HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+            SettingsIconBadge(
+                symbol: "square.2.layers.3d.top.filled",
+                tint: .pink,
+                style: .row
+            )
+
+            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                Text(shortcut.name)
+                    .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                    .lineLimit(1)
+                Text(shortcut.quickKey.map { "Quick Key: \($0)" } ?? (shortcut.folder ?? "Apple Shortcut"))
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+
+            HStack(spacing: PerglassesTokens.settingsWorkflowActionSpacing) {
+                if let qk = shortcut.quickKey {
+                    SettingsShortcutPill(text: qk)
+                }
+                Button(shortcut.quickKey == nil ? "Set Quick Key…" : "Edit…") {
+                    quickKeyTarget = .shortcut(
+                        name: shortcut.name,
+                        currentAlias: shortcut.quickKey ?? ""
+                    )
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
+    }
+
+    private func saveQuickKey(_ rawAlias: String, for target: QuickKeyEditTarget) -> String? {
+        let trimmed = rawAlias.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            guard let normalized = QuickKeyNormalizer.normalize(trimmed) else {
+                return "Quick Key must be 2–4 letters or digits (e.g. em, nr, sm)."
+            }
+            switch target {
+            case let .workflow(id, _, _):
+                if let conflict = state.app.quickKeyConflictMessage(for: normalized, excludingWorkflowID: id) {
+                    return conflict
+                }
+            case let .shortcut(name, _):
+                if let conflict = state.app.quickKeyConflictMessage(for: normalized, excludingShortcutName: name) {
+                    return conflict
+                }
+            }
+        }
+
+        do {
+            switch target {
+            case let .workflow(id, _, _):
+                try state.app.launcher.pluginStore.setWorkflowAlias(id: id, alias: trimmed.isEmpty ? nil : trimmed)
+                state.workflows = state.app.launcher.pluginStore.workflows
+            case let .shortcut(name, _):
+                try state.app.launcher.shortcutsCatalog.setQuickKey(trimmed.isEmpty ? nil : trimmed, forShortcut: name)
+                state.shortcuts = state.app.launcher.shortcutsCatalog.allShortcuts
+            }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     private func workflowSubtitle(_ flow: PGFlowDocument, trusted: Bool) -> String {
         var parts: [String] = []
         let count = flow.steps.count
         parts.append("\(count) \(count == 1 ? "action" : "actions")")
+        if let qk = flow.trigger.normalizedQuickKey {
+            parts.append("Quick Key: \(qk)")
+        }
         if let kw = flow.trigger.keyword, !kw.isEmpty {
             parts.append("keyword: \(kw)")
         }
@@ -1012,6 +1133,118 @@ struct AIStorageSettings: View {
             } else {
                 StorageSettings(state: state)
             }
+        }
+    }
+}
+
+// MARK: - Quick Key Assignment Sheet
+
+private enum QuickKeyEditTarget: Identifiable {
+    case workflow(id: String, name: String, currentAlias: String)
+    case shortcut(name: String, currentAlias: String)
+
+    var id: String {
+        switch self {
+        case let .workflow(id, _, _): return "wf:\(id)"
+        case let .shortcut(name, _): return "sc:\(name)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case let .workflow(_, name, _): return name
+        case let .shortcut(name, _): return name
+        }
+    }
+
+    var kindLabel: String {
+        switch self {
+        case .workflow: return "Workflow"
+        case .shortcut: return "Apple Shortcut"
+        }
+    }
+
+    var currentAlias: String {
+        switch self {
+        case let .workflow(_, _, alias): return alias
+        case let .shortcut(_, alias): return alias
+        }
+    }
+}
+
+private struct QuickKeyEditorSheet: View {
+    let target: QuickKeyEditTarget
+    let onSave: (String) -> String?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var aliasInput: String
+    @State private var errorMessage: String?
+
+    init(target: QuickKeyEditTarget, onSave: @escaping (String) -> String?) {
+        self.target = target
+        self.onSave = onSave
+        _aliasInput = State(initialValue: target.currentAlias)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
+            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                Text("Quick Key for \(target.title)")
+                    .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+                Text("Type this 2–4 letter code in Quick Search (with optional trailing input) to rank this \(target.kindLabel.lowercased()) #1.")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+            }
+
+            Form {
+                TextField(
+                    "Quick Key",
+                    text: $aliasInput,
+                    prompt: Text(verbatim: "e.g. em, nr, sm")
+                )
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { submit() }
+            }
+            .formStyle(.grouped)
+
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.red)
+            }
+
+            HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                if !target.currentAlias.isEmpty {
+                    Button("Clear Quick Key", role: .destructive) {
+                        if let err = onSave("") {
+                            errorMessage = err
+                        } else {
+                            dismiss()
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") { submit() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(PerglassesTokens.launcherEditorPadding)
+        .frame(
+            minWidth: PerglassesTokens.quickKeyEditorMinWidth,
+            idealWidth: PerglassesTokens.quickKeyEditorIdealWidth,
+            minHeight: PerglassesTokens.quickKeyEditorMinHeight,
+            idealHeight: PerglassesTokens.quickKeyEditorIdealHeight
+        )
+    }
+
+    private func submit() {
+        if let err = onSave(aliasInput) {
+            errorMessage = err
+        } else {
+            dismiss()
         }
     }
 }

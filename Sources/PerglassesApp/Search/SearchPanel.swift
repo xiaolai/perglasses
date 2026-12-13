@@ -181,6 +181,9 @@ final class SearchPanelController {
         model = app.model
         engine = app.engine
         launcher = app.launcher
+        launcher.menuBarCatalog.onSnapshotUpdated = { [weak self] in
+            self?.refreshInstantMenuBarMatches()
+        }
     }
 
     static let windowMetrics = PanelWindowMetrics(
@@ -348,10 +351,12 @@ final class SearchPanelController {
     }
 
     func shortcutBadge(for entry: PanelEntry) -> String? {
-        guard mode == .clipboard else { return nil }
-        if case .allSnippets = entry { return "↩" }
-        guard let idx = allEntries.firstIndex(where: { $0.id == entry.id }), idx < 9 else { return nil }
-        return "⌘\(idx + 1)"
+        if mode == .clipboard {
+            if case .allSnippets = entry { return "↩" }
+            guard let idx = allEntries.firstIndex(where: { $0.id == entry.id }), idx < 9 else { return nil }
+            return "⌘\(idx + 1)"
+        }
+        return entry.menuShortcutBadge
     }
 
     func show() {
@@ -359,6 +364,8 @@ final class SearchPanelController {
         shownAt = started
         presentationID &+= 1
         launcher.autoPaste.captureFrontmostApplication()
+        launcher.menuBarCatalog.prepareForFrontmostApp(enabled: model.settings.menuBarSearchEnabled)
+        launcher.shortcutsCatalog.refreshInBackground()
         capturedContext = ContextPacket.captureLive(provenance: launcher.provenance)
         // Phase 0 invariant: NEVER call engine.prewarm() here — keep hotkey open <15 ms and idle RSS <80 MB!
         let window = self.window ?? makeWindow()
@@ -693,6 +700,32 @@ final class SearchPanelController {
             || lower == "snip" || lower.hasPrefix("snip ") || lower.hasPrefix("snip:")
             || lower.hasPrefix("d ")
             || PathNavigator.isPathQuery(raw)
+    }
+
+    private func refreshInstantMenuBarMatches() {
+        guard isVisible, mode == .unified, scope == nil, !isCode else { return }
+        let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty,
+              !Self.isDedicatedInstantPrefix(typed),
+              !Self.isExplicitSemanticQuery(typed),
+              !QueryFilterParser.parse(typed).hasMetadataFilters else {
+            return
+        }
+        let updated = launcher.evaluateInstant(query: typed, clipboardOnly: false)
+        guard updated != instantEntries else { return }
+        instantEntries = updated
+        if !navigated {
+            let ids = rowIDs
+            let keepExisting = selection != nil
+                && !(selection?.hasPrefix("web:") ?? false)
+                && ids.contains(where: { $0 == selection })
+            if !keepExisting {
+                selection = ids.first
+            }
+        }
+        if phase == .empty, !instantEntries.isEmpty {
+            phase = .instant
+        }
     }
 
     private func queryChanged() {
@@ -1331,6 +1364,20 @@ final class SearchPanelController {
                 NSWorkspace.shared.openApplication(at: item.url, configuration: NSWorkspace.OpenConfiguration())
             }
             hide()
+        case let .menuCommand(cmd):
+            launcher.menuBarCatalog.invoke(cmd, hidePanel: { [weak self] in self?.hide() }) { ok, msg in
+                log("menubar invoke (\(cmd.appName) · \(cmd.fullBreadcrumbDisplay)): \(ok ? "ok" : "failed") — \(msg)")
+            }
+        case let .shortcut(match):
+            launcher.frecency?.recordUse(of: match.item.id)
+            hide()
+            launcher.shortcutsCatalog.run(match) { result in
+                if result.succeeded {
+                    log("shortcut \"\(match.item.name)\": completed")
+                } else {
+                    log("shortcut \"\(match.item.name)\": failed — \(result.errorMessage ?? "unknown error")")
+                }
+            }
         case let .calculation(res):
             writeTextToPasteboard(res.formattedValue)
             flash("Copied \(res.formattedValue)")
@@ -1346,7 +1393,7 @@ final class SearchPanelController {
         case let .snippet(item):
             launcher.frecency?.recordUse(of: "snip:\(item.id)", query: frecencyQuery)
             pasteSnippet(item)
-        case let .recipe(recipe):
+        case let .recipe(recipe, arg, _):
             if !recipe.isApproved || recipe.computedTier() >= .t2DestructiveOrExternal {
                 presentRecipeConfirmation(recipe, context: capturedContext)
                 return
@@ -1357,7 +1404,12 @@ final class SearchPanelController {
             hide()
             Task {
                 do {
-                    let report = try await launcher.recipeExecutor.execute(recipe: recipe, context: ctx, token: token)
+                    let report = try await launcher.recipeExecutor.execute(
+                        recipe: recipe,
+                        context: ctx,
+                        token: token,
+                        queryArgument: arg
+                    )
                     log("recipe \(recipe.id): completed \(report.stepsExecuted) step(s)")
                 } catch {
                     log("recipe \(recipe.id): execution failed")

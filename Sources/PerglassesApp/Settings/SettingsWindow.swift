@@ -155,6 +155,8 @@ final class SettingsState {
     var liveFXRatesEnabled = true
     var doubleTapCommandEnabled = false
     var fxRateAttribution = "Offline reference rate"
+    var menuBarSearchEnabled = true
+    var shortcuts: [ShortcutItem] = []
     private(set) var clipboardCount = 0
     private(set) var clipboardBlobBytes: Int64 = 0
     private(set) var handoffStatus: SpotlightHandoff.Status = .available
@@ -198,6 +200,15 @@ final class SettingsState {
         liveFXRatesEnabled = app.model.settings.liveFXRatesEnabled
         doubleTapCommandEnabled = app.model.settings.doubleTapCommandEnabled
         fxRateAttribution = app.launcher.currencyRates.snapshot.attributionText
+        menuBarSearchEnabled = app.model.settings.menuBarSearchEnabled
+        shortcuts = app.launcher.shortcutsCatalog.allShortcuts
+        app.launcher.shortcutsCatalog.onUpdate = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.shortcuts = self.app.launcher.shortcutsCatalog.allShortcuts
+            }
+        }
+        app.launcher.shortcutsCatalog.refreshInBackground()
         let clipStats = app.launcher.clipboard?.stats() ?? (count: 0, blobBytes: 0)
         clipboardCount = clipStats.count
         clipboardBlobBytes = clipStats.blobBytes
@@ -911,6 +922,34 @@ private struct GeneralSettings: View {
                         }
                     )
                 )
+                SettingsToggleRow(
+                    title: "Search active app menu bar",
+                    subtitle: "Find and run enabled menu commands from the frontmost app with breadcrumbs and keyboard shortcuts.",
+                    isOn: Binding(
+                        get: { state.menuBarSearchEnabled },
+                        set: { on in
+                            state.menuBarSearchEnabled = on
+                            state.app.setMenuBarSearchEnabled(on)
+                        }
+                    )
+                )
+                if state.menuBarSearchEnabled {
+                    LabeledContent("Menu Bar Access") {
+                        HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                            let trusted = state.app.launcher.menuBarCatalog.isAccessibilityTrusted
+                            SettingsStatusIndicator(
+                                label: trusted ? "Granted" : "Accessibility Required",
+                                tint: trusted ? .green : .orange
+                            )
+                            if !trusted {
+                                Button("Open Settings…") {
+                                    state.app.control.openAccessibilitySettings()
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                }
             }
             Section("Converter") {
                 Picker("Default currency", selection: Binding(

@@ -144,10 +144,13 @@ final class ClipboardMonitor {
 /// Owns all Phase 0+1+2 launcher subsystems (AppCatalog, Frecency, Clipboard, Snippets/Actions/IPA/Web/Scripts, AutoPaste, WindowManager, Instant Bus).
 final class LauncherServices {
     let appCatalog: AppCatalog
+    let menuBarCatalog: MenuBarCatalog
+    private(set) var shortcutsCatalog: ShortcutsCatalog
     let currencyRates: CurrencyRateStore
     let frecency: FrecencyStore?
     private(set) var defaultCurrency: String
     private(set) var liveFXRatesEnabled: Bool
+    private(set) var menuBarSearchEnabled: Bool
     let clipboard: ClipboardStore?
     let clipboardMonitor: ClipboardMonitor?
     let provenance = ClipboardProvenanceTracker()
@@ -171,9 +174,15 @@ final class LauncherServices {
     init(settings: AppSettings) {
         let supportRoot = settings.indexDirectory.deletingLastPathComponent()
         appCatalog = AppCatalog()
+        menuBarCatalog = MenuBarCatalog()
+        shortcutsCatalog = ShortcutsCatalog(
+            cacheURL: supportRoot.appendingPathComponent("shortcuts-cache.json"),
+            quickKeysURL: settings.launcherSyncDirectory.appendingPathComponent("shortcuts-quickkeys.json")
+        )
         currencyRates = CurrencyRateStore(cacheURL: supportRoot.appendingPathComponent("fx-rates.json"))
         defaultCurrency = settings.defaultCurrency
         liveFXRatesEnabled = settings.liveFXRatesEnabled
+        menuBarSearchEnabled = settings.menuBarSearchEnabled
         frecency = try? FrecencyStore(directory: settings.indexDirectory)
         autoPaste = AutoPasteService(provenance: provenance)
         let clipDir = supportRoot.appendingPathComponent("clipboard.noindex", isDirectory: true)
@@ -219,6 +228,7 @@ final class LauncherServices {
     func start() {
         provenance.start()
         currencyRates.refreshIfNeeded(enabled: liveFXRatesEnabled)
+        shortcutsCatalog.refreshInBackground()
         if pluginStore.isPackEnabled(.clipboard) {
             clipboardMonitor?.start()
         }
@@ -254,7 +264,13 @@ final class LauncherServices {
         windowManager.updateSyncDirectory(url)
         recipeStore = RecipeStore(syncDirectory: url, trustStore: recipeTrustStore)
         let localTrustDir = recipeTrustStore.fileURL.deletingLastPathComponent()
+        let supportRoot = localTrustDir.deletingLastPathComponent()
         pluginStore = PluginPackStore(syncDirectory: url, localTrustDirectory: localTrustDir)
+        shortcutsCatalog = ShortcutsCatalog(
+            cacheURL: supportRoot.appendingPathComponent("shortcuts-cache.json"),
+            quickKeysURL: url.appendingPathComponent("shortcuts-quickkeys.json")
+        )
+        shortcutsCatalog.refreshInBackground()
         _ = pluginStore.migrateLegacyFilesIfNeeded(dataStore: dataStore, recipeStore: recipeStore)
         pluginStore.onHotReload = { [weak self] in
             Task { @MainActor [weak self] in self?.onPluginsHotReload?() }
@@ -288,6 +304,10 @@ final class LauncherServices {
         self.defaultCurrency = Converter.resolvedDefaultCurrency(defaultCurrency)
         self.liveFXRatesEnabled = liveFXRatesEnabled
         currencyRates.refreshIfNeeded(enabled: liveFXRatesEnabled)
+    }
+
+    func setMenuBarSearchEnabled(_ enabled: Bool) {
+        menuBarSearchEnabled = enabled
     }
 
     // MARK: - Synchronous <15 ms Instant Provider Bus
@@ -383,6 +403,25 @@ final class LauncherServices {
 
         var entries: [PanelEntry] = []
 
+        // 0. Exact 2–4 Letter Quick Key Promotion (#1 immediate top-rank for .pgflow workflows & Apple Shortcuts)
+        let flowMatches = pluginStore.matchWorkflowsDetailed(trimmed, limit: 6)
+        let shortcutMatches = shortcutsCatalog.match(trimmed, limit: 6)
+        var promotedFlowIDs: Set<String> = []
+        var promotedShortcutNames: Set<String> = []
+
+        for match in flowMatches where match.isExactQuickKeyMatch {
+            promotedFlowIDs.insert(match.flow.id)
+            entries.append(.recipe(
+                pluginStore.approvedRecipeIR(for: match.flow),
+                argument: match.argument,
+                quickKey: match.matchedQuickKey
+            ))
+        }
+        for match in shortcutMatches where match.isExactQuickKeyMatch {
+            promotedShortcutNames.insert(match.item.name)
+            entries.append(.shortcut(match))
+        }
+
         // 1. Calculator (pure Swift recursive-descent) & Inline Converter (units, FX, timezone, dates, Unix epoch)
         if let calc = Calculator.evaluate(trimmed) {
             entries.append(.calculation(calc))
@@ -431,6 +470,11 @@ final class LauncherServices {
             entries.append(.app(app, isRunning: running))
         }
 
+        // 4.5. Active-App Menu Bar Commands (snapshot captured off-main-thread on panel open via AX)
+        for cmd in menuBarCatalog.match(trimmed, enabled: menuBarSearchEnabled, limit: 6) {
+            entries.append(.menuCommand(cmd))
+        }
+
         // 5. Snippets (when starting with `;` or exact keyword match)
         if trimmed.hasPrefix(";") {
             let matchedSnippets = sortByFrecency(
@@ -444,17 +488,26 @@ final class LauncherServices {
         }
 
         // 5.5. Personal `.pgflow` Workflows + Promoted Reflex Recipes (0-token System-1 lane)
-        var seenFlowIDs: Set<String> = []
-        var matchedRecipes: [RecipeIR] = []
-        for flow in pluginStore.matchWorkflows(trimmed, limit: 6) {
-            seenFlowIDs.insert(flow.id)
-            matchedRecipes.append(pluginStore.approvedRecipeIR(for: flow))
+        var seenFlowIDs = promotedFlowIDs
+        var matchedRecipes: [(recipe: RecipeIR, argument: String, quickKey: String?)] = []
+        for match in flowMatches where !seenFlowIDs.contains(match.flow.id) {
+            seenFlowIDs.insert(match.flow.id)
+            matchedRecipes.append((
+                pluginStore.approvedRecipeIR(for: match.flow),
+                match.argument,
+                match.matchedQuickKey
+            ))
         }
         for recipe in recipeStore.match(trimmed, limit: 6) where !seenFlowIDs.contains(recipe.id) {
-            matchedRecipes.append(recipe)
+            matchedRecipes.append((recipe, "", nil))
         }
-        for recipe in sortByFrecency(matchedRecipes, query: trimmed, itemID: { "recipe:\($0.id)" }) {
-            entries.append(.recipe(recipe))
+        for item in sortByFrecency(matchedRecipes, query: trimmed, itemID: { "recipe:\($0.recipe.id)" }) {
+            entries.append(.recipe(item.recipe, argument: item.argument, quickKey: item.quickKey))
+        }
+
+        // 5.75. Apple Shortcuts (`/usr/bin/shortcuts list`, cached + background refreshed)
+        for match in shortcutMatches where !promotedShortcutNames.contains(match.item.name) {
+            entries.append(.shortcut(match))
         }
 
         // 6. Declarative Hotkey/Keyword Actions (`actions.json`)

@@ -7,10 +7,10 @@ Machine-checked single source of truth generated deterministically from [`contra
 
 - **Product / Version:** `Perglasses` `0.2.2` (`com.perglasses.app.macOS`)
 - **XPC Control Mach Service:** `com.perglasses.app.control`
-- **Capabilities Tracked:** `51` (`42` Shipped · `2` Partial · `7` Planned across `8` surfaces)
+- **Capabilities Tracked:** `51` (`44` Shipped · `2` Partial · `5` Planned across `8` surfaces)
 - **SwiftPM Targets:** `8` source + `4` test
 - **Bidirectional Surface Parity:** CLI `11/11` · MCP `7/7` · XPC ops `9/9` · Settings tabs `6/6`
-- **Surface Cells:** `109` Shipped · `2` Partial · `14` Missing · `283` N/A
+- **Surface Cells:** `113` Shipped · `2` Partial · `10` Missing · `283` N/A
 - **Legacy Guard:** `0` forbidden leaks · `1` allowlisted migration shim
 
 ## Domain 1 — Core Indexing & Hybrid Search
@@ -106,8 +106,8 @@ Machine-checked single source of truth generated deterministically from [`contra
 | `FEAT-SPOT-03` | `W1-G3` | G3: Inline Unit, Currency, Timezone, Date & Unix Epoch Converter | **Shipped** — `Converter.swift` (`ConversionResult`) (+5) | N/A | **Shipped** — `AppSettings.swift` (`defaultCurrency`) (+2) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-04` | `W1-G4` | G4: Zero-Prefix Inline Dictionary & Full ~35 System Settings Panes + Multilingual Sub-Keywords | **Shipped** — `NativeDictionary.swift` (`NativeDictionary`) (+6) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-05` | `W1-G5` | G5: Query-Scoped Frecency Learning & Frictionless ⌘Space Handoff | **Shipped** — `FrecencyStore.swift` (`query_affinity`) (+5) | N/A | **Shipped** — `HotkeySupport.swift` (`SpotlightHotkeyInspector`) (+4) | N/A | N/A | N/A | N/A | N/A |
-| `FEAT-SPOT-06` | `W2-G6` | G6: Active-App Menu Bar Search via AX Snapshotter | **Missing** [`SPOTLIGHT-G6`]: Planned Wave 2 P1 (G6): off-main-thread MenuBarCatalog (150ms budget, (pid, menuHash) LRU cache) surfacing frontmost-app menu items with breadcrumbs and shortcut badges. | N/A | **Missing** [`SPOTLIGHT-G6`]: Planned Wave 2 P1 (G6): opt-in Active-App Menu Bar Search toggle with Accessibility permission status in Settings. | N/A | N/A | N/A | N/A | N/A |
-| `FEAT-SPOT-07` | `W2-G7` | G7: Apple Shortcuts CLI Bridge (/usr/bin/shortcuts) & 2-Letter Quick Keys | **Missing** [`SPOTLIGHT-G7`]: Planned Wave 2 P1 (G7): async ShortcutsCatalog (/usr/bin/shortcuts list/run with zero shell interpolation) and 2-letter PGFlowTrigger.alias Quick Keys with inline arguments. | N/A | **Missing** [`SPOTLIGHT-G7`]: Planned Wave 2 P1 (G7): 2-letter Quick Key assignment UI for .pgflow workflows and Apple Shortcuts in PluginsWorkflowsSettings. | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-SPOT-06` | `W2-G6` | G6: Active-App Menu Bar Search via AX Snapshotter | **Shipped** — `MenuBarIndex.swift` (`MenuBarCommand`) (+6) | N/A | **Shipped** — `AppSettings.swift` (`menuBarSearchEnabled`) (+2) | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-SPOT-07` | `W2-G7` | G7: Apple Shortcuts CLI Bridge (/usr/bin/shortcuts) & 2-Letter Quick Keys | **Shipped** — `ShortcutsCatalog.swift` (`ShortcutsCatalog`) (+5) | N/A | **Shipped** — `PluginsWorkflowsSettings.swift` (`Apple Shortcuts`) (+2) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-08` | `W2-G8` | G8: Opt-In Personal Apple Data Providers (Contacts, Calendar 1-Click Join, Reminders) | **Missing** [`SPOTLIGHT-G8`]: Planned Wave 2 P1 (G8): opt-in CNContactStore and EKEventStore providers with rich Contact cards, 1-click Calendar Join Meeting action, and inline remind <task> creation. | N/A | **Missing** [`SPOTLIGHT-G8`]: Planned Wave 2 P1 (G8): independent opt-in toggles and TCC permission status pills for Contacts, Calendar, and Reminders (zero prompts until enabled). | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-09` | `W2-G9` | G9: Browser Bookmarks & Open Tabs Search (Safari, Chrome, Arc, Brave, Edge) | **Missing** [`SPOTLIGHT-G9`]: Planned Wave 2 P1 (G9): read-only BrowserProvider parsing Chromium Bookmarks JSON and Safari Bookmarks.plist plus active open-tab focus switching. | N/A | **Missing** [`SPOTLIGHT-G9`]: Planned Wave 2 P1 (G9): per-browser opt-in toggles and privacy notice in Settings. | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-10` | `W2-G10` | G10: Expanded System Commands (~25), CoreAudio Output Switcher & Live Window Switcher | **Missing** [`SPOTLIGHT-G10`]: Planned Wave 2 P1 (G10): ~25 system commands (destructive commands double-confirmed), CoreAudio output switcher (AudioDeviceService), IOPMAssertion Keep Awake, and live WindowSwitcherService. | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
@@ -120,10 +120,6 @@ Machine-checked single source of truth generated deterministically from [`contra
 | --- | --- | --- | --- | --- |
 | `FEAT-DIST-01` | Settings & Menu Bar | **Partial** | `DIST-SPARKLE-FEED` | Updates.swift is wired to Sparkle 2.10.0, waiting for live SUFeedURL and SUPublicEDKey deployment. |
 | `FEAT-DIST-02` | Packaging, CI & Quality | **Partial** | `DIST-BREW-WEB` | Homebrew Cask (0 brew style offenses), release renderer + tests, and static perglasses.com site/appcast are committed locally; waiting on Caesar approval for live perglasses.com DNS/hosting deploy and public GitHub release tag. |
-| `FEAT-SPOT-06` | Spotlight Panel | **Missing** | `SPOTLIGHT-G6` | Planned Wave 2 P1 (G6): off-main-thread MenuBarCatalog (150ms budget, (pid, menuHash) LRU cache) surfacing frontmost-app menu items with breadcrumbs and shortcut badges. |
-| `FEAT-SPOT-06` | Settings & Menu Bar | **Missing** | `SPOTLIGHT-G6` | Planned Wave 2 P1 (G6): opt-in Active-App Menu Bar Search toggle with Accessibility permission status in Settings. |
-| `FEAT-SPOT-07` | Spotlight Panel | **Missing** | `SPOTLIGHT-G7` | Planned Wave 2 P1 (G7): async ShortcutsCatalog (/usr/bin/shortcuts list/run with zero shell interpolation) and 2-letter PGFlowTrigger.alias Quick Keys with inline arguments. |
-| `FEAT-SPOT-07` | Settings & Menu Bar | **Missing** | `SPOTLIGHT-G7` | Planned Wave 2 P1 (G7): 2-letter Quick Key assignment UI for .pgflow workflows and Apple Shortcuts in PluginsWorkflowsSettings. |
 | `FEAT-SPOT-08` | Spotlight Panel | **Missing** | `SPOTLIGHT-G8` | Planned Wave 2 P1 (G8): opt-in CNContactStore and EKEventStore providers with rich Contact cards, 1-click Calendar Join Meeting action, and inline remind <task> creation. |
 | `FEAT-SPOT-08` | Settings & Menu Bar | **Missing** | `SPOTLIGHT-G8` | Planned Wave 2 P1 (G8): independent opt-in toggles and TCC permission status pills for Contacts, Calendar, and Reminders (zero prompts until enabled). |
 | `FEAT-SPOT-09` | Spotlight Panel | **Missing** | `SPOTLIGHT-G9` | Planned Wave 2 P1 (G9): read-only BrowserProvider parsing Chromium Bookmarks JSON and Safari Bookmarks.plist plus active open-tab focus switching. |

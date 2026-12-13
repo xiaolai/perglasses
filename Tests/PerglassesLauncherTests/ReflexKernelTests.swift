@@ -599,4 +599,100 @@ private struct MockContextResolver: ContextResolver {
             )
         }
     }
+
+    @Test("PGFlowTrigger.alias Quick Key JSON round-trip, #1 promotion, inline argument, and conflict detection (G7)")
+    func pgflowQuickKeyRoundTripAndPromotion() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("perglasses-pgflow-qk-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let syncDir = dir.appendingPathComponent("sync", isDirectory: true)
+        let trustDir = dir.appendingPathComponent("local-trust", isDirectory: true)
+
+        // 1. Backward-compatible JSON decode (without `alias` field)
+        let legacyJSON = """
+        {
+          "context": [],
+          "enabled": true,
+          "id": "legacy-flow",
+          "name": "Legacy Flow",
+          "schema": "pgflow/1",
+          "steps": [
+            { "pasteText": { "autoPaste": true, "template": "hello" } }
+          ],
+          "trigger": { "keyword": "leg" }
+        }
+        """
+        let decodedLegacy = try PGFlowDocument.decode(from: Data(legacyJSON.utf8))
+        #expect(decodedLegacy.trigger.alias == nil)
+        #expect(decodedLegacy.trigger.normalizedQuickKey == nil)
+
+        // 2. Round-trip encoding/decoding with `alias`
+        let emailFlow = PGFlowDocument(
+            id: "wf-em",
+            name: "Work Email",
+            enabled: true,
+            trigger: PGFlowTrigger(hotkey: "opt+cmd+9", keyword: "mail", alias: "em"),
+            steps: [.pasteText(template: "alex@studio.example", autoPaste: true)]
+        )
+        let encoded = try emailFlow.encodeCanonicalJSON()
+        let roundTripped = try PGFlowDocument.decode(from: encoded)
+        #expect(roundTripped.trigger.alias == "em")
+        #expect(roundTripped.trigger.normalizedQuickKey == "em")
+
+        // 3. Exact Quick Key match promotes to #1 and captures inline arguments
+        let store = PluginPackStore(syncDirectory: syncDir, localTrustDirectory: trustDir)
+        let competingFlow = PGFlowDocument(
+            id: "wf-em-name",
+            name: "Emoji Picker",
+            enabled: true,
+            trigger: PGFlowTrigger(keyword: "emoji"),
+            steps: [.pasteText(template: "✨", autoPaste: true)]
+        )
+        let summarizeFlow = PGFlowDocument(
+            id: "wf-sm",
+            name: "Quick Transform",
+            enabled: true,
+            trigger: PGFlowTrigger(alias: "sm"),
+            steps: [.transformText(mode: "uppercase", input: "{{query}}")]
+        )
+        try store.save(competingFlow, pinTrust: true)
+        try store.save(emailFlow, pinTrust: true)
+        try store.save(summarizeFlow, pinTrust: true)
+
+        let emMatches = store.matchWorkflowsDetailed("em")
+        #expect(emMatches.first?.flow.id == "wf-em")
+        #expect(emMatches.first?.matchedQuickKey == "em")
+        #expect(emMatches.first?.isExactQuickKeyMatch == true)
+        #expect(emMatches.first?.score == ShortcutsCatalog.exactQuickKeyScore)
+
+        let smWithArg = store.matchWorkflowsDetailed("sm hello world")
+        #expect(smWithArg.first?.flow.id == "wf-sm")
+        #expect(smWithArg.first?.matchedQuickKey == "sm")
+        #expect(smWithArg.first?.argument == "hello world")
+
+        // 4. Editing alias via setWorkflowAlias preserves local trust & detects cross-Shortcut conflicts
+        let updatedAlias = try store.setWorkflowAlias(id: "wf-em", alias: "CP")
+        #expect(updatedAlias == "cp")
+        let reloadedEmail = try #require(store.workflows.first(where: { $0.id == "wf-em" }))
+        #expect(reloadedEmail.trigger.normalizedQuickKey == "cp")
+        #expect(store.isTrusted(reloadedEmail) == true)
+
+        let wfConflict = store.quickKeyConflict(for: "cp", excludingWorkflowID: "wf-sm")
+        #expect(wfConflict?.contains("Work Email") == true)
+
+        let scConflict = store.quickKeyConflict(
+            for: "nr",
+            excludingWorkflowID: "wf-sm",
+            shortcutQuickKeys: ["New Reminder": "nr"]
+        )
+        #expect(scConflict?.contains("New Reminder") == true)
+
+        let selfExcluded = store.quickKeyConflict(
+            for: "cp",
+            excludingWorkflowID: "wf-em",
+            shortcutQuickKeys: ["New Reminder": "nr"]
+        )
+        #expect(selfExcluded == nil)
+    }
 }

@@ -207,21 +207,21 @@ enum DebugHooks {
                         id: "wf-copyright",
                         name: "Copyright Notice",
                         enabled: true,
-                        trigger: PGFlowTrigger(hotkey: "ctrl+opt+cmd+c", keyword: "copy"),
+                        trigger: PGFlowTrigger(hotkey: "ctrl+opt+cmd+c", keyword: "copy", alias: "cp"),
                         steps: [.pasteText(template: "© 2026 Perglasses", autoPaste: true)]
                     ),
                     PGFlowDocument(
                         id: "wf-email",
                         name: "Work Email",
                         enabled: true,
-                        trigger: PGFlowTrigger(hotkey: "opt+cmd+9", keyword: "mail"),
+                        trigger: PGFlowTrigger(hotkey: "opt+cmd+9", keyword: "mail", alias: "em"),
                         steps: [.pasteText(template: "alex@studio.example", autoPaste: true)]
                     ),
                     PGFlowDocument(
                         id: "wf-summarize",
                         name: "Summarize Selection",
                         enabled: true,
-                        trigger: PGFlowTrigger(hotkey: "opt+cmd+s", keyword: "sum"),
+                        trigger: PGFlowTrigger(hotkey: "opt+cmd+s", keyword: "sum", alias: "sm"),
                         context: [.readSelection],
                         steps: [.aiVerb(instruction: "Summarize concisely in 2 bullets", inputTemplate: "{{selection}}", outputTarget: "paste")]
                     ),
@@ -237,6 +237,58 @@ enum DebugHooks {
                     _ = try? app.launcher.pluginStore.save(flow, pinTrust: true)
                 }
                 app.reloadDynamicHotkeys()
+            }
+            if defaults.bool(forKey: "debugSeedMenuBar") {
+                let sampleMenuCommands: [MenuBarCommand] = [
+                    MenuBarCommand(
+                        title: "Export as PDF…",
+                        breadcrumb: ["File"],
+                        appName: "Preview",
+                        appBundleID: "com.apple.Preview",
+                        appPID: 4242,
+                        shortcutDisplay: "⇧⌘E",
+                        axIdentifier: "exportAsPDF:"
+                    ),
+                    MenuBarCommand(
+                        title: "Export…",
+                        breadcrumb: ["File"],
+                        appName: "Preview",
+                        appBundleID: "com.apple.Preview",
+                        appPID: 4242,
+                        shortcutDisplay: "⌥⌘E"
+                    ),
+                    MenuBarCommand(
+                        title: "Split Horizontally",
+                        breadcrumb: ["View", "Layout"],
+                        appName: "Preview",
+                        appBundleID: "com.apple.Preview",
+                        appPID: 4242,
+                        shortcutDisplay: "⌃⌘S"
+                    ),
+                    MenuBarCommand(
+                        title: "导出为 PDF…",
+                        breadcrumb: ["文件"],
+                        appName: "Preview",
+                        appBundleID: "com.apple.Preview",
+                        appPID: 4242,
+                        shortcutDisplay: "⇧⌘E"
+                    ),
+                ]
+                app.launcher.menuBarCatalog.seedDebugCommands(
+                    sampleMenuCommands,
+                    appName: "Preview",
+                    bundleID: "com.apple.Preview",
+                    pid: 4242
+                )
+            }
+            if defaults.bool(forKey: "debugSeedShortcuts") {
+                let sampleShortcuts: [ShortcutItem] = [
+                    ShortcutItem(name: "New Reminder", folder: "Productivity", quickKey: "nr"),
+                    ShortcutItem(name: "Remove Background", folder: "Images", quickKey: "rb"),
+                    ShortcutItem(name: "Start 25m Focus Timer", folder: "Focus", quickKey: "ft"),
+                    ShortcutItem(name: "Summarize Article", folder: "Reading"),
+                ]
+                app.launcher.shortcutsCatalog.replaceShortcuts(sampleShortcuts)
             }
         }
         #endif

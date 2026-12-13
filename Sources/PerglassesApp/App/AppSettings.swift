@@ -59,6 +59,9 @@ nonisolated struct AppSettings: Sendable {
     var liveFXRatesEnabled: Bool
     /// Opt-in secondary trigger: bare double-tap `⌘` (<320 ms, zero intervening keys/clicks) opens Quick Search. Default OFF.
     var doubleTapCommandEnabled: Bool
+    /// When true (the default), Quick Search snapshots the frontmost application's enabled menu bar commands via
+    /// Accessibility (silently skipped if Accessibility isn't granted).
+    var menuBarSearchEnabled: Bool
 
     static let defaultHotkey = "cmd+shift+space"
     static let defaultClipboardHotkey = "cmd+opt+v"
@@ -132,7 +135,8 @@ nonisolated struct AppSettings: Sendable {
                 || defaults.bool(forKey: "spotlightFallbackEnabled"),
             defaultCurrency: Converter.resolvedDefaultCurrency(defaults.string(forKey: "defaultCurrency")),
             liveFXRatesEnabled: defaults.object(forKey: "liveFXRatesEnabled") == nil || defaults.bool(forKey: "liveFXRatesEnabled"),
-            doubleTapCommandEnabled: defaults.bool(forKey: "doubleTapCommandEnabled"))
+            doubleTapCommandEnabled: defaults.bool(forKey: "doubleTapCommandEnabled"),
+            menuBarSearchEnabled: defaults.object(forKey: "menuBarSearchEnabled") == nil || defaults.bool(forKey: "menuBarSearchEnabled"))
     }
 
     /// A list of folders: a plist array, or paths joined with ":" (the form launch arguments use).
@@ -214,6 +218,10 @@ nonisolated struct AppSettings: Sendable {
 
     static func save(doubleTapCommandEnabled: Bool) {
         defaults.set(doubleTapCommandEnabled, forKey: "doubleTapCommandEnabled")
+    }
+
+    static func save(menuBarSearchEnabled: Bool) {
+        defaults.set(menuBarSearchEnabled, forKey: "menuBarSearchEnabled")
     }
 
     /// Expands "~" and resolves symlinks, so crawled paths match the paths FSEvents reports.
