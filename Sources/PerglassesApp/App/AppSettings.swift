@@ -53,6 +53,10 @@ nonisolated struct AppSettings: Sendable {
     /// When true (the default), Quick Search and Search Window also query macOS Spotlight metadata (`MDQuery`)
     /// for whole-Mac coverage outside chosen indexed folders (Downloads, Applications, external drives, Finder tags).
     var spotlightFallbackEnabled: Bool
+    /// Default target currency code for inline conversions (e.g. `"USD"`, `"CNY"`).
+    var defaultCurrency: String
+    /// When true, `CurrencyRateStore` lazily refreshes daily exchange rates in the background (at most once per 24h; zero keystroke network calls).
+    var liveFXRatesEnabled: Bool
 
     static let defaultHotkey = "cmd+shift+space"
     static let defaultClipboardHotkey = "cmd+opt+v"
@@ -123,7 +127,9 @@ nonisolated struct AppSettings: Sendable {
             clipboardHotkey: defaults.string(forKey: "clipboardHotkey") ?? defaultClipboardHotkey,
             clipboardPaused: defaults.bool(forKey: "clipboardPaused"),
             spotlightFallbackEnabled: defaults.object(forKey: "spotlightFallbackEnabled") == nil
-                || defaults.bool(forKey: "spotlightFallbackEnabled"))
+                || defaults.bool(forKey: "spotlightFallbackEnabled"),
+            defaultCurrency: Converter.resolvedDefaultCurrency(defaults.string(forKey: "defaultCurrency")),
+            liveFXRatesEnabled: defaults.object(forKey: "liveFXRatesEnabled") == nil || defaults.bool(forKey: "liveFXRatesEnabled"))
     }
 
     /// A list of folders: a plist array, or paths joined with ":" (the form launch arguments use).
@@ -193,6 +199,14 @@ nonisolated struct AppSettings: Sendable {
 
     static func save(spotlightFallbackEnabled: Bool) {
         defaults.set(spotlightFallbackEnabled, forKey: "spotlightFallbackEnabled")
+    }
+
+    static func save(defaultCurrency: String) {
+        defaults.set(Converter.resolvedDefaultCurrency(defaultCurrency), forKey: "defaultCurrency")
+    }
+
+    static func save(liveFXRatesEnabled: Bool) {
+        defaults.set(liveFXRatesEnabled, forKey: "liveFXRatesEnabled")
     }
 
     /// Expands "~" and resolves symlinks, so crawled paths match the paths FSEvents reports.

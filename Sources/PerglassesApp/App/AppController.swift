@@ -489,6 +489,25 @@ final class AppController {
         launcher.setClipboardPaused(paused)
     }
 
+    func setDefaultCurrency(_ code: String) {
+        let resolved = Converter.resolvedDefaultCurrency(code)
+        AppSettings.save(defaultCurrency: resolved)
+        model.settings.defaultCurrency = resolved
+        launcher.updateConverterSettings(
+            defaultCurrency: resolved,
+            liveFXRatesEnabled: model.settings.liveFXRatesEnabled
+        )
+    }
+
+    func setLiveFXRatesEnabled(_ enabled: Bool) {
+        AppSettings.save(liveFXRatesEnabled: enabled)
+        model.settings.liveFXRatesEnabled = enabled
+        launcher.updateConverterSettings(
+            defaultCurrency: model.settings.defaultCurrency,
+            liveFXRatesEnabled: enabled
+        )
+    }
+
     @discardableResult
     func setLauncherSyncDirectory(_ url: URL) -> String? {
         let resolved = AppSettings.folderURL(url.path)

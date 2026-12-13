@@ -153,7 +153,10 @@ final class ClipboardMonitor {
 /// Owns all Phase 0+1+2 launcher subsystems (AppCatalog, Frecency, Clipboard, Snippets/Actions/IPA/Web/Scripts, AutoPaste, WindowManager, Instant Bus).
 final class LauncherServices {
     let appCatalog: AppCatalog
+    let currencyRates: CurrencyRateStore
     let frecency: FrecencyStore?
+    private(set) var defaultCurrency: String
+    private(set) var liveFXRatesEnabled: Bool
     let clipboard: ClipboardStore?
     let clipboardMonitor: ClipboardMonitor?
     let provenance = ClipboardProvenanceTracker()
@@ -177,6 +180,9 @@ final class LauncherServices {
     init(settings: AppSettings) {
         let supportRoot = settings.indexDirectory.deletingLastPathComponent()
         appCatalog = AppCatalog()
+        currencyRates = CurrencyRateStore(cacheURL: supportRoot.appendingPathComponent("fx-rates.json"))
+        defaultCurrency = settings.defaultCurrency
+        liveFXRatesEnabled = settings.liveFXRatesEnabled
         frecency = try? FrecencyStore(directory: settings.indexDirectory)
         autoPaste = AutoPasteService(provenance: provenance)
         let clipDir = supportRoot.appendingPathComponent("clipboard.noindex", isDirectory: true)
@@ -221,6 +227,7 @@ final class LauncherServices {
 
     func start() {
         provenance.start()
+        currencyRates.refreshIfNeeded(enabled: liveFXRatesEnabled)
         if pluginStore.isPackEnabled(.clipboard) {
             clipboardMonitor?.start()
         }
@@ -284,6 +291,12 @@ final class LauncherServices {
 
     func setClipboardPaused(_ paused: Bool) {
         clipboard?.isPaused = paused
+    }
+
+    func updateConverterSettings(defaultCurrency: String, liveFXRatesEnabled: Bool) {
+        self.defaultCurrency = Converter.resolvedDefaultCurrency(defaultCurrency)
+        self.liveFXRatesEnabled = liveFXRatesEnabled
+        currencyRates.refreshIfNeeded(enabled: liveFXRatesEnabled)
     }
 
     // MARK: - Synchronous <15 ms Instant Provider Bus
@@ -353,9 +366,15 @@ final class LauncherServices {
 
         var entries: [PanelEntry] = []
 
-        // 1. Calculator (pure Swift recursive-descent)
+        // 1. Calculator (pure Swift recursive-descent) & Inline Converter (units, FX, timezone, dates, Unix epoch)
         if let calc = Calculator.evaluate(trimmed) {
             entries.append(.calculation(calc))
+        } else if let conv = Converter.evaluate(
+            trimmed,
+            defaultCurrency: defaultCurrency,
+            rateStore: currencyRates
+        ) {
+            entries.append(.conversion(conv))
         }
 
         // 2. Text Transforms (`b64 `, `b64d `, `url `, `urld `, `json `)

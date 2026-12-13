@@ -128,6 +128,7 @@ struct PanelAction: Identifiable, Equatable, Sendable {
 enum PanelEntry: Identifiable, Equatable {
     case app(AppItem, isRunning: Bool)
     case calculation(CalculationResult)
+    case conversion(ConversionResult)
     case allSnippets(count: Int)
     case clipboard(ClipboardItem)
     case snippet(SnippetItem)
@@ -147,6 +148,7 @@ enum PanelEntry: Identifiable, Equatable {
         switch self {
         case let .app(item, _): return "app:\(item.id)"
         case let .calculation(res): return "calc:\(res.expression)"
+        case let .conversion(res): return "conv:\(res.category.rawValue):\(res.inputExpression)"
         case .allSnippets: return "all-snippets"
         case let .clipboard(item): return "clip:\(item.id)"
         case let .snippet(item): return "snip:\(item.id)"
@@ -167,6 +169,7 @@ enum PanelEntry: Identifiable, Equatable {
     var groupTitle: String {
         switch self {
         case .calculation: "Calculator"
+        case .conversion: "Converter"
         case .app: "Applications"
         case .allSnippets: "Clipboard & Snippets"
         case .clipboard: "Clipboard History"
@@ -189,6 +192,7 @@ enum PanelEntry: Identifiable, Equatable {
         switch self {
         case let .app(item, _): item.name
         case let .calculation(res): res.formattedValue
+        case let .conversion(res): res.formattedValue
         case .allSnippets: "All Snippets"
         case let .clipboard(item): item.previewTitle
         case let .snippet(item): item.name
@@ -217,6 +221,7 @@ enum PanelEntry: Identifiable, Equatable {
             if item.isSystemSetting { return "System Settings" }
             return running ? "Application · Running" : "Application"
         case let .calculation(res): return res.expression
+        case let .conversion(res): return res.subtitle
         case let .allSnippets(count):
             return count == 1 ? "Browse 1 saved snippet ↩" : "Browse \(count) saved snippets ↩"
         case let .clipboard(item):
@@ -266,6 +271,7 @@ enum PanelEntry: Identifiable, Equatable {
         switch self {
         case let .app(item, _): item.isSystemSetting ? "gearshape.fill" : "app.fill"
         case .calculation: "equal.circle.fill"
+        case let .conversion(res): res.category.symbolName
         case .allSnippets: "text.badge.plus"
         case let .clipboard(item):
             switch item.kind {

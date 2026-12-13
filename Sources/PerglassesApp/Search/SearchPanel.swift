@@ -1072,7 +1072,11 @@ final class SearchPanelController {
             } else if modifiers == .option {
                 openQuickWebSearch(aiMode: true)
             } else if modifiers == .shift {
-                triggerSemanticSearch()
+                if case let .conversion(res) = selectedEntry {
+                    copyConversionRaw(res)
+                } else {
+                    triggerSemanticSearch()
+                }
             } else if modifiers == .command {
                 if selectedEntry?.fileURL != nil {
                     revealSelected()
@@ -1246,6 +1250,9 @@ final class SearchPanelController {
         case let .calculation(res):
             writeTextToPasteboard(res.formattedValue)
             flash("Copied \(res.formattedValue)")
+        case let .conversion(res):
+            writeTextToPasteboard(res.formattedValue)
+            flash("Copied \(res.formattedValue)")
         case .allSnippets:
             snippetsDrillDown = true
             query = ""
@@ -1413,6 +1420,9 @@ final class SearchPanelController {
         case let .calculation(res):
             writeTextToPasteboard(res.formattedValue)
             flash("Copied \(res.formattedValue)")
+        case let .conversion(res):
+            writeTextToPasteboard(res.formattedValue)
+            flash("Copied \(res.formattedValue)")
         case let .clipboard(item):
             restoreClipboardItem(item)
             flash("Copied to clipboard")
@@ -1481,6 +1491,11 @@ final class SearchPanelController {
                 self?.flash(msg)
             }
         }
+    }
+
+    func copyConversionRaw(_ res: ConversionResult) {
+        writeTextToPasteboard(res.rawValue)
+        flash("Copied \(res.rawValue)")
     }
 
     private func writeTextToPasteboard(_ text: String) {

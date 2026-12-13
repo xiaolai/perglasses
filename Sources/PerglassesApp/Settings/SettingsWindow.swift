@@ -150,6 +150,9 @@ final class SettingsState {
     var loginProblem: String?
     var checksForUpdates = false
     var clipboardPaused = false
+    var defaultCurrency = "USD"
+    var liveFXRatesEnabled = true
+    var fxRateAttribution = "Offline reference rate"
     private(set) var clipboardCount = 0
     private(set) var clipboardBlobBytes: Int64 = 0
     private(set) var handoffStatus: SpotlightHandoff.Status = .available
@@ -187,6 +190,9 @@ final class SettingsState {
         launchAtLogin = app.launchesAtLogin
         checksForUpdates = app.updates.automaticallyChecks
         clipboardPaused = app.model.settings.clipboardPaused
+        defaultCurrency = app.model.settings.defaultCurrency
+        liveFXRatesEnabled = app.model.settings.liveFXRatesEnabled
+        fxRateAttribution = app.launcher.currencyRates.snapshot.attributionText
         let clipStats = app.launcher.clipboard?.stats() ?? (count: 0, blobBytes: 0)
         clipboardCount = clipStats.count
         clipboardBlobBytes = clipStats.blobBytes
@@ -861,6 +867,33 @@ private struct GeneralSettings: View {
                         }
                     }
                 }
+            }
+            Section("Converter") {
+                Picker("Default currency", selection: Binding(
+                    get: { state.defaultCurrency },
+                    set: { code in
+                        state.defaultCurrency = code
+                        state.app.setDefaultCurrency(code)
+                    }
+                )) {
+                    ForEach(CurrencyRateStore.pickerCurrencies, id: \.self) { code in
+                        Text(code).tag(code)
+                    }
+                }
+                SettingsToggleRow(
+                    title: "Refresh daily exchange rates",
+                    subtitle: state.liveFXRatesEnabled
+                        ? "\(state.fxRateAttribution) · refreshes lazily once per 24 hours (zero keystroke network calls)."
+                        : "Offline reference rates only · zero network requests.",
+                    isOn: Binding(
+                        get: { state.liveFXRatesEnabled },
+                        set: { on in
+                            state.liveFXRatesEnabled = on
+                            state.app.setLiveFXRatesEnabled(on)
+                            state.fxRateAttribution = state.app.launcher.currencyRates.snapshot.attributionText
+                        }
+                    )
+                )
             }
             Section("Startup") {
                 SettingsToggleRow(

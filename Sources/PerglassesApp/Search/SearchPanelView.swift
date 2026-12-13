@@ -246,6 +246,8 @@ struct SearchPanelView: View {
                 : "↩ Launch   ⌘↩ Reveal   ⌘K Actions"
         case .calculation:
             return "↩ Copy Result   ⌘C Copy"
+        case .conversion:
+            return "↩ Copy Result   ⇧↩ Copy Raw   ⌘C Copy"
         case .allSnippets:
             return "↩ Browse Snippets   ⎋ Close"
         case .clipboard:
@@ -644,6 +646,63 @@ private struct EntryPreviewPane: View {
                 Button("Copy Result (↩)") { controller.openSelected() }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .conversion(conv):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.launcherConverterCategorySpacing) {
+                    Image(systemName: conv.category.symbolName)
+                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(conv.category.categoryLabel)
+                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Spacer(minLength: 0)
+                }
+                Text(conv.inputExpression)
+                    .font(.system(size: PerglassesTokens.fontBody, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Text(conv.formattedValue)
+                    .font(.system(size: PerglassesTokens.launcherConverterResultSize, weight: .bold).monospacedDigit())
+                    .minimumScaleFactor(PerglassesTokens.launcherConverterResultMinScale)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+                if !conv.details.isEmpty {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.launcherConverterDetailSpacing) {
+                        ForEach(Array(conv.details.enumerated()), id: \.offset) { _, detail in
+                            HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.launcherConverterDetailSpacing) {
+                                Text(detail.label)
+                                    .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: PerglassesTokens.launcherConverterDetailLabelWidth, alignment: .leading)
+                                    .lineLimit(1)
+                                Text(detail.value)
+                                    .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                    .textSelection(.enabled)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button("Copy Result (↩)") { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    if conv.rawValue != conv.formattedValue {
+                        Button("Copy Raw (⇧↩)") { controller.copyConversionRaw(conv) }
+                            .controlSize(.small)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .clipboard(item):

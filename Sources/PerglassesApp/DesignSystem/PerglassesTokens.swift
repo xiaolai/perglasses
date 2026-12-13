@@ -535,6 +535,11 @@ nonisolated enum PerglassesTokens {
     static let launcherPreviewIconSize: CGFloat = 64
     static let launcherGlyphPreviewSize: CGFloat = 72
     static let launcherCalcResultSize: CGFloat = 38
+    static let launcherConverterResultSize: CGFloat = 30
+    static let launcherConverterResultMinScale: CGFloat = 0.65
+    static let launcherConverterDetailSpacing: CGFloat = 6
+    static let launcherConverterCategorySpacing: CGFloat = 6
+    static let launcherConverterDetailLabelWidth: CGFloat = 104
     static let launcherBadgeHorizontalPadding: CGFloat = 7
     static let launcherBadgeVerticalPadding: CGFloat = 3
     static let launcherBadgeCornerRadius: CGFloat = 6

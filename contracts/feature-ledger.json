@@ -1814,20 +1814,33 @@
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
-      "tests": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/ConverterTests.swift", "symbol": "unitConversionsCoverPhysicalDigitalAndMultilingualAliases" },
+        { "file": "Tests/PerglassesLauncherTests/ConverterTests.swift", "symbol": "currencyConversionsOfflineFallbackLiveCacheAndArithmeticCooperation" },
+        { "file": "Tests/PerglassesLauncherTests/ConverterTests.swift", "symbol": "timezoneWorldClockAndDSTTransitions" },
+        { "file": "Tests/PerglassesLauncherTests/ConverterTests.swift", "symbol": "dateMathAndUnixEpochConversions" },
+        { "file": "Tests/PerglassesLauncherTests/ConverterTests.swift", "symbol": "zeroFalsePositivesAndSubMillisecondLatency" }
+      ],
       "surfaces": {
         "spotlight_panel": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 1 P0 (G3): pure-Swift Converter.swift instant-answer hero card for Measurement units, 35+ offline/24h-cached currencies, city timezones, date math, and Unix epoch.",
-          "tracking_task": "SPOTLIGHT-G3"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/Converter.swift", "symbol": "ConversionResult" },
+            { "file": "Sources/PerglassesLauncher/Converter.swift", "symbol": "CurrencyRateStore" },
+            { "file": "Sources/PerglassesLauncher/Converter.swift", "symbol": "enum Converter" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case conversion" },
+            { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "Converter.evaluate" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "case let .conversion(conv):" }
+          ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Instant unit, currency, and timezone conversions belong to the Spotlight panel." },
         "settings_ui": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 1 P0 (G3): default local currency preference and optional daily FX refresh toggle in Settings.",
-          "tracking_task": "SPOTLIGHT-G3"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/App/AppSettings.swift", "symbol": "defaultCurrency" },
+            { "file": "Sources/PerglassesApp/App/AppSettings.swift", "symbol": "liveFXRatesEnabled" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "Refresh daily exchange rates" }
+          ]
         },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "Interactive Spotlight panel utility only." },
         "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control involvement." },

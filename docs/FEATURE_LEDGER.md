@@ -7,10 +7,10 @@ Machine-checked single source of truth generated deterministically from [`contra
 
 - **Product / Version:** `Perglasses` `0.2.2` (`com.perglasses.app.macOS`)
 - **XPC Control Mach Service:** `com.perglasses.app.control`
-- **Capabilities Tracked:** `51` (`38` Shipped · `2` Partial · `11` Planned across `8` surfaces)
+- **Capabilities Tracked:** `51` (`39` Shipped · `2` Partial · `10` Planned across `8` surfaces)
 - **SwiftPM Targets:** `8` source + `4` test
 - **Bidirectional Surface Parity:** CLI `11/11` · MCP `7/7` · XPC ops `9/9` · Settings tabs `6/6`
-- **Surface Cells:** `100` Shipped · `2` Partial · `23` Missing · `283` N/A
+- **Surface Cells:** `102` Shipped · `2` Partial · `21` Missing · `283` N/A
 - **Legacy Guard:** `0` forbidden leaks · `1` allowlisted migration shim
 
 ## Domain 1 — Core Indexing & Hybrid Search
@@ -103,7 +103,7 @@ Machine-checked single source of truth generated deterministically from [`contra
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `FEAT-SPOT-01` | `W1-G1` | G1: Global Multilingual Engine (Normalizer, Multi-Locale AppCatalog, v5→v6 CJK Bigram FTS5 & 33-Language Auto Vision OCR) | **Shipped** — `MultilingualSearchNormalizer.swift` (`MultilingualSearchNormalizer`) (+6) | **Shipped** — `Searcher.swift` (`MultilingualSearchNormalizer`) (+2) | N/A | **Shipped** — `IndexStore.swift` (`schemaVersion: Int64 = 6`) (+5) | N/A | **Shipped** — `MCPServer.swift` (`Searcher`) (+1) | **Shipped** — `SearchService.swift` (`Searcher`) (+1) | N/A |
 | `FEAT-SPOT-02` | `W1-G2` | G2: Whole-Mac MDQuery Bridge & Structured Metadata Filters (kind:, modified:, tag:, size:) | **Missing** [`SPOTLIGHT-G2`]: Planned Wave 1 P0 (G2): async Lane 2B MDQuery whole-Mac fallback and structured QueryFilterParser operators merged and deduplicated behind richer local FTS5/vector hits. | **Missing** [`SPOTLIGHT-G2`]: Planned Wave 1 P0 (G2): hard SQL structured metadata filters and optional whole-Mac MDQuery fallback in the main search window. | **Missing** [`SPOTLIGHT-G2`]: Planned Wave 1 P0 (G2): opt-in Whole-Mac Spotlight MDQuery fallback toggle in Indexing Settings. | **Missing** [`SPOTLIGHT-G2`]: Planned Wave 1 P0 (G2): QueryFilterParser hard filters (kind:, ext:, in:, modified:, date:, size:, tag:) in Searcher and SearchService. | N/A | N/A | N/A | N/A |
-| `FEAT-SPOT-03` | `W1-G3` | G3: Inline Unit, Currency, Timezone, Date & Unix Epoch Converter | **Missing** [`SPOTLIGHT-G3`]: Planned Wave 1 P0 (G3): pure-Swift Converter.swift instant-answer hero card for Measurement units, 35+ offline/24h-cached currencies, city timezones, date math, and Unix epoch. | N/A | **Missing** [`SPOTLIGHT-G3`]: Planned Wave 1 P0 (G3): default local currency preference and optional daily FX refresh toggle in Settings. | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-SPOT-03` | `W1-G3` | G3: Inline Unit, Currency, Timezone, Date & Unix Epoch Converter | **Shipped** — `Converter.swift` (`ConversionResult`) (+5) | N/A | **Shipped** — `AppSettings.swift` (`defaultCurrency`) (+2) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-04` | `W1-G4` | G4: Zero-Prefix Inline Dictionary & Full ~35 System Settings Panes + Multilingual Sub-Keywords | **Missing** [`SPOTLIGHT-G4`]: Planned Wave 1 P0 (G4): zero-prefix NativeDictionary lookup with dict:// preview action plus all ~35 macOS 26/27 System Settings deep URLs and multilingual sub-setting keywords. | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-05` | `W1-G5` | G5: Query-Scoped Frecency Learning & Frictionless ⌘Space Handoff | **Missing** [`SPOTLIGHT-G5`]: Planned Wave 1 P0 (G5): query_affinity (query_prefix -> item_id) learning in FrecencyStore and optional Double-Tap ⌘ fallback trigger. | N/A | **Missing** [`SPOTLIGHT-G5`]: Planned Wave 1 P0 (G5): Keyboard Shortcuts deep-link with 0.5s CopySymbolicHotKeys live auto-claim polling and Double-Tap ⌘ toggle. | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-06` | `W2-G6` | G6: Active-App Menu Bar Search via AX Snapshotter | **Missing** [`SPOTLIGHT-G6`]: Planned Wave 2 P1 (G6): off-main-thread MenuBarCatalog (150ms budget, (pid, menuHash) LRU cache) surfacing frontmost-app menu items with breadcrumbs and shortcut badges. | N/A | **Missing** [`SPOTLIGHT-G6`]: Planned Wave 2 P1 (G6): opt-in Active-App Menu Bar Search toggle with Accessibility permission status in Settings. | N/A | N/A | N/A | N/A | N/A |
@@ -124,8 +124,6 @@ Machine-checked single source of truth generated deterministically from [`contra
 | `FEAT-SPOT-02` | Main Window | **Missing** | `SPOTLIGHT-G2` | Planned Wave 1 P0 (G2): hard SQL structured metadata filters and optional whole-Mac MDQuery fallback in the main search window. |
 | `FEAT-SPOT-02` | Settings & Menu Bar | **Missing** | `SPOTLIGHT-G2` | Planned Wave 1 P0 (G2): opt-in Whole-Mac Spotlight MDQuery fallback toggle in Indexing Settings. |
 | `FEAT-SPOT-02` | CLI (`perglasses`) | **Missing** | `SPOTLIGHT-G2` | Planned Wave 1 P0 (G2): QueryFilterParser hard filters (kind:, ext:, in:, modified:, date:, size:, tag:) in Searcher and SearchService. |
-| `FEAT-SPOT-03` | Spotlight Panel | **Missing** | `SPOTLIGHT-G3` | Planned Wave 1 P0 (G3): pure-Swift Converter.swift instant-answer hero card for Measurement units, 35+ offline/24h-cached currencies, city timezones, date math, and Unix epoch. |
-| `FEAT-SPOT-03` | Settings & Menu Bar | **Missing** | `SPOTLIGHT-G3` | Planned Wave 1 P0 (G3): default local currency preference and optional daily FX refresh toggle in Settings. |
 | `FEAT-SPOT-04` | Spotlight Panel | **Missing** | `SPOTLIGHT-G4` | Planned Wave 1 P0 (G4): zero-prefix NativeDictionary lookup with dict:// preview action plus all ~35 macOS 26/27 System Settings deep URLs and multilingual sub-setting keywords. |
 | `FEAT-SPOT-05` | Spotlight Panel | **Missing** | `SPOTLIGHT-G5` | Planned Wave 1 P0 (G5): query_affinity (query_prefix -> item_id) learning in FrecencyStore and optional Double-Tap ⌘ fallback trigger. |
 | `FEAT-SPOT-05` | Settings & Menu Bar | **Missing** | `SPOTLIGHT-G5` | Planned Wave 1 P0 (G5): Keyboard Shortcuts deep-link with 0.5s CopySymbolicHotKeys live auto-claim polling and Double-Tap ⌘ toggle. |
