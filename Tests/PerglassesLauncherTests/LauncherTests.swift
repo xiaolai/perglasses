@@ -475,4 +475,21 @@ import PerglassesCore
         )
         #expect(!statusMenuSrc.contains(#"ActionMenuItem("Quit Perglasses", key: "q")"#))
     }
+
+    @Test func quickSearchPanelFirstShowFocusInvariants() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let panelSrc = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PerglassesApp/Search/SearchPanel.swift"),
+            encoding: .utf8
+        )
+        #expect(panelSrc.contains("override var canBecomeKey: Bool { true }"))
+        #expect(panelSrc.contains("becomesKeyOnlyIfNeeded = false"))
+        #expect(panelSrc.contains("backing: .buffered, defer: false"))
+        #expect(panelSrc.contains("func focusSearchField("))
+        #expect(panelSrc.contains("hosting.layoutSubtreeIfNeeded()"))
+        #expect(panelSrc.contains("live.focusSearchField(self.field)"))
+    }
 }

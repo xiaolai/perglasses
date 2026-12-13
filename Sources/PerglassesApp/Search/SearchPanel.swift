@@ -138,7 +138,12 @@ final class SearchPanelController {
     @ObservationIgnored private let engine: Engine
     @ObservationIgnored private unowned let app: AppController
     @ObservationIgnored private var window: SearchPanelWindow?
-    @ObservationIgnored weak var field: NSTextField?
+    @ObservationIgnored weak var field: NSTextField? {
+        didSet {
+            guard isVisible, let field, let window, !window.isEditingSearchField(field) else { return }
+            _ = window.focusSearchField(field)
+        }
+    }
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var resultsGeneration = 0
     @ObservationIgnored private var finalGeneration = -1
@@ -303,6 +308,8 @@ final class SearchPanelController {
         fading = false
         window.ignoresMouseEvents = false
         window.canHide = true
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
         if !window.isVisible { window.alphaValue = 0 }
         window.orderFrontRegardless()
         window.makeKey()
@@ -318,17 +325,19 @@ final class SearchPanelController {
                 MainActor.assumeIsolated { window.invalidateShadow() }
             }
         }
-        if let field {
-            window.makeFirstResponder(field)
-            field.currentEditor()?.selectAll(nil)
-        }
+        _ = window.focusSearchField(field)
         installKeyMonitor()
         if activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                              reason: "Search panel open")
         }
         let shown = Date()
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            if let self, self.isVisible, let live = self.window, !live.isEditingSearchField(self.field) {
+                live.orderFrontRegardless()
+                live.makeKey()
+                _ = live.focusSearchField(self.field)
+            }
             log("panel: shown in \(ms(since: started, until: shown)), drawn by \(ms(since: started))")
         }
     }
@@ -1367,6 +1376,8 @@ final class SearchPanelController {
         let hosting = NSHostingView(rootView: SearchPanelView(controller: self))
         hosting.sizingOptions = []
         window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
         self.window = window
         return window
     }
@@ -1416,8 +1427,9 @@ final class SearchPanelWindow: NSPanel, QLPreviewPanelDataSource {
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: SearchPanelController.width,
                                        height: SearchPanelController.fieldHeight),
-                   styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: true)
+                   styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
+        becomesKeyOnlyIfNeeded = false
         level = .floating
         hidesOnDeactivate = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
@@ -1430,6 +1442,44 @@ final class SearchPanelWindow: NSPanel, QLPreviewPanelDataSource {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// Returns true if the panel is already key and the search field's field editor is first responder.
+    func isEditingSearchField(_ preferredField: NSTextField?) -> Bool {
+        guard isKeyWindow, let target = preferredField ?? Self.findEditableTextField(in: contentView) else {
+            return false
+        }
+        if let editor = target.currentEditor(), firstResponder === editor {
+            return true
+        }
+        return firstResponder === target
+    }
+
+    /// Forces initial SwiftUI layout if needed and makes the search field first responder without activating NSApp.
+    @discardableResult
+    func focusSearchField(_ preferredField: NSTextField? = nil) -> Bool {
+        contentView?.layoutSubtreeIfNeeded()
+        layoutIfNeeded()
+        guard let target = preferredField ?? Self.findEditableTextField(in: contentView) else {
+            return false
+        }
+        makeKey()
+        let ok = makeFirstResponder(target)
+        target.currentEditor()?.selectAll(nil)
+        return ok
+    }
+
+    private static func findEditableTextField(in root: NSView?) -> NSTextField? {
+        guard let root else { return nil }
+        if let field = root as? NSTextField, field.isEditable, !field.isHidden {
+            return field
+        }
+        for child in root.subviews {
+            if let found = findEditableTextField(in: child) {
+                return found
+            }
+        }
+        return nil
+    }
 
     nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
 
