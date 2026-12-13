@@ -69,25 +69,30 @@ struct LocalizationCompletenessTests {
         #expect(emptyCount == 0, "Expected 0 empty translations across 9 locales")
         #expect(specifierMismatches.isEmpty, "Format specifier mismatches: \(specifierMismatches.prefix(5))")
 
-        // Verify every L10n.tr / L10n.fmt literal in Sources/PerglassesApp exists in the catalog
-        let appDir = root.appendingPathComponent("Sources/PerglassesApp")
-        let regex = try NSRegularExpression(pattern: #"L10n\.(?:tr|fmt)\(\s*"((?:[^"\\]|\\.)*)""#)
+        // Verify every L10n.tr / L10n.fmt / LauncherL10n.tr / LauncherL10n.fmt literal in PerglassesApp & PerglassesLauncher exists in the catalog
+        let scanDirs = [
+            root.appendingPathComponent("Sources/PerglassesApp"),
+            root.appendingPathComponent("Sources/PerglassesLauncher"),
+        ]
+        let regex = try NSRegularExpression(pattern: #"(?:L10n|LauncherL10n)\.(?:tr|fmt)\(\s*"((?:[^"\\]|\\.)*)""#)
         var missingCodeKeys: [String] = []
 
-        if let enumerator = FileManager.default.enumerator(at: appDir, includingPropertiesForKeys: nil) {
-            for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
-                let source = try String(contentsOf: fileURL, encoding: .utf8)
-                let nsRange = NSRange(source.startIndex..<source.endIndex, in: source)
-                for match in regex.matches(in: source, range: nsRange) {
-                    guard let keyRange = Range(match.range(at: 1), in: source) else { continue }
-                    let raw = String(source[keyRange])
-                    let decoded = raw
-                        .replacingOccurrences(of: "\\\"", with: "\"")
-                        .replacingOccurrences(of: "\\n", with: "\n")
-                        .replacingOccurrences(of: "\\t", with: "\t")
-                        .replacingOccurrences(of: "\\\\", with: "\\")
-                    if catalog.strings[decoded] == nil {
-                        missingCodeKeys.append(decoded)
+        for dir in scanDirs {
+            if let enumerator = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil) {
+                for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+                    let source = try String(contentsOf: fileURL, encoding: .utf8)
+                    let nsRange = NSRange(source.startIndex..<source.endIndex, in: source)
+                    for match in regex.matches(in: source, range: nsRange) {
+                        guard let keyRange = Range(match.range(at: 1), in: source) else { continue }
+                        let raw = String(source[keyRange])
+                        let decoded = raw
+                            .replacingOccurrences(of: "\\\"", with: "\"")
+                            .replacingOccurrences(of: "\\n", with: "\n")
+                            .replacingOccurrences(of: "\\t", with: "\t")
+                            .replacingOccurrences(of: "\\\\", with: "\\")
+                        if catalog.strings[decoded] == nil {
+                            missingCodeKeys.append(decoded)
+                        }
                     }
                 }
             }

@@ -1009,9 +1009,12 @@ public final class RecipeExecutor: @unchecked Sendable {
     }
 
     private static func isoDateString() -> String {
-        let fmt = DateFormatter()
-        fmt.calendar = Calendar(identifier: .gregorian)
-        fmt.dateFormat = "yyyy-MM-dd"
-        return fmt.string(from: Date())
+        CachedFormatters.formatDate(
+            Date(),
+            format: "yyyy-MM-dd",
+            locale: Locale(identifier: "en_US_POSIX"),
+            timeZone: .current,
+            gregorian: true
+        )
     }
 }

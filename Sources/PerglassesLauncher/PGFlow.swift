@@ -544,35 +544,21 @@ public final class PluginPackStore: @unchecked Sendable {
                 }
             }
 
-            // 4. Multilingual name / transliteration match via G1 MultilingualSearchNormalizer.
+            // 4. Multilingual name / transliteration match via shared MultilingualSearchNormalizer.score.
             let keys = MultilingualSearchNormalizer.combinedSearchKeys(primaryName: flow.name)
-            let q = prepared.folded
-            let qc = prepared.compact
-            var best: Double?
-            func consider(_ value: Double) {
-                if best == nil || value > best! { best = value }
-            }
-            for folded in keys.foldedNames {
-                if folded == q { consider(120) }
-                else if folded.hasPrefix(q) { consider(100) }
-                else if folded.contains(" " + q) { consider(86) }
-                else if q.count >= 2 && folded.contains(q) { consider(76) }
-            }
-            if prepared.isASCIIAlphaNumeric && qc.count >= 2 {
-                for latin in keys.latinCompact {
-                    if latin == qc { consider(102) }
-                    else if latin.hasPrefix(qc) { consider(88) }
-                }
-                for initStr in keys.initials where initStr.hasPrefix(qc) {
-                    consider(82)
-                }
-            }
-            if prepared.isChoseongOnly && !prepared.choseong.isEmpty {
-                for cho in keys.hangulChoseongs where cho.hasPrefix(prepared.choseong) {
-                    consider(92)
-                }
-            }
-            if let best {
+            if let best = MultilingualSearchNormalizer.score(
+                query: prepared,
+                keys: keys,
+                options: .init(
+                    includePrimaryBonus: false,
+                    minFoldedContainsLength: 2,
+                    minCompactContainsLength: nil,
+                    minASCIIPrefixLength: 2,
+                    minLatinContainsLength: nil,
+                    minInitialsLength: 2,
+                    allowChoseongContains: false
+                )
+            ) {
                 scored.append(PGFlowMatch(
                     flow: flow,
                     argument: "",

@@ -1494,21 +1494,25 @@ private struct FolderStatusRow: View {
     /// One line per reason: what the crawl never queued from this folder, then what was skipped once read.
     private var reasons: [String] {
         let crawl: [String: String] = [
-            "other type": "of types Perglasses doesn't read",
-            "app or bundle": "inside apps or bundles",
-            "Photos library": "in a Photos library (its photos aren't read yet)",
-            "link or special file": "links or special files",
-            "in the cloud, not downloaded": "only in the cloud, not downloaded",
-            "inside a code project": "inside code projects, where only screenshots count",
-            "dataset": "in folders that look like datasets",
-            "code or data file": "code or data files",
-            "excluded type": "of the file types you skip",
+            "other type": L10n.tr("of types Perglasses doesn't read"),
+            "app or bundle": L10n.tr("inside apps or bundles"),
+            "Photos library": L10n.tr("in a Photos library (its photos aren't read yet)"),
+            "link or special file": L10n.tr("links or special files"),
+            "in the cloud, not downloaded": L10n.tr("only in the cloud, not downloaded"),
+            "inside a code project": L10n.tr("inside code projects, where only screenshots count"),
+            "dataset": L10n.tr("in folders that look like datasets"),
+            "code or data file": L10n.tr("code or data files"),
+            "excluded type": L10n.tr("of the file types you skip"),
         ]
         let leftOut = summary.leftOut.sorted { $0.value > $1.value }.map { reason, count in
-            reason.hasPrefix("folders ") ? "\(count.formatted()) folders weren't opened (\(reason.dropFirst(8)))"
-                : "\(count.formatted()) \(crawl[reason] ?? reason)"
+            let countStr = LocaleFormatters.integer(count, locale: L10n.activeLocale)
+            return reason.hasPrefix("folders ")
+                ? L10n.fmt("%@ folders weren't opened (%@)", countStr, String(reason.dropFirst(8)))
+                : "\(countStr) \(crawl[reason] ?? reason)"
         }
-        let skipped = summary.skippedReasons.sorted { $0.value > $1.value }.map { "\($1.formatted()) skipped: \($0)" }
+        let skipped = summary.skippedReasons.sorted { $0.value > $1.value }.map { reason, count in
+            L10n.fmt("%@ skipped: %@", LocaleFormatters.integer(count, locale: L10n.activeLocale), reason)
+        }
         return leftOut + skipped
     }
 }

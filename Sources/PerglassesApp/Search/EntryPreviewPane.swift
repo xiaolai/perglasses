@@ -1,0 +1,1212 @@
+import AppKit
+import PerglassesCore
+import PerglassesLauncher
+import SwiftUI
+
+// MARK: - Unified Right-Hand Preview Pane
+
+struct EntryPreviewPane: View {
+    let entry: PanelEntry
+    let controller: SearchPanelController
+
+    var body: some View {
+        switch entry {
+        case let .file(row):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                PreviewPane(row: row, imageSize: PerglassesTokens.panelPreviewImageSize,
+                            open: { controller.openSelected() })
+                PreviewActions(row: row, open: { controller.openSelected() },
+                               reveal: { controller.revealSelected() }, controlSize: .small)
+            }
+        case let .app(item, isRunning):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if item.isSystemSetting {
+                        Image(systemName: item.symbolName ?? "gearshape.fill")
+                            .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                            .background(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                                    .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                            )
+                    } else {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                    }
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(item.name)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                        if item.isSystemSetting {
+                            Text(L10n.tr("System Settings"))
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(.secondary)
+                        } else if let bundleID = item.bundleID {
+                            Text(verbatim: bundleID)
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .ltrPinned()
+                        }
+                        if !item.isSystemSetting {
+                            Text(verbatim: tildePath(item.url.path))
+                                .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                                .ltrPinned()
+                        }
+                        if isRunning, !item.isSystemSetting {
+                            Text(L10n.tr("Running"))
+                                .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                                .foregroundStyle(.green)
+                        }
+                    }
+                }
+                if item.isSystemSetting, !item.keywords.isEmpty {
+                    let highlights = item.keywords.prefix(6).joined(separator: " · ")
+                    Text(highlights)
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                        .background(
+                            RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                                .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(L10n.tr("Open")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    if !item.isSystemSetting {
+                        Button(L10n.tr("Show in Finder")) { controller.revealSelected() }
+                            .controlSize(.small)
+                    }
+                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .menuCommand(cmd):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if let appIcon = BundleIconCache.icon(for: cmd.appBundleID) {
+                        Image(nsImage: appIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                    } else {
+                        Image(systemName: "menubar.rectangle")
+                            .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                            .background(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                                    .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                            )
+                    }
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(cmd.title)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                            .lineLimit(2)
+                        Text(cmd.appName)
+                            .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                VStack(alignment: .leading, spacing: PerglassesTokens.launcherMetaSpacing) {
+                    HStack {
+                        Text(L10n.tr("Menu Path"))
+                            .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    }
+                    Text(cmd.fullBreadcrumbDisplay)
+                        .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                        .lineLimit(3)
+                    if let shortcut = cmd.shortcutDisplay {
+                        HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
+                            Text(L10n.tr("Shortcut"))
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(.secondary)
+                            SettingsShortcutPill(text: shortcut)
+                        }
+                    }
+                }
+                .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(L10n.tr("Run Menu Command (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .shortcut(match):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color.pink.opacity(PerglassesTokens.shortcutsBadgeGradientTopOpacity),
+                                        Color.indigo.opacity(PerglassesTokens.shortcutsBadgeGradientBottomOpacity),
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                        Image(systemName: "square.2.layers.3d.top.filled")
+                            .font(.system(size: PerglassesTokens.fontAudioSymbol, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(match.item.name)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                            .lineLimit(2)
+                        Text(match.item.folder ?? L10n.tr("Apple Shortcuts"))
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let qk = match.matchedQuickKey ?? match.item.quickKey {
+                    HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
+                        Text(L10n.tr("Quick Key"))
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(.secondary)
+                        SettingsShortcutPill(text: qk)
+                    }
+                }
+                if !match.argument.isEmpty {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        HStack {
+                            Text(L10n.tr("Inline Input"))
+                                .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        Text(match.argument)
+                            .font(.system(size: PerglassesTokens.fontBody))
+                            .lineLimit(3)
+                    }
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Text(L10n.tr("Runs locally via /usr/bin/shortcuts in the background (human-only)."))
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(L10n.tr("Run Shortcut (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .calculation(calc):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Text(verbatim: calc.expression)
+                    .font(.system(size: PerglassesTokens.fontBody, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .ltrPinned()
+                Text(verbatim: calc.formattedValue)
+                    .font(.system(size: PerglassesTokens.launcherCalcResultSize, weight: .bold).monospacedDigit())
+                    .textSelection(.enabled)
+                    .ltrPinned()
+                if calc.hexValue != nil || calc.binValue != nil {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.launcherMetaSpacing) {
+                        if let hex = calc.hexValue {
+                            Text(verbatim: "Hex: \(hex)")
+                                .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .ltrPinned()
+                        }
+                        if let bin = calc.binValue {
+                            Text(verbatim: "Bin: \(bin)")
+                                .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .ltrPinned()
+                        }
+                    }
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Spacer(minLength: 0)
+                Button(L10n.tr("Copy Result (↩)")) { controller.openSelected() }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .conversion(conv):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.launcherConverterCategorySpacing) {
+                    Image(systemName: conv.category.symbolName)
+                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(conv.category.localizedCategoryLabel)
+                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Spacer(minLength: 0)
+                }
+                Text(verbatim: conv.inputExpression)
+                    .font(.system(size: PerglassesTokens.fontBody, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .ltrPinned()
+                Text(verbatim: conv.formattedValue)
+                    .font(.system(size: PerglassesTokens.launcherConverterResultSize, weight: .bold).monospacedDigit())
+                    .minimumScaleFactor(PerglassesTokens.launcherConverterResultMinScale)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+                    .ltrPinned()
+                if !conv.details.isEmpty {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.launcherConverterDetailSpacing) {
+                        ForEach(Array(conv.details.enumerated()), id: \.offset) { _, detail in
+                            HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.launcherConverterDetailSpacing) {
+                                Text(detail.label)
+                                    .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: PerglassesTokens.launcherConverterDetailLabelWidth, alignment: .leading)
+                                    .lineLimit(1)
+                                Text(verbatim: detail.value)
+                                    .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                    .textSelection(.enabled)
+                                    .ltrPinned()
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(L10n.tr("Copy Result (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    if conv.rawValue != conv.formattedValue {
+                        Button(L10n.tr("Copy Raw (⇧↩)")) { controller.copyConversionRaw(conv) }
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .clipboard(item):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack {
+                    Text(item.sourceApp ?? L10n.tr("Clipboard"))
+                        .font(.system(size: PerglassesTokens.fontSubhead, weight: .semibold))
+                    Spacer()
+                    Text(LocaleFormatters.abbreviatedDateTime(Date(timeIntervalSince1970: item.createdAt), locale: L10n.activeLocale))
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                }
+                switch item.kind {
+                case .text:
+                    ScrollView {
+                        Text(item.text ?? "")
+                            .font(.system(size: PerglassesTokens.fontBody))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                case .fileURL:
+                    VStack(alignment: .leading, spacing: PerglassesTokens.launcherMetaSpacing) {
+                        ForEach(item.filePaths.prefix(8), id: \.self) { path in
+                            Text(verbatim: tildePath(path))
+                                .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .ltrPinned()
+                        }
+                    }
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                case .image:
+                    if let path = item.blobPath, let img = NSImage(contentsOfFile: path) {
+                        Image(nsImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: PerglassesTokens.launcherClipImageMaxHeight)
+                            .clipShape(RoundedRectangle(cornerRadius: PerglassesTokens.previewCornerRadius, style: .continuous))
+                    } else {
+                        Text(item.previewTitle).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(controller.launcher.autoPaste.isAccessibilityTrusted ? L10n.tr("Paste (↩)") : L10n.tr("Copy (↩)")) {
+                        controller.openSelected()
+                    }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Text(LocaleFormatters.byteCount(item.byteSize))
+                        .font(.system(size: PerglassesTokens.fontCaption).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .allSnippets(count):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Image(systemName: "text.badge.plus")
+                    .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text(L10n.tr("All Snippets"))
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                Text(count == 1
+                     ? L10n.tr("1 synced snippet ready to search or auto-paste. Press Return to browse, or type to filter clipboard items and snippets together.")
+                     : L10n.fmt("%@ synced snippets ready to search or auto-paste. Press Return to browse, or type to filter clipboard items and snippets together.", count.formatted()))
+                    .font(.system(size: PerglassesTokens.fontBody))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button(L10n.tr("Browse Snippets (↩)")) { controller.openSelected() }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .snippet(item):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Text(item.name)
+                    .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+                Text(item.keyword.isEmpty ? item.category : "\(item.keyword) · \(item.category)")
+                    .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                ScrollView {
+                    Text(item.content)
+                        .font(.system(size: PerglassesTokens.fontBody))
+                }
+                .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button(item.autoPaste && controller.launcher.autoPaste.isAccessibilityTrusted
+                       ? L10n.tr("Paste Snippet (↩)")
+                       : L10n.tr("Copy Snippet (↩)")) {
+                    controller.openSelected()
+                }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .recipe(recipe, arg, quickKey):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.synthesisCompactSpacing) {
+                    Image(systemName: recipe.usesAI ? "sparkles" : "bolt.fill")
+                        .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                        .foregroundStyle(recipe.usesAI ? Color.purple : Color.accentColor)
+                    Spacer()
+                    Text(recipe.computedTier().localizedBadgeTitle)
+                        .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Text(recipe.name)
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                let stepLabel = recipe.steps.count == 1
+                    ? L10n.tr("1 step")
+                    : L10n.fmt("%@ steps", recipe.steps.count.formatted())
+                Text(recipe.isApproved
+                     ? L10n.fmt("SHA-256 Pinned Reflex · %@ · 0-token System-1", stepLabel)
+                     : L10n.tr("Unapproved or modified on disk — press Return to review dry-run"))
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                if let qk = quickKey, !qk.isEmpty {
+                    HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
+                        Text(L10n.tr("Quick Key"))
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(.secondary)
+                        SettingsShortcutPill(text: qk)
+                    }
+                }
+                if !arg.isEmpty {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        HStack {
+                            Text(L10n.tr("Inline Input"))
+                                .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        Text(arg)
+                            .font(.system(size: PerglassesTokens.fontBody))
+                            .lineLimit(3)
+                    }
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let hk = recipe.hotkey, let combo = KeyCombo(hk) {
+                    Keycaps(caps: combo.caps)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(L10n.tr("Run Reflex (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .action(act, arg):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Image(systemName: act.action.symbol)
+                    .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text(act.title)
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                Text(act.action.localizedTitle)
+                    .font(.system(size: PerglassesTokens.fontSubhead))
+                    .foregroundStyle(.secondary)
+                if !act.target.isEmpty {
+                    Text(verbatim: act.target)
+                        .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(4)
+                        .ltrPinned()
+                }
+                if !arg.isEmpty {
+                    Text(L10n.fmt("Input: %@", arg))
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button(L10n.tr("Run Action (↩)")) { controller.openSelected() }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .windowAction(winAct):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Image(systemName: winAct.symbol)
+                    .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text(winAct.localizedTitle)
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                Text(L10n.tr("Tiles or moves the previously active window using native macOS Accessibility."))
+                    .font(.system(size: PerglassesTokens.fontBody))
+                    .foregroundStyle(.secondary)
+                if let spec = controller.launcher.windowManager.config.shortcutSpec(for: winAct),
+                   let combo = KeyCombo(spec) {
+                    Keycaps(caps: combo.caps)
+                }
+                Spacer(minLength: 0)
+                Button(L10n.tr("Apply Layout (↩)")) { controller.openSelected() }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .symbol(sym):
+            VStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                Text(sym.glyph)
+                    .font(.system(size: PerglassesTokens.launcherGlyphPreviewSize, weight: .regular))
+                    .frame(maxWidth: .infinity)
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                Text(sym.name)
+                    .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+                Text("\(sym.category) · \(sym.keywords.joined(separator: ", "))")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button(L10n.tr("Copy Glyph (↩)")) { controller.openSelected() }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        case let .dictionary(dict):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                    HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.panelRowTitleMetaSpacing) {
+                        Text(dict.headword)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .bold))
+                            .textSelection(.enabled)
+                        if let pron = dict.pronunciation, !pron.isEmpty {
+                            Text("/\(pron)/")
+                                .font(.system(size: PerglassesTokens.fontSubhead))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        if let pos = dict.partOfSpeech, !pos.isEmpty {
+                            Text(pos)
+                                .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, PerglassesTokens.launcherBadgeHorizontalPadding)
+                                .padding(.vertical, PerglassesTokens.launcherBadgeVerticalPadding)
+                                .background(
+                                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherBadgeCornerRadius, style: .continuous)
+                                        .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                                )
+                        }
+                    }
+                }
+                ScrollView {
+                    Text(dict.formattedBody)
+                        .font(.system(size: PerglassesTokens.fontBody))
+                        .lineSpacing(PerglassesTokens.previewPassageLineSpacing)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(L10n.tr("Open in Dictionary (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Button(L10n.tr("Copy (⌘C)")) { controller.copySelected() }
+                        .controlSize(.small)
+                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .contact(person):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if let data = person.thumbnailData, let img = NSImage(data: data) {
+                        Image(nsImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: PerglassesTokens.personalPreviewAvatarSize,
+                                   height: PerglassesTokens.personalPreviewAvatarSize)
+                            .clipShape(Circle())
+                    } else {
+                        Text(person.initials)
+                            .font(.system(size: PerglassesTokens.personalPreviewInitialsFontSize, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: PerglassesTokens.personalPreviewAvatarSize,
+                                   height: PerglassesTokens.personalPreviewAvatarSize)
+                            .background(Circle().fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity)))
+                    }
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(person.displayName)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                            .lineLimit(1)
+                        let roleParts = [person.jobTitle, person.organization].compactMap { $0 }
+                        if !roleParts.isEmpty {
+                            Text(roleParts.joined(separator: " · "))
+                                .font(.system(size: PerglassesTokens.fontSubhead))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        if let nick = person.nickname {
+                            Text("“\(nick)”")
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+                if !person.phones.isEmpty || !person.emails.isEmpty {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.personalDetailSpacing) {
+                        ForEach(Array(person.phones.prefix(3).enumerated()), id: \.offset) { _, phone in
+                            HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.personalDetailSpacing) {
+                                Text(phone.label)
+                                    .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: PerglassesTokens.personalDetailLabelWidth, alignment: .leading)
+                                    .lineLimit(1)
+                                Text(verbatim: phone.value)
+                                    .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .ltrPinned()
+                                Spacer(minLength: 0)
+                            }
+                        }
+                        ForEach(Array(person.emails.prefix(3).enumerated()), id: \.offset) { _, email in
+                            HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.personalDetailSpacing) {
+                                Text(email.label)
+                                    .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: PerglassesTokens.personalDetailLabelWidth, alignment: .leading)
+                                    .lineLimit(1)
+                                Text(verbatim: email.value)
+                                    .font(.system(size: PerglassesTokens.fontCaption))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .textSelection(.enabled)
+                                    .ltrPinned()
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    if let email = person.primaryEmail {
+                        Button(L10n.tr("Copy Email")) { controller.copyText(email, label: L10n.fmt("Copied %@", email)) }
+                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+                    } else if let phone = person.primaryPhone {
+                        Button(L10n.tr("Copy Phone")) { controller.copyText(phone, label: L10n.fmt("Copied %@", phone)) }
+                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+                    }
+                    if let phone = person.primaryPhone, person.primaryEmail != nil {
+                        Button(L10n.tr("Copy Phone")) { controller.copyText(phone, label: L10n.fmt("Copied %@", phone)) }
+                            .controlSize(.small)
+                    }
+                    if let mailto = person.mailtoURL {
+                        Button(L10n.tr("Mail")) { controller.openExternalURL(mailto) }
+                            .controlSize(.small)
+                    }
+                    if let ft = person.faceTimeURL {
+                        Button(L10n.tr("FaceTime")) { controller.openExternalURL(ft) }
+                            .controlSize(.small)
+                    }
+                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .calendarEvent(ev):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.launcherConverterCategorySpacing) {
+                    Image(systemName: ev.meetingLink != nil ? "video.fill" : "calendar")
+                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                        .foregroundStyle(ev.meetingLink != nil ? Color.green : Color.accentColor)
+                    Text(ev.meetingLink != nil ? L10n.fmt("%@ Meeting", ev.meetingLink!.providerName) : ev.calendarTitle)
+                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                        .foregroundStyle(ev.meetingLink != nil ? Color.green : Color.accentColor)
+                    Spacer(minLength: 0)
+                }
+                Text(ev.title)
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                    .lineLimit(2)
+                VStack(alignment: .leading, spacing: PerglassesTokens.personalDetailSpacing) {
+                    HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.personalDetailSpacing) {
+                        Text(L10n.tr("When"))
+                            .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: PerglassesTokens.personalDetailLabelWidth, alignment: .leading)
+                        Text(ev.timeSummary())
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                        Spacer(minLength: 0)
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.personalDetailSpacing) {
+                        Text(L10n.tr("Calendar"))
+                            .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: PerglassesTokens.personalDetailLabelWidth, alignment: .leading)
+                        Text(ev.calendarTitle)
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                        Spacer(minLength: 0)
+                    }
+                    if let loc = ev.location {
+                        HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.personalDetailSpacing) {
+                            Text(L10n.tr("Location"))
+                                .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: PerglassesTokens.personalDetailLabelWidth, alignment: .leading)
+                            Text(loc)
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .lineLimit(2)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    if let meeting = ev.meetingLink {
+                        HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.personalDetailSpacing) {
+                            Text(L10n.tr("Join Link"))
+                                .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: PerglassesTokens.personalDetailLabelWidth, alignment: .leading)
+                            Text(verbatim: meeting.url.absoluteString)
+                                .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
+                                .ltrPinned()
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+                .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let notes = ev.notes {
+                    Text(notes)
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    if let meeting = ev.meetingLink {
+                        Button(L10n.fmt("Join %@ (↩)", meeting.providerName)) { controller.joinMeeting(meeting) }
+                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+                            .tint(.green)
+                        Button(L10n.tr("Copy Link")) {
+                            controller.copyText(meeting.url.absoluteString, label: L10n.fmt("Copied %@ link", meeting.providerName))
+                        }
+                        .controlSize(.small)
+                    } else {
+                        Button(L10n.tr("Open in Calendar (↩)")) { controller.openCalendarApp(ev) }
+                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+                    }
+                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .reminder(rem):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.launcherConverterCategorySpacing) {
+                    Image(systemName: rem.isCompleted ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                        .foregroundStyle(rem.isCompleted ? Color.green : Color.accentColor)
+                    Text(rem.listTitle)
+                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                Text(rem.title)
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                Text(rem.rowSubtitle())
+                    .font(.system(size: PerglassesTokens.fontSubhead))
+                    .foregroundStyle(.secondary)
+                if let notes = rem.notes {
+                    HStack(alignment: .top, spacing: 0) {
+                        Text(notes)
+                            .font(.system(size: PerglassesTokens.fontBody))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(rem.isCompleted ? L10n.tr("Mark Incomplete (↩)") : L10n.tr("Mark Complete (↩)")) {
+                        controller.toggleReminder(rem)
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    Button(L10n.tr("Open in Reminders")) { controller.openRemindersApp() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .createReminder(cmd):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text(L10n.tr("New Reminder"))
+                    .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(cmd.title)
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                if let due = cmd.dueDate {
+                    Text(L10n.fmt("Due %@", due.formatted(date: .abbreviated, time: .shortened)))
+                        .font(.system(size: PerglassesTokens.fontSubhead))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(L10n.tr("Saves directly to your default Apple Reminders list."))
+                        .font(.system(size: PerglassesTokens.fontSubhead))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button(L10n.tr("Add Reminder (↩)")) { controller.createQuickReminder(cmd) }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .browserTab(tab):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if let appIcon = BundleIconCache.icon(for: tab.browser.bundleID) {
+                        Image(nsImage: appIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.personalPreviewAvatarSize,
+                                   height: PerglassesTokens.personalPreviewAvatarSize)
+                    } else {
+                        Image(systemName: tab.browser.symbolName)
+                            .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(L10n.fmt("Open Tab · %@", tab.browser.displayName))
+                            .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text(tab.title)
+                            .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+                            .lineLimit(2)
+                        Text(verbatim: tab.domain)
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(.secondary)
+                            .ltrPinned()
+                    }
+                }
+                HStack(alignment: .top, spacing: 0) {
+                    Text(verbatim: tab.url.absoluteString)
+                        .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .ltrPinned()
+                    Spacer(minLength: 0)
+                }
+                .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(L10n.tr("Switch to Tab (↩)")) { controller.activateBrowserTab(tab) }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Button(L10n.tr("Copy URL (⌘C)")) { controller.copyText(tab.url.absoluteString, label: L10n.tr("Copied URL")) }
+                        .controlSize(.small)
+                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .browserBookmark(bm):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if let appIcon = BundleIconCache.icon(for: bm.browser.bundleID) {
+                        Image(nsImage: appIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.personalPreviewAvatarSize,
+                                   height: PerglassesTokens.personalPreviewAvatarSize)
+                    } else {
+                        Image(systemName: bm.browser.symbolName)
+                            .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(L10n.fmt("Bookmark · %@", bm.browser.displayName))
+                            .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(bm.title)
+                            .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+                            .lineLimit(2)
+                        if let folder = bm.folderPath {
+                            Text(folder)
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                HStack(alignment: .top, spacing: 0) {
+                    Text(verbatim: bm.url.absoluteString)
+                        .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .ltrPinned()
+                    Spacer(minLength: 0)
+                }
+                .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(L10n.tr("Open Bookmark (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Button(L10n.tr("Copy URL (⌘C)")) { controller.copyText(bm.url.absoluteString, label: L10n.tr("Copied URL")) }
+                        .controlSize(.small)
+                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .textTransform(xform):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Text(xform.title)
+                    .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+                ScrollView {
+                    Text(xform.output)
+                        .font(.system(size: PerglassesTokens.fontBody, design: .monospaced))
+                }
+                .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button(L10n.tr("Copy Output (↩)")) { controller.openSelected() }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .openWindow(win):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if let appIcon = BundleIconCache.icon(for: win.appBundleID) {
+                        Image(nsImage: appIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                    } else {
+                        Image(systemName: "macwindow")
+                            .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                            .background(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                                    .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                            )
+                    }
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(win.title)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                            .lineLimit(2)
+                        Text(win.appName)
+                            .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                VStack(alignment: .leading, spacing: PerglassesTokens.launcherMetaSpacing) {
+                    Text(win.displayLabel.map { L10n.fmt("Visible on %@", $0) } ?? L10n.tr("Live visible macOS window"))
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                    if let bid = win.appBundleID {
+                        Text(verbatim: bid)
+                            .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .ltrPinned()
+                    }
+                }
+                .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(L10n.tr("Focus Window (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Button(L10n.tr("Actions (Tab)")) { controller.toggleActionPalette() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .audioOutput(dev):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    Image(systemName: dev.symbolName)
+                        .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                        .foregroundStyle(dev.isDefault ? Color.green : Color.accentColor)
+                        .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                        .background(
+                            RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                                .fill((dev.isDefault ? Color.green : Color.accentColor)
+                                    .opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                        )
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(dev.name)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                            .lineLimit(2)
+                        Text(dev.subtitle)
+                            .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
+                            .foregroundStyle(dev.isDefault ? Color.green : Color.secondary)
+                    }
+                }
+                Text(dev.isDefault
+                     ? L10n.tr("This CoreAudio output device is currently active for system audio.")
+                     : L10n.tr("Press Return to switch macOS default system audio output immediately via CoreAudio."))
+                    .font(.system(size: PerglassesTokens.fontBody))
+                    .foregroundStyle(.secondary)
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(dev.isDefault ? L10n.tr("Active Output ✓") : L10n.tr("Switch Output (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Button(L10n.tr("Copy Name (⌘C)")) { controller.copySelected() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .command(cmd):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    Image(systemName: cmd.kind.symbol)
+                        .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                        .foregroundStyle(cmd.isActive ? Color.green : (cmd.kind.requiresDoubleConfirm ? Color.orange : Color.accentColor))
+                    Spacer(minLength: 0)
+                    if cmd.isActive {
+                        Text(L10n.tr("✓ Active"))
+                            .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                            .foregroundStyle(Color.green)
+                            .padding(.horizontal, PerglassesTokens.launcherBadgeHorizontalPadding)
+                            .padding(.vertical, PerglassesTokens.launcherBadgeVerticalPadding)
+                            .background(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.launcherBadgeCornerRadius, style: .continuous)
+                                    .fill(Color.green.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                            )
+                    } else if cmd.kind.requiresDoubleConfirm {
+                        Text(L10n.tr("Double-Confirm Guard"))
+                            .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                            .foregroundStyle(Color.orange)
+                            .padding(.horizontal, PerglassesTokens.launcherBadgeHorizontalPadding)
+                            .padding(.vertical, PerglassesTokens.launcherBadgeVerticalPadding)
+                            .background(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.launcherBadgeCornerRadius, style: .continuous)
+                                    .fill(Color.orange.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                            )
+                    }
+                }
+                Text(cmd.title)
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                Text(cmd.subtitle)
+                    .font(.system(size: PerglassesTokens.fontBody))
+                    .foregroundStyle(.secondary)
+                if controller.pendingConfirmCommand == cmd.kind {
+                    Text(L10n.fmt("Press Return again to confirm %@.", cmd.title))
+                        .font(.system(size: PerglassesTokens.fontSubhead, weight: .semibold))
+                        .foregroundStyle(.orange)
+                }
+                Spacer(minLength: 0)
+                Button(controller.pendingConfirmCommand == cmd.kind
+                       ? L10n.fmt("Confirm %@", cmd.title)
+                       : L10n.fmt("Run %@", cmd.title)) {
+                    controller.openSelected()
+                }
+                .controlSize(.small)
+                .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .webSearch(match):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Image(systemName: "globe")
+                    .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text(L10n.fmt("Search %@", match.template.name))
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                Text(verbatim: match.url.absoluteString)
+                    .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .ltrPinned()
+                Spacer(minLength: 0)
+                Button(L10n.tr("Open in Browser (↩)")) { controller.openSelected() }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .path(p):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: p.url.path))
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                Text(p.name)
+                    .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+                Text(verbatim: tildePath(p.url.path))
+                    .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .ltrPinned()
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(p.isDirectory ? L10n.tr("Browse (→)") : L10n.tr("Open (↩)")) { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .scriptResult(script):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                Image(systemName: "terminal")
+                    .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text(script.manifest.title)
+                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                Text(verbatim: script.manifest.argv.joined(separator: " "))
+                    .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .ltrPinned()
+                Text(L10n.tr("Human-only script manifest · never callable by MCP"))
+                    .font(.system(size: PerglassesTokens.fontMicro))
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 0)
+                Button(L10n.tr("Run Script (↩)")) { controller.openSelected() }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+}

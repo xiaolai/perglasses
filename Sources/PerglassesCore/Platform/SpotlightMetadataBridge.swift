@@ -1,3 +1,6 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 import CoreServices
 import Foundation
 
@@ -278,6 +281,84 @@ public enum SpotlightMetadataBridge {
         )
     }
 
+    /// Thread-safe cache of mounted external volume paths (TTL + workspace mount/unmount invalidation)
+    /// so Spotlight scope resolution never blocks per keystroke on sleeping external/SMB mounts.
+    private final class MountedVolumeCache: @unchecked Sendable {
+        static let shared = MountedVolumeCache()
+        private let lock = NSLock()
+        private var cachedVolumes: [String] = []
+        private var cachedAt: Date = .distantPast
+        private var observersInstalled = false
+
+        func externalVolumes(now: Date = Date(), ttl: TimeInterval = 30.0) -> [String] {
+            let cached: [String]? = lock.withLock {
+                installObserversIfNeededLocked()
+                if now.timeIntervalSince(cachedAt) < ttl {
+                    return cachedVolumes
+                }
+                return nil
+            }
+            if let cached { return cached }
+
+            let discovered = Self.scanExternalVolumes()
+            lock.withLock {
+                cachedVolumes = discovered
+                cachedAt = now
+            }
+            return discovered
+        }
+
+        func invalidate() {
+            lock.withLock {
+                cachedAt = .distantPast
+            }
+        }
+
+        private func installObserversIfNeededLocked() {
+            guard !observersInstalled else { return }
+            observersInstalled = true
+            #if canImport(AppKit)
+            let center = NSWorkspace.shared.notificationCenter
+            for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+                center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                    self?.invalidate()
+                }
+            }
+            #endif
+        }
+
+        private static func scanExternalVolumes() -> [String] {
+            if let mounted = FileManager.default.mountedVolumeURLs(
+                includingResourceValuesForKeys: [.volumeIsRootFileSystemKey],
+                options: [.skipHiddenVolumes]
+            ) {
+                var out: [String] = []
+                for url in mounted {
+                    let isRoot = (try? url.resourceValues(forKeys: [.volumeIsRootFileSystemKey]).volumeIsRootFileSystem) ?? false
+                    if !isRoot, url.path != "/" {
+                        out.append(url.path)
+                    }
+                }
+                return out
+            }
+            var fallback: [String] = []
+            if let entries = try? FileManager.default.contentsOfDirectory(atPath: "/Volumes") {
+                for name in entries where !name.hasPrefix(".") {
+                    let full = "/Volumes/\(name)"
+                    let resolved = URL(fileURLWithPath: full).resolvingSymlinksInPath().path
+                    if resolved != "/" {
+                        fallback.append(full)
+                    }
+                }
+            }
+            return fallback
+        }
+    }
+
+    public static func invalidateMountedVolumeCache() {
+        MountedVolumeCache.shared.invalidate()
+    }
+
     // MARK: - Search Scopes
 
     /// Determines the directories to pass to `MDQuerySetSearchScope`.
@@ -302,16 +383,8 @@ public enum SpotlightMetadataBridge {
         for appDir in ["/Applications", "/System/Applications"] where FileManager.default.fileExists(atPath: appDir) {
             scopes.append(appDir)
         }
-        // Include mounted external/data volumes while excluding the boot volume symlink ("/").
-        if let entries = try? FileManager.default.contentsOfDirectory(atPath: "/Volumes") {
-            for name in entries where !name.hasPrefix(".") {
-                let full = "/Volumes/\(name)"
-                let resolved = URL(fileURLWithPath: full).resolvingSymlinksInPath().path
-                if resolved != "/" {
-                    scopes.append(full)
-                }
-            }
-        }
+        // Include cached mounted external/data volumes (TTL + mount/unmount invalidated; zero per-keystroke disk I/O).
+        scopes.append(contentsOf: MountedVolumeCache.shared.externalVolumes())
         return scopes
     }
 
@@ -623,7 +696,7 @@ public enum SpotlightMetadataBridge {
 
     // MARK: - CoreServices MDQuery Execution
 
-    private final class QueryLifecycleBox: @unchecked Sendable {
+    final class QueryLifecycleBox: @unchecked Sendable {
         private let lock = NSLock()
         private var finished = false
         private var query: MDQuery?
@@ -635,10 +708,11 @@ public enum SpotlightMetadataBridge {
             query: MDQuery,
             maxCount: Int,
             timeoutMs: Int,
-            continuation: CheckedContinuation<[RawSpotlightItem], Never>
+            continuation: CheckedContinuation<[RawSpotlightItem], Never>,
+            execute: (MDQuery) -> Bool = { MDQueryExecute($0, 0) }
         ) {
-            let startedOK: Bool = lock.withLock {
-                if finished { return false }
+            let timeout: DispatchWorkItem? = lock.withLock {
+                if finished { return nil }
                 self.query = query
                 self.continuation = continuation
 
@@ -666,14 +740,23 @@ public enum SpotlightMetadataBridge {
                     self?.complete(collectResults: true)
                 }
                 self.timeoutWork = timeout
-                SpotlightMetadataBridge.queryQueue.asyncAfter(
-                    deadline: .now() + .milliseconds(timeoutMs),
-                    execute: timeout
-                )
-
-                return MDQueryExecute(query, 0)
+                return timeout
             }
 
+            guard let timeout else {
+                // Cancelled before `start` acquired the lock: resume immediately without leaking continuation.
+                continuation.resume(returning: [])
+                return
+            }
+
+            SpotlightMetadataBridge.queryQueue.asyncAfter(
+                deadline: .now() + .milliseconds(timeoutMs),
+                execute: timeout
+            )
+
+            // Release `lock` BEFORE calling `MDQueryExecute` so synchronous `NotificationCenter`
+            // callbacks (`handleProgress` / `complete`) never deadlock on the non-recursive `NSLock`.
+            let startedOK = execute(query)
             if !startedOK {
                 complete(collectResults: false)
             }

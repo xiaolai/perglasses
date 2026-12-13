@@ -229,7 +229,7 @@ enum PanelEntry: Identifiable, Equatable {
         case let .clipboard(item):
             let app = item.sourceApp ?? L10n.tr("Clipboard")
             let date = Date(timeIntervalSince1970: item.createdAt)
-            return "\(app) · \(date.formatted(date: .omitted, time: .shortened))"
+            return "\(app) · \(LocaleFormatters.shortTime(date, locale: L10n.activeLocale))"
         case let .snippet(item):
             let base = item.keyword.isEmpty ? item.category : "\(item.keyword) · \(item.category)"
             if let hk = item.hotkey, let combo = KeyCombo(hk) {
@@ -271,14 +271,14 @@ enum PanelEntry: Identifiable, Equatable {
         case let .reminder(rem): return rem.rowSubtitle()
         case let .createReminder(cmd):
             if let due = cmd.dueDate {
-                return L10n.fmt("Create reminder · Due %@", due.formatted(date: .abbreviated, time: .shortened))
+                return L10n.fmt("Create reminder · Due %@", LocaleFormatters.abbreviatedDateTime(due, locale: L10n.activeLocale))
             }
             return L10n.tr("Create reminder in default Reminders list")
         case let .browserTab(tab): return tab.rowSubtitle
         case let .browserBookmark(bm): return bm.rowSubtitle
         case let .path(entry):
             let parent = entry.url.deletingLastPathComponent().lastPathComponent
-            return parent.isEmpty || parent == "/" ? "Macintosh HD" : parent
+            return parent.isEmpty || parent == "/" ? L10n.tr("Macintosh HD") : parent
         case let .textTransform(res): return res.title
         case let .scriptResult(entry): return L10n.fmt("Workflow · %@", entry.manifest.keyword)
         case let .file(row): return row.parentFolderName
@@ -400,6 +400,7 @@ enum PanelEntry: Identifiable, Equatable {
 
     /// Human-readable tilde path (+ size & modified date when available) shown in the footer while holding `⌘`.
     var commandPathFooterText: String? {
+        let locale = L10n.activeLocale
         switch self {
         case let .file(row):
             let modTS = row.modified.timeIntervalSince1970
@@ -408,22 +409,21 @@ enum PanelEntry: Identifiable, Equatable {
                 fileSizeBytes: row.size > 0 ? row.size : nil,
                 modifiedTimestamp: modTS > 0 ? modTS : nil,
                 isDirectory: false,
-                locale: .current
+                locale: locale
             )
         case let .path(entry):
-            let vals = try? entry.url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             return CommandPathFooterFormatter.format(
                 path: entry.url.path,
-                fileSizeBytes: entry.isDirectory ? nil : vals?.fileSize.map(Int64.init),
-                modifiedTimestamp: vals?.contentModificationDate?.timeIntervalSince1970,
+                fileSizeBytes: entry.isDirectory ? nil : entry.fileSizeBytes,
+                modifiedTimestamp: entry.modifiedTimestamp,
                 isDirectory: entry.isDirectory,
-                locale: .current
+                locale: locale
             )
         case let .app(item, _) where !item.isSystemSetting:
-            return CommandPathFooterFormatter.format(path: item.url.path, isDirectory: true, locale: .current)
+            return CommandPathFooterFormatter.format(path: item.url.path, isDirectory: true, locale: locale)
         case let .clipboard(item):
             if let first = item.filePaths.first {
-                return CommandPathFooterFormatter.format(path: first, isDirectory: false, locale: .current)
+                return CommandPathFooterFormatter.format(path: first, isDirectory: false, locale: locale)
             }
             if item.kind == .image, let blob = item.blobPath {
                 return CommandPathFooterFormatter.format(
@@ -431,7 +431,7 @@ enum PanelEntry: Identifiable, Equatable {
                     fileSizeBytes: Int64(item.byteSize),
                     modifiedTimestamp: item.createdAt,
                     isDirectory: false,
-                    locale: .current
+                    locale: locale
                 )
             }
             return nil

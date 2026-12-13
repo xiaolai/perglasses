@@ -188,32 +188,29 @@ enum Opener {
                 end tell
             end run
             """
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script, url.path, String(Int(seconds * 1000))]
-        let errors = Pipe(), output = Pipe()
-        process.standardError = errors
-        process.standardOutput = output
-        process.terminationHandler = { process in
-            guard process.terminationStatus != 0 else {
-                let at = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let args = ["-e", script, url.path, String(Int(seconds * 1000))]
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = BoundedSubprocessRunner.run(
+                executablePath: "/usr/bin/osascript",
+                arguments: args,
+                timeoutSeconds: 8.0
+            )
+            if result.succeeded {
+                let at = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
                 DispatchQueue.main.async {
-                    log("open: QuickTime Player is at \(at.trimmingCharacters(in: .whitespacesAndNewlines)) s")
+                    log("open: QuickTime Player is at \(at) s")
                 }
-                return
+            } else {
+                let message = result.timedOut
+                    ? "timed out"
+                    : result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                DispatchQueue.main.async {
+                    log("open: QuickTime Player didn't go to the moment (\(message))")
+                    // Not allowed to control it (-1743), no answer to macOS's question (-1712), or any other failure: open
+                    // it the plain way (a recording that did open just comes forward).
+                    NSWorkspace.shared.open(url)
+                }
             }
-            let message = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            DispatchQueue.main.async {
-                log("open: QuickTime Player didn't go to the moment (\(message.trimmingCharacters(in: .whitespacesAndNewlines)))")
-                // Not allowed to control it (-1743), no answer to macOS's question (-1712), or any other failure: open
-                // it the plain way (a recording that did open just comes forward).
-                NSWorkspace.shared.open(url)
-            }
-        }
-        do {
-            try process.run()
-        } catch {
-            NSWorkspace.shared.open(url)
         }
     }
 }

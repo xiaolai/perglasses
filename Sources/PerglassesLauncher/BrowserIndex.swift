@@ -365,17 +365,23 @@ public enum SafariBookmarksParser {
 // MARK: - Non-Blocking Open Tabs Snapshotter (<150 ms Hard Budget)
 
 public enum BrowserTabScriptParser {
-    /// Parses tab records formatted as `windowIndex\ttabIndex\ttitle\turl` per line.
+    /// ASCII Unit Separator (`0x1F`) emitted by AppleScript so tab characters in page titles never corrupt URLs.
+    public static let fieldSeparator: Character = "\u{1F}"
+
+    /// Parses tab records formatted as `windowIndex<US>tabIndex<US>title<US>url` per line
+    /// (also tolerates legacy `\t`-delimited fixtures safely by anchoring the URL on the final field).
     public static func parseOutput(_ output: String, browser: BrowserKind) -> [BrowserTab] {
         var tabs: [BrowserTab] = []
         var seen = Set<String>()
         for rawLine in output.split(whereSeparator: \.isNewline) {
-            let parts = rawLine.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false)
-            guard parts.count == 4,
-                  let winIdx = Int(parts[0]),
-                  let tabIdx = Int(parts[1]) else { continue }
-            let title = String(parts[2]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let urlStr = String(parts[3]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let delimiter: Character = rawLine.contains(fieldSeparator) ? fieldSeparator : "\t"
+            let rawParts = rawLine.split(separator: delimiter, omittingEmptySubsequences: false)
+            guard rawParts.count >= 4,
+                  let winIdx = Int(rawParts[0]),
+                  let tabIdx = Int(rawParts[1]) else { continue }
+            let urlStr = String(rawParts[rawParts.count - 1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let titleSlice = rawParts[2..<(rawParts.count - 1)].joined(separator: String(delimiter))
+            let title = titleSlice.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let url = URL(string: urlStr),
                   let scheme = url.scheme?.lowercased(),
                   scheme == "http" || scheme == "https",
@@ -394,6 +400,7 @@ public enum BrowserTabScriptParser {
             return """
             tell application "Safari"
                 if (count of windows) is 0 then return ""
+                set sep to ASCII character 31
                 set outLines to ""
                 set wIdx to 0
                 repeat with w in windows
@@ -411,7 +418,7 @@ public enum BrowserTabScriptParser {
                                 try
                                     set nm to name of t
                                 end try
-                                set outLines to outLines & wIdx & tab & tIdx & tab & nm & tab & u & linefeed
+                                set outLines to outLines & wIdx & sep & tIdx & sep & nm & sep & u & linefeed
                             end if
                         end repeat
                     end try
@@ -424,6 +431,7 @@ public enum BrowserTabScriptParser {
             return """
             tell application "\(app)"
                 if (count of windows) is 0 then return ""
+                set sep to ASCII character 31
                 set outLines to ""
                 set wIdx to 0
                 repeat with w in windows
@@ -435,7 +443,7 @@ public enum BrowserTabScriptParser {
                             set u to URL of t
                             if u is not missing value and u is not "" then
                                 set nm to title of t
-                                set outLines to outLines & wIdx & tab & tIdx & tab & nm & tab & u & linefeed
+                                set outLines to outLines & wIdx & sep & tIdx & sep & nm & sep & u & linefeed
                             end if
                         end repeat
                     end try
@@ -447,6 +455,7 @@ public enum BrowserTabScriptParser {
             return """
             tell application "Arc"
                 if (count of windows) is 0 then return ""
+                set sep to ASCII character 31
                 set outLines to ""
                 set wIdx to 0
                 repeat with w in windows
@@ -458,7 +467,7 @@ public enum BrowserTabScriptParser {
                             set u to URL of t
                             if u is not missing value and u is not "" then
                                 set nm to title of t
-                                set outLines to outLines & wIdx & tab & tIdx & tab & nm & tab & u & linefeed
+                                set outLines to outLines & wIdx & sep & tIdx & sep & nm & sep & u & linefeed
                             end if
                         end repeat
                     end try
@@ -739,28 +748,13 @@ public final class BrowserIndex: @unchecked Sendable {
     }
 
     private static func runOsaScriptBounded(_ script: String, timeoutMs: Int) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        let stdout = Pipe()
-        let stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-
-        let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-        if finished.wait(timeout: .now() + .milliseconds(timeoutMs)) == .timedOut {
-            if process.isRunning { process.terminate() }
-            return nil
-        }
-        guard process.terminationStatus == 0 else { return nil }
-        let data = stdout.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8)
+        let result = BoundedSubprocessRunner.run(
+            executablePath: "/usr/bin/osascript",
+            arguments: ["-e", script],
+            timeoutSeconds: Double(timeoutMs) / 1000.0
+        )
+        guard result.succeeded else { return nil }
+        return result.stdoutString
     }
 
     // MARK: Instant In-Memory Multilingual Matching

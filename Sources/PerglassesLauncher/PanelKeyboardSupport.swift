@@ -185,19 +185,21 @@ public nonisolated enum CommandPathFooterFormatter {
         var parts: [String] = [displayPath]
 
         if !isDirectory, let bytes = fileSizeBytes, bytes >= 0 {
-            let formatter = ByteCountFormatter()
-            formatter.countStyle = .file
-            formatter.allowedUnits = [.useBytes, .useKB, .useMB, .useGB, .useTB]
-            parts.append(formatter.string(fromByteCount: bytes))
+            parts.append(CachedFormatters.formatByteCount(
+                bytes,
+                countStyle: .file,
+                allowedUnits: [.useBytes, .useKB, .useMB, .useGB, .useTB]
+            ))
         }
 
         if let ts = modifiedTimestamp, ts > 0 {
             let date = Date(timeIntervalSince1970: ts)
-            let df = DateFormatter()
-            df.locale = locale
-            df.dateStyle = .medium
-            df.timeStyle = .none
-            parts.append(df.string(from: date))
+            parts.append(CachedFormatters.formatDate(
+                date,
+                dateStyle: .medium,
+                timeStyle: .none,
+                locale: locale
+            ))
         }
 
         return parts.joined(separator: " · ")

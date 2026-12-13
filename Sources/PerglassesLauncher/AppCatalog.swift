@@ -361,6 +361,29 @@ public final class AppCatalog: @unchecked Sendable {
         MultilingualSearchNormalizer.acronym(of: name)
     }
 
+    private static let appScoreOptions = MultilingualSearchNormalizer.ScoreOptions(
+        includePrimaryBonus: true,
+        minFoldedContainsLength: 1,
+        minCompactContainsLength: nil,
+        minASCIIPrefixLength: 1,
+        minLatinContainsLength: nil,
+        minInitialsLength: 1,
+        allowChoseongContains: true,
+        choseongEarlyReturn: false
+    )
+
+    private static let keywordScoreOptions = MultilingualSearchNormalizer.ScoreOptions(
+        includePrimaryBonus: false,
+        minFoldedContainsLength: 99,
+        minCompactContainsLength: nil,
+        minASCIIPrefixLength: 2,
+        minLatinContainsLength: nil,
+        minInitialsLength: 99,
+        allowChoseongContains: false,
+        choseongEarlyReturn: false,
+        scale: 0.88
+    )
+
     private static func matchScore(query: MultilingualSearchNormalizer.PreparedQuery, item: AppItem) -> Double? {
         let q = query.folded
         let qc = query.compact
@@ -371,7 +394,7 @@ public final class AppCatalog: @unchecked Sendable {
             if best == nil || score > best! { best = score }
         }
 
-        // 1. Korean Hangul Choseong initial-consonant queries (e.g. "ㅋㅌ" -> "카카오톡" / "카톡")
+        // 1. Korean Hangul Choseong initial-consonant queries (including subsequence matching e.g. "ㅋㅌ" -> "카카오톡")
         if query.isChoseongOnly, !query.choseong.isEmpty {
             let qCho = query.choseong
             for cho in keys.hangulChoseongs {
@@ -400,39 +423,14 @@ public final class AppCatalog: @unchecked Sendable {
             if let best { return best }
         }
 
-        // 2. Primary display name (folded & compact)
-        if keys.primaryFolded == q || (!qc.isEmpty && keys.primaryCompact == qc) {
-            consider(120)
-        } else if keys.primaryFolded.hasPrefix(q) {
-            consider(100 - Double(keys.primaryFolded.count - q.count) * 0.1)
-        } else if !qc.isEmpty && keys.primaryCompact.hasPrefix(qc) {
-            consider(99 - Double(keys.primaryCompact.count - qc.count) * 0.1)
-        }
-
-        // 3. All localized names (exact / prefix / word-boundary / contains)
-        for folded in keys.foldedNames {
-            if folded == q {
-                consider(118)
-            } else if folded.hasPrefix(q) {
-                consider(98 - Double(folded.count - q.count) * 0.1)
-            } else if folded.contains(" " + q) {
-                consider(84)
-            } else if folded.contains(q) {
-                consider(72)
-            }
-        }
-        if !qc.isEmpty {
-            for compact in keys.compactNames {
-                if compact == qc {
-                    consider(117)
-                } else if compact.hasPrefix(qc) {
-                    consider(97 - Double(compact.count - qc.count) * 0.1)
-                }
-            }
+        // 2-5. Shared multilingual scoring across primary, localized names, transliterations & initials
+        if let base = MultilingualSearchNormalizer.score(query: query, keys: keys, options: appScoreOptions) {
+            consider(base)
+        } else if !query.isASCIIAlphaNumeric && !item.acronyms.isEmpty && item.acronyms.hasPrefix(q) {
+            consider(88)
         }
 
         // 3b. Non-preferred foreign Latin-script localized names: exact full-name match ONLY
-        // (e.g. "notizen" -> Notes, while "list" never partially matches Czech "Lístečky" or Slovak "Prehliadač lístkov").
         if !item.exactOnlyLatinFoldedNames.isEmpty {
             if item.exactOnlyLatinFoldedNames.contains(q)
                 || (!qc.isEmpty && item.exactOnlyLatinFoldedNames.contains(qc)) {
@@ -440,74 +438,10 @@ public final class AppCatalog: @unchecked Sendable {
             }
         }
 
-        // 4. Transliterated Latin forms (Pinyin, Japanese Romaji, Korean Revised Romanization)
-        if query.isASCIIAlphaNumeric {
-            for latin in keys.latinCompact {
-                if latin == qc {
-                    consider(96)
-                } else if latin.hasPrefix(qc) {
-                    consider(90 - Double(latin.count - qc.count) * 0.1)
-                }
-            }
-            for spaced in keys.latinSpaced {
-                if spaced == q {
-                    consider(96)
-                } else if spaced.hasPrefix(q) {
-                    consider(89 - Double(spaced.count - q.count) * 0.1)
-                } else if spaced.contains(" " + q) {
-                    consider(82)
-                }
-            }
-
-            // 5. Acronyms & transliterated initials (e.g. "wx" -> 微信, "bwl" -> 备忘录, "vsc" -> Visual Studio Code)
-            for initStr in keys.initials {
-                if initStr == qc {
-                    consider(92)
-                } else if initStr.hasPrefix(qc) {
-                    consider(88 - Double(initStr.count - qc.count) * 0.1)
-                }
-            }
-        } else if !item.acronyms.isEmpty && item.acronyms.hasPrefix(q) {
-            consider(88)
-        }
-
         // 5b. Sub-setting / intent keywords (e.g. "dark mode", "深色模式", "night shift", "firewall", "dns")
-        if let kwKeys = item.keywordSearchKeys {
-            for folded in kwKeys.foldedNames {
-                if folded == q {
-                    consider(106)
-                } else if q.count >= 2, folded.hasPrefix(q) {
-                    consider(90 - Double(folded.count - q.count) * 0.1)
-                } else if q.count >= 3, folded.contains(" " + q) {
-                    consider(80)
-                }
-            }
-            if !qc.isEmpty {
-                for compact in kwKeys.compactNames {
-                    if compact == qc {
-                        consider(105)
-                    } else if qc.count >= 3, compact.hasPrefix(qc) {
-                        consider(89 - Double(compact.count - qc.count) * 0.1)
-                    }
-                }
-            }
-            if query.isASCIIAlphaNumeric && qc.count >= 2 {
-                for latin in kwKeys.latinCompact {
-                    if latin == qc {
-                        consider(94)
-                    } else if qc.count >= 3, latin.hasPrefix(qc) {
-                        consider(86 - Double(latin.count - qc.count) * 0.1)
-                    }
-                }
-                for spaced in kwKeys.latinSpaced {
-                    if spaced == q {
-                        consider(94)
-                    } else if q.count >= 3, spaced.hasPrefix(q) {
-                        consider(85 - Double(spaced.count - q.count) * 0.1)
-                    } else if q.count >= 3, spaced.contains(" " + q) {
-                        consider(78)
-                    }
-                }
+        if let kwKeys = item.keywordSearchKeys, q.count >= 2 || MultilingualSearchNormalizer.containsHanOrKana(q) || MultilingualSearchNormalizer.containsHangul(q) {
+            if let kwScore = MultilingualSearchNormalizer.score(query: query, keys: kwKeys, options: keywordScoreOptions) {
+                consider(kwScore)
             }
         }
 
@@ -517,8 +451,6 @@ public final class AppCatalog: @unchecked Sendable {
         }
 
         // 7. Tight word-anchored subsequence match on primary app display name only (e.g. "sfr" -> "Safari", "fndr" -> "Finder").
-        // Excluded for System Settings panes (whose shared "Settings" suffix would otherwise create false positives
-        // such as "list" -> "[L]ogin [I]tems & ... [S]e[t]tings").
         if best == nil, !item.isSystemSetting {
             if let fuzzy = tightWordSubsequence(query: q, target: keys.primaryFolded) {
                 consider(fuzzy)

@@ -1,6 +1,7 @@
 import AudioToolbox
 import CoreAudio
 import Foundation
+import PerglassesCore
 import PerglassesLauncher
 
 /// Native macOS CoreAudio HAL output device enumeration, default output switcher, and system volume/mute control (`G10`).
@@ -20,7 +21,7 @@ final class AudioDeviceService {
     }
     #endif
 
-    /// Synchronously refreshes CoreAudio outputs if stale (CoreAudio HAL enumeration takes `<2ms`),
+    /// Asynchronously refreshes CoreAudio outputs off `@MainActor` if stale,
     /// or returns the seeded debug list in snapshot runs.
     func refreshIfNeeded(force: Bool = false) {
         if let pinned = pinnedDebugDevices {
@@ -43,15 +44,13 @@ final class AudioDeviceService {
         }
     }
 
-    /// Synchronous read-back for immediate first-keystroke queries when cache is cold.
+    /// Non-blocking snapshot of cached audio outputs; triggers an off-MainActor refresh if cold.
     func currentDevices() -> [AudioOutputDevice] {
         if let pinned = pinnedDebugDevices {
             return pinned
         }
         if outputDevices.isEmpty {
-            let discovered = Self.enumerateOutputDevices()
-            outputDevices = discovered
-            lastRefresh = Date()
+            refreshIfNeeded(force: true)
         }
         return outputDevices
     }
@@ -60,9 +59,8 @@ final class AudioDeviceService {
         AudioDeviceMatcher.match(rawQuery, in: currentDevices(), limit: limit)
     }
 
-    /// Switches macOS default audio output device (`kAudioHardwarePropertyDefaultOutputDevice`).
-    @discardableResult
-    func selectOutputDevice(_ device: AudioOutputDevice) -> Bool {
+    /// Switches macOS default audio output device off `@MainActor` (`kAudioHardwarePropertyDefaultOutputDevice`).
+    func selectOutputDevice(_ device: AudioOutputDevice, completion: (@MainActor (Bool) -> Void)? = nil) {
         if var pinned = pinnedDebugDevices {
             pinned = pinned.map {
                 AudioOutputDevice(
@@ -75,55 +73,87 @@ final class AudioDeviceService {
             }
             pinnedDebugDevices = pinned
             outputDevices = pinned
-            return true
+            completion?(true)
+            return
         }
-        let ok = Self.setDefaultOutputDevice(AudioDeviceID(device.id))
-        if ok {
-            outputDevices = Self.enumerateOutputDevices()
-            lastRefresh = Date()
+        let targetID = AudioDeviceID(device.id)
+        workerQueue.async { [weak self] in
+            let ok = Self.setDefaultOutputDevice(targetID)
+            let refreshed = ok ? Self.enumerateOutputDevices() : nil
+            DispatchQueue.main.async { [weak self] in
+                if let self, let refreshed, self.pinnedDebugDevices == nil {
+                    self.outputDevices = refreshed
+                    self.lastRefresh = Date()
+                    self.onDevicesUpdated?()
+                }
+                completion?(ok)
+            }
         }
-        return ok
     }
 
-    // MARK: - Volume & Mute Controls (CoreAudio HAL with safe AppleScript fallback for DACs)
+    // MARK: - Volume & Mute Controls (Off-MainActor CoreAudio HAL with bounded AppleScript fallback for DACs)
 
-    func toggleMute() -> String {
-        if let muted = Self.toggleDefaultOutputMute() {
-            return muted ? "Muted audio output" : "Unmuted audio output"
+    func toggleMute(completion: @escaping @MainActor (String) -> Void) {
+        workerQueue.async {
+            let message: String
+            if let muted = Self.toggleDefaultOutputMute() {
+                message = muted ? L10n.tr("Muted audio output") : L10n.tr("Unmuted audio output")
+            } else {
+                let res = BoundedSubprocessRunner.run(
+                    executablePath: "/usr/bin/osascript",
+                    arguments: ["-e", "set volume output muted (not (output muted of (get volume settings)))"],
+                    timeoutSeconds: 2.0
+                )
+                message = res.succeeded ? L10n.tr("Toggled audio mute") : L10n.tr("Could not toggle audio mute")
+            }
+            DispatchQueue.main.async { completion(message) }
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", "set volume output muted (not (output muted of (get volume settings)))"]
-        try? process.run()
-        return "Toggled audio mute"
     }
 
-    func adjustVolume(deltaPercent: Int) -> String {
-        if let next = Self.adjustDefaultOutputVolume(delta: Float(deltaPercent) / 100.0) {
-            return "Volume set to \(Int(round(next * 100)))%"
+    func adjustVolume(deltaPercent: Int, completion: @escaping @MainActor (String) -> Void) {
+        workerQueue.async {
+            let message: String
+            if let next = Self.adjustDefaultOutputVolume(delta: Float(deltaPercent) / 100.0) {
+                message = L10n.fmt("Volume set to %d%%", Int(round(next * 100)))
+            } else {
+                let sign = deltaPercent >= 0 ? "+" : "-"
+                let mag = abs(deltaPercent)
+                let res = BoundedSubprocessRunner.run(
+                    executablePath: "/usr/bin/osascript",
+                    arguments: [
+                        "-e",
+                        "set v to output volume of (get volume settings)\nset volume output volume (v \(sign) \(mag))",
+                    ],
+                    timeoutSeconds: 2.0
+                )
+                if res.succeeded {
+                    message = deltaPercent >= 0 ? L10n.tr("Volume increased") : L10n.tr("Volume decreased")
+                } else {
+                    message = L10n.tr("Could not adjust audio volume")
+                }
+            }
+            DispatchQueue.main.async { completion(message) }
         }
-        let sign = deltaPercent >= 0 ? "+" : "-"
-        let mag = abs(deltaPercent)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = [
-            "-e",
-            "set v to output volume of (get volume settings)\nset volume output volume (v \(sign) \(mag))",
-        ]
-        try? process.run()
-        return deltaPercent >= 0 ? "Volume increased" : "Volume decreased"
     }
 
-    func setVolume(percent: Int) -> String {
+    func setVolume(percent: Int, completion: @escaping @MainActor (String) -> Void) {
         let clamped = max(0, min(100, percent))
-        if Self.setDefaultOutputVolume(Float(clamped) / 100.0) {
-            return "Volume set to \(clamped)%"
+        workerQueue.async {
+            let message: String
+            if Self.setDefaultOutputVolume(Float(clamped) / 100.0) {
+                message = L10n.fmt("Volume set to %d%%", clamped)
+            } else {
+                let res = BoundedSubprocessRunner.run(
+                    executablePath: "/usr/bin/osascript",
+                    arguments: ["-e", "set volume output volume \(clamped)"],
+                    timeoutSeconds: 2.0
+                )
+                message = res.succeeded
+                    ? L10n.fmt("Volume set to %d%%", clamped)
+                    : L10n.tr("Could not set audio volume")
+            }
+            DispatchQueue.main.async { completion(message) }
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", "set volume output volume \(clamped)"]
-        try? process.run()
-        return "Volume set to \(clamped)%"
     }
 
     // MARK: - Nonisolated CoreAudio HAL Primitives
@@ -264,8 +294,8 @@ final class AudioDeviceService {
         var value: Unmanaged<CFString>?
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         let status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &value)
-        guard status == noErr, let cfStr = value?.takeUnretainedValue() else { return nil }
-        return cfStr as String
+        guard status == noErr else { return nil }
+        return CoreAudioCFStringBridge.consumeRetained(value)
     }
 
     private nonisolated static func transportLabel(for deviceID: AudioDeviceID) -> String? {

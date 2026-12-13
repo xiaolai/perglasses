@@ -59,6 +59,11 @@ public enum SystemCommandKind: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public var title: String {
+        LauncherL10n.tr(canonicalEnglishTitle)
+    }
+
+    /// Canonical English title always indexed alongside multilingual keywords regardless of active UI locale.
+    public var canonicalEnglishTitle: String {
         switch self {
         case .lockScreen: "Lock Screen"
         case .sleepDisplay: "Sleep Display"
@@ -103,44 +108,44 @@ public enum SystemCommandKind: String, CaseIterable, Identifiable, Sendable {
 
     public var subtitle: String {
         switch self {
-        case .lockScreen: "Lock this Mac immediately"
-        case .sleepDisplay: "Turn off displays without sleeping Mac"
-        case .sleep: "Put this Mac to sleep (requires confirmation)"
-        case .screenSaver: "Start the macOS Screen Saver"
-        case .restart: "Restart this Mac (requires confirmation)"
-        case .shutDown: "Shut down this Mac (requires confirmation)"
-        case .logOut: "Log out of the current macOS session (requires confirmation)"
-        case .toggleDarkMode: "Switch between Light and Dark appearance"
-        case .toggleDoNotDisturb: "Toggle Focus / Do Not Disturb or open Focus Settings"
-        case .keepAwake: "Prevent idle sleep using native IOKit assertion"
-        case .toggleMute: "Toggle default audio output mute state"
-        case .volumeUp: "Increase system output volume by 10%"
-        case .volumeDown: "Decrease system output volume by 10%"
-        case .setVolume: "Set system output volume percentage (e.g. vol 50)"
-        case .emptyTrash: "Permanently delete items in Trash (requires confirmation)"
-        case .trashDownloads: "Move files in ~/Downloads to Trash (requires confirmation)"
-        case .ejectAllDisks: "Safely unmount and eject all removable volumes"
-        case .openTrash: "Open the Trash folder in Finder"
-        case .openDownloads: "Open ~/Downloads in Finder"
-        case .showDesktop: "Reveal the desktop by moving open windows aside"
-        case .hideOtherApps: "Hide all background applications"
-        case .quitAllApps: "Quit all open user applications (requires confirmation)"
-        case .forceQuitFrontApp: "Force terminate the previously active app (requires confirmation)"
-        case .restartFinder: "Relaunch Finder cleanly"
-        case .restartDock: "Relaunch the macOS Dock"
-        case .toggleHiddenFiles: "Show or hide dotfiles in Finder"
-        case .toggleDesktopIcons: "Show or hide icons on the Desktop"
-        case .toggleDockAutoHide: "Turn Dock automatic hiding on or off"
-        case .flushDNSCache: "Clear the local macOS DNS resolver cache"
-        case .copyIPAddress: "Copy this Mac's local LAN IP address to clipboard"
-        case .copyMacOSVersion: "Copy macOS version and build number to clipboard"
-        case .screenshotSelection: "Capture a selected area to the clipboard"
-        case .screenshotWindow: "Capture a specific window to the clipboard"
-        case .screenshotFull: "Capture the entire screen to the clipboard"
-        case .openActivityMonitor: "Launch macOS Activity Monitor"
-        case .openConsole: "Launch macOS Console log viewer"
-        case .openInTerminal: "Open a new Terminal window"
-        case .characterViewer: "Open macOS Character Viewer"
+        case .lockScreen: LauncherL10n.tr("Lock this Mac immediately")
+        case .sleepDisplay: LauncherL10n.tr("Turn off displays without sleeping Mac")
+        case .sleep: LauncherL10n.tr("Put this Mac to sleep (requires confirmation)")
+        case .screenSaver: LauncherL10n.tr("Start the macOS Screen Saver")
+        case .restart: LauncherL10n.tr("Restart this Mac (requires confirmation)")
+        case .shutDown: LauncherL10n.tr("Shut down this Mac (requires confirmation)")
+        case .logOut: LauncherL10n.tr("Log out of the current macOS session (requires confirmation)")
+        case .toggleDarkMode: LauncherL10n.tr("Switch between Light and Dark appearance")
+        case .toggleDoNotDisturb: LauncherL10n.tr("Toggle Focus / Do Not Disturb or open Focus Settings")
+        case .keepAwake: LauncherL10n.tr("Prevent idle sleep using native IOKit assertion")
+        case .toggleMute: LauncherL10n.tr("Toggle default audio output mute state")
+        case .volumeUp: LauncherL10n.tr("Increase system output volume by 10%")
+        case .volumeDown: LauncherL10n.tr("Decrease system output volume by 10%")
+        case .setVolume: LauncherL10n.tr("Set system output volume percentage (e.g. vol 50)")
+        case .emptyTrash: LauncherL10n.tr("Permanently delete items in Trash (requires confirmation)")
+        case .trashDownloads: LauncherL10n.tr("Move files in ~/Downloads to Trash (requires confirmation)")
+        case .ejectAllDisks: LauncherL10n.tr("Safely unmount and eject all removable volumes")
+        case .openTrash: LauncherL10n.tr("Open the Trash folder in Finder")
+        case .openDownloads: LauncherL10n.tr("Open ~/Downloads in Finder")
+        case .showDesktop: LauncherL10n.tr("Reveal the desktop by moving open windows aside")
+        case .hideOtherApps: LauncherL10n.tr("Hide all background applications")
+        case .quitAllApps: LauncherL10n.tr("Quit all open user applications (requires confirmation)")
+        case .forceQuitFrontApp: LauncherL10n.tr("Force terminate the previously active app (requires confirmation)")
+        case .restartFinder: LauncherL10n.tr("Relaunch Finder cleanly")
+        case .restartDock: LauncherL10n.tr("Relaunch the macOS Dock")
+        case .toggleHiddenFiles: LauncherL10n.tr("Show or hide dotfiles in Finder")
+        case .toggleDesktopIcons: LauncherL10n.tr("Show or hide icons on the Desktop")
+        case .toggleDockAutoHide: LauncherL10n.tr("Turn Dock automatic hiding on or off")
+        case .flushDNSCache: LauncherL10n.tr("Clear the local macOS DNS resolver cache")
+        case .copyIPAddress: LauncherL10n.tr("Copy this Mac's local LAN IP address to clipboard")
+        case .copyMacOSVersion: LauncherL10n.tr("Copy macOS version and build number to clipboard")
+        case .screenshotSelection: LauncherL10n.tr("Capture a selected area to the clipboard")
+        case .screenshotWindow: LauncherL10n.tr("Capture a specific window to the clipboard")
+        case .screenshotFull: LauncherL10n.tr("Capture the entire screen to the clipboard")
+        case .openActivityMonitor: LauncherL10n.tr("Launch macOS Activity Monitor")
+        case .openConsole: LauncherL10n.tr("Launch macOS Console log viewer")
+        case .openInTerminal: LauncherL10n.tr("Open a new Terminal window")
+        case .characterViewer: LauncherL10n.tr("Open macOS Character Viewer")
         }
     }
 
@@ -312,20 +317,20 @@ public struct SystemCommandInvocation: Equatable, Sendable {
 
     public var title: String {
         if kind == .setVolume, let pct = volumePercent {
-            return "Set Volume to \(pct)%"
+            return LauncherL10n.fmt("Set Volume to %d%%", pct)
         }
         if kind == .keepAwake, isActive {
-            return "Keep Mac Awake (Active)"
+            return LauncherL10n.tr("Keep Mac Awake (Active)")
         }
         return kind.title
     }
 
     public var subtitle: String {
         if kind == .setVolume, let pct = volumePercent {
-            return "Set system audio output volume to \(pct)%"
+            return LauncherL10n.fmt("Set system audio output volume to %d%%", pct)
         }
         if kind == .keepAwake, isActive {
-            return "Preventing idle sleep via IOKit assertion — press Return to stop"
+            return LauncherL10n.tr("Preventing idle sleep via IOKit assertion — press Return to stop")
         }
         return kind.subtitle
     }
@@ -340,8 +345,8 @@ public nonisolated enum SystemCommandCatalog {
     }
 
     private static let indexed: [IndexedCommand] = SystemCommandKind.allCases.map { kind in
-        let titleKeys = MultilingualSearchNormalizer.combinedSearchKeys(primaryName: kind.title)
-        let firstKW = kind.keywords.first ?? kind.title
+        let titleKeys = MultilingualSearchNormalizer.combinedSearchKeys(primaryName: kind.canonicalEnglishTitle)
+        let firstKW = kind.keywords.first ?? kind.canonicalEnglishTitle
         let keywordKeys = MultilingualSearchNormalizer.combinedSearchKeys(
             primaryName: firstKW,
             aliases: Array(kind.keywords.dropFirst())
@@ -456,66 +461,24 @@ public nonisolated enum SystemCommandCatalog {
         return best
     }
 
+    private static let keyScoreOptions = MultilingualSearchNormalizer.ScoreOptions(
+        includePrimaryBonus: false,
+        minFoldedContainsLength: 3,
+        minCompactContainsLength: nil,
+        minASCIIPrefixLength: 2,
+        minLatinContainsLength: 3,
+        minInitialsLength: 2,
+        allowChoseongContains: false
+    )
+
     private static func matchKeys(
         query: MultilingualSearchNormalizer.PreparedQuery,
         queryTokens: [String],
         keys: MultilingualSearchNormalizer.CombinedSearchKeys,
         bonus: Double
     ) -> Double? {
-        let q = query.folded
-        let qc = query.compact
-        var best: Double?
-
-        func consider(_ candidate: Double) {
-            let total = candidate + bonus
-            if best == nil || total > best! { best = total }
-        }
-
-        for folded in keys.foldedNames {
-            if folded == q {
-                consider(120)
-            } else if folded.hasPrefix(q) {
-                consider(105 - Double(min(folded.count - q.count, 40)) * 0.1)
-            } else if folded.contains(" " + q) {
-                consider(92)
-            } else if q.count >= 3 && folded.contains(q) {
-                consider(78)
-            }
-        }
-
-        if !qc.isEmpty {
-            for compact in keys.compactNames {
-                if compact == qc {
-                    consider(116)
-                } else if compact.hasPrefix(qc) {
-                    consider(100)
-                }
-            }
-        }
-
-        if query.isChoseongOnly && !query.choseong.isEmpty {
-            for cho in keys.hangulChoseongs {
-                if cho == query.choseong { consider(112) }
-                else if cho.hasPrefix(query.choseong) { consider(96) }
-            }
-        }
-
-        if query.isASCIIAlphaNumeric && qc.count >= 2 {
-            for latin in keys.latinCompact {
-                if latin == qc { consider(110) }
-                else if latin.hasPrefix(qc) { consider(95) }
-                else if qc.count >= 3 && latin.contains(qc) { consider(80) }
-            }
-            for spaced in keys.latinSpaced {
-                if spaced == q { consider(110) }
-                else if spaced.hasPrefix(q) { consider(95) }
-                else if spaced.contains(" " + q) { consider(84) }
-            }
-            for initStr in keys.initials {
-                if initStr == qc { consider(96) }
-                else if qc.count >= 2 && initStr.hasPrefix(qc) { consider(84) }
-            }
-        }
+        var best = MultilingualSearchNormalizer.score(query: query, keys: keys, options: keyScoreOptions)
+            .map { $0 + bonus }
 
         if queryTokens.count >= 2 {
             let allTargets = keys.foldedNames.flatMap {
@@ -524,7 +487,7 @@ public nonisolated enum SystemCommandCatalog {
             if !allTargets.isEmpty && queryTokens.allSatisfy({ qt in
                 allTargets.contains { $0 == qt || $0.hasPrefix(qt) }
             }) {
-                consider(98)
+                best = max(best ?? 0, 98 + bonus)
             }
         }
 
@@ -565,9 +528,9 @@ public struct AudioOutputDevice: Identifiable, Equatable, Sendable {
     public var subtitle: String {
         var parts: [String] = []
         if isDefault {
-            parts.append("Current Output ✓")
+            parts.append(LauncherL10n.tr("Current Output ✓"))
         } else {
-            parts.append("Audio Output")
+            parts.append(LauncherL10n.tr("Audio Output"))
         }
         if let transportType, !transportType.isEmpty {
             parts.append(transportType)
@@ -642,38 +605,19 @@ public nonisolated enum AudioDeviceMatcher {
             break
         }
 
-        let q = effectiveQuery.folded
-        let qc = effectiveQuery.compact
+        let audioScoreOptions = MultilingualSearchNormalizer.ScoreOptions(
+            includePrimaryBonus: false,
+            minFoldedContainsLength: 2,
+            minCompactContainsLength: 3,
+            minASCIIPrefixLength: 2,
+            minLatinContainsLength: nil,
+            minInitialsLength: 2,
+            allowChoseongContains: false
+        )
 
         var scored: [(AudioOutputDevice, Double)] = []
         for device in devices {
-            var best: Double?
-            func consider(_ val: Double) {
-                if best == nil || val > best! { best = val }
-            }
-            for folded in device.searchKeys.foldedNames {
-                if folded == q { consider(130) }
-                else if folded.hasPrefix(q) { consider(112) }
-                else if folded.contains(" " + q) { consider(100) }
-                else if q.count >= 2 && folded.contains(q) { consider(86) }
-            }
-            if !qc.isEmpty {
-                for compact in device.searchKeys.compactNames {
-                    if compact == qc { consider(124) }
-                    else if compact.hasPrefix(qc) { consider(104) }
-                    else if qc.count >= 3 && compact.contains(qc) { consider(82) }
-                }
-            }
-            if effectiveQuery.isASCIIAlphaNumeric && qc.count >= 2 {
-                for latin in device.searchKeys.latinCompact {
-                    if latin == qc { consider(110) }
-                    else if latin.hasPrefix(qc) { consider(94) }
-                }
-                for initStr in device.searchKeys.initials {
-                    if initStr == qc { consider(92) }
-                }
-            }
-            if let s = best {
+            if let s = MultilingualSearchNormalizer.score(query: effectiveQuery, keys: device.searchKeys, options: audioScoreOptions) {
                 scored.append((device, s + (device.isDefault ? 2.0 : 0.0)))
             }
         }
@@ -753,7 +697,7 @@ public struct OpenWindowItem: Identifiable, Equatable, Sendable {
         if let displayLabel, !displayLabel.isEmpty {
             return "\(appName) · \(displayLabel)"
         }
-        return "\(appName) · Open Window"
+        return "\(appName) · \(LauncherL10n.tr("Open Window"))"
     }
 
     public static func == (lhs: OpenWindowItem, rhs: OpenWindowItem) -> Bool {
@@ -841,8 +785,16 @@ public nonisolated enum WindowSwitcherIndex {
         }
 
         let q = prepared.folded
-        let qc = prepared.compact
         let queryTokens = q.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        let translitOptions = MultilingualSearchNormalizer.ScoreOptions(
+            includePrimaryBonus: false,
+            minFoldedContainsLength: 99,
+            minCompactContainsLength: nil,
+            minASCIIPrefixLength: 2,
+            minLatinContainsLength: 3,
+            minInitialsLength: 99,
+            allowChoseongContains: false
+        )
 
         var scored: [(OpenWindowItem, Double, Int)] = []
         for (idx, win) in windows.enumerated() {
@@ -870,23 +822,9 @@ public nonisolated enum WindowSwitcherIndex {
                 else if q.count >= 2 && appFolded.contains(q) { consider(84) }
             }
 
-            if prepared.isChoseongOnly && !prepared.choseong.isEmpty {
-                for cho in win.searchKeys.hangulChoseongs {
-                    if cho == prepared.choseong { consider(112) }
-                    else if cho.hasPrefix(prepared.choseong) { consider(96) }
-                }
-            }
-
-            if prepared.isASCIIAlphaNumeric && qc.count >= 2 {
-                for latin in win.searchKeys.latinCompact {
-                    if latin == qc { consider(110) }
-                    else if latin.hasPrefix(qc) { consider(94) }
-                    else if qc.count >= 3 && latin.contains(qc) { consider(80) }
-                }
-                for spaced in win.searchKeys.latinSpaced {
-                    if spaced == q { consider(110) }
-                    else if spaced.hasPrefix(q) { consider(94) }
-                    else if spaced.contains(" " + q) { consider(84) }
+            if prepared.isChoseongOnly || (prepared.isASCIIAlphaNumeric && prepared.compact.count >= 2) {
+                if let shared = MultilingualSearchNormalizer.score(query: prepared, keys: win.searchKeys, options: translitOptions) {
+                    consider(shared)
                 }
             }
 

@@ -146,7 +146,7 @@ nonisolated struct AppSettings: Sendable {
             spotlightFallbackEnabled: defaults.object(forKey: "spotlightFallbackEnabled") == nil
                 || defaults.bool(forKey: "spotlightFallbackEnabled"),
             defaultCurrency: Converter.resolvedDefaultCurrency(defaults.string(forKey: "defaultCurrency")),
-            liveFXRatesEnabled: defaults.object(forKey: "liveFXRatesEnabled") == nil || defaults.bool(forKey: "liveFXRatesEnabled"),
+            liveFXRatesEnabled: defaults.bool(forKey: "liveFXRatesEnabled"),
             doubleTapCommandEnabled: defaults.bool(forKey: "doubleTapCommandEnabled"),
             menuBarSearchEnabled: defaults.object(forKey: "menuBarSearchEnabled") == nil || defaults.bool(forKey: "menuBarSearchEnabled"),
             contactsSearchEnabled: defaults.bool(forKey: "contactsSearchEnabled"),

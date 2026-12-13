@@ -307,6 +307,17 @@ public nonisolated enum MenuBarIndex {
         return Array(scored.prefix(limit).map(\.0))
     }
 
+    private static let titleScoreOptions = MultilingualSearchNormalizer.ScoreOptions(
+        includePrimaryBonus: false,
+        minFoldedContainsLength: 2,
+        minCompactContainsLength: 2,
+        minASCIIPrefixLength: 2,
+        minLatinContainsLength: 3,
+        minInitialsLength: 2,
+        allowChoseongContains: true,
+        scale: 1.08
+    )
+
     /// Computes a deterministic relevance score for a single `MenuBarCommand`, or `nil` if it does not match.
     public static func score(
         query: MultilingualSearchNormalizer.PreparedQuery,
@@ -315,65 +326,13 @@ public nonisolated enum MenuBarIndex {
     ) -> Double? {
         let q = query.folded
         let qc = query.compact
-        var best: Double?
+        var best = MultilingualSearchNormalizer.score(query: query, keys: command.titleKeys, options: titleScoreOptions)
 
         func consider(_ candidate: Double) {
             if best == nil || candidate > best! { best = candidate }
         }
 
-        // 1. Direct leaf title matches (highest priority)
-        let titleKeys = command.titleKeys
-        for folded in titleKeys.foldedNames {
-            if folded == q {
-                consider(130)
-            } else if folded.hasPrefix(q) {
-                consider(112 - Double(min(folded.count - q.count, 40)) * 0.15)
-            } else if folded.contains(" " + q) {
-                consider(98 - Double(min(folded.count - q.count, 40)) * 0.1)
-            } else if q.count >= 2 && folded.contains(q) {
-                consider(84 - Double(min(folded.count - q.count, 40)) * 0.1)
-            }
-        }
-
-        if !qc.isEmpty {
-            for compact in titleKeys.compactNames {
-                if compact == qc {
-                    consider(126)
-                } else if compact.hasPrefix(qc) {
-                    consider(106 - Double(min(compact.count - qc.count, 40)) * 0.1)
-                } else if qc.count >= 2 && compact.contains(qc) {
-                    consider(82)
-                }
-            }
-        }
-
-        // 2. Multilingual transliteration / Pinyin / Romaji / Hangul Choseong matching on title & full path
-        if query.isChoseongOnly && !query.choseong.isEmpty {
-            for cho in titleKeys.hangulChoseongs {
-                if cho == query.choseong { consider(115) }
-                else if cho.hasPrefix(query.choseong) { consider(96) }
-                else if cho.contains(query.choseong) { consider(84) }
-            }
-        }
-
-        if query.isASCIIAlphaNumeric && qc.count >= 2 {
-            for latin in titleKeys.latinCompact {
-                if latin == qc { consider(112) }
-                else if latin.hasPrefix(qc) { consider(96) }
-                else if qc.count >= 3 && latin.contains(qc) { consider(82) }
-            }
-            for spaced in titleKeys.latinSpaced {
-                if spaced == q { consider(112) }
-                else if spaced.hasPrefix(q) { consider(96) }
-                else if spaced.contains(" " + q) { consider(86) }
-            }
-            for initStr in titleKeys.initials {
-                if initStr == qc { consider(98) }
-                else if qc.count >= 2 && initStr.hasPrefix(qc) { consider(86) }
-            }
-        }
-
-        // 3. Multi-word token matching across leaf title ("export pdf" -> "Export as PDF…")
+        // Multi-word token matching across leaf title ("export pdf" -> "Export as PDF…") and breadcrumb path
         if queryTokens.count >= 2 {
             if allTokensMatch(queryTokens, against: command.titleTokens) {
                 consider(108 - Double(min(command.title.count, 50)) * 0.1)

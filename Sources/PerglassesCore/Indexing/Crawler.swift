@@ -267,8 +267,6 @@ enum GitFiles {
     /// Paths relative to `repo`, or nil when git can't say (no git, not a repo, an error). The git is `FileSystem.git`.
     static func list(_ repo: String) -> Set<String>? {
         guard let git = FileSystem.git else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: git)
         // A repo that arrived unzipped or copied keeps its own .git/config, which can name a program (core.fsmonitor
         // runs for ls-files; hooks could for anything else): those settings are overridden, and the system's and
         // the user's config files are left out, so no config git reads here can run anything.
@@ -277,23 +275,18 @@ enum GitFiles {
         #else
         let nullDevice = "/dev/null"
         #endif
-        process.arguments = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=\(nullDevice)", "-C", repo,
-                             "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
-        // Reading only: never wait for, or take, the repo's lock (an editor's git may be busy in it).
-        process.environment = ["GIT_OPTIONAL_LOCKS": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": nullDevice,
-                               "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-        return Set(data.split(separator: 0).compactMap { String(data: Data($0), encoding: .utf8) })
+        let result = BoundedSubprocessRunner.run(
+            executablePath: git,
+            arguments: ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=\(nullDevice)", "-C", repo,
+                        "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            // Reading only: never wait for, or take, the repo's lock (an editor's git may be busy in it).
+            environment: ["GIT_OPTIONAL_LOCKS": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": nullDevice,
+                          "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()],
+            timeoutSeconds: 15.0,
+            maxOutputBytes: nil,
+            captureStderr: false
+        )
+        guard result.succeeded else { return nil }
+        return Set(result.stdout.split(separator: 0).compactMap { String(data: Data($0), encoding: .utf8) })
     }
 }

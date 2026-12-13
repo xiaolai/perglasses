@@ -582,7 +582,7 @@
             { "file": "Sources/PerglassesLauncher/LauncherData.swift", "symbol": "PathEntry" },
             { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "PanelAction" },
             { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "40 where modifiers == .command" },
-            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "toggleActionPalette" }
+            { "file": "Sources/PerglassesApp/Search/EntryPreviewPane.swift", "symbol": "toggleActionPalette" }
           ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Path navigation and ⌘K action palette live in the Spotlight panel." },
@@ -897,7 +897,7 @@
             { "file": "Sources/PerglassesLauncher/PanelWindowGeometry.swift", "symbol": "placedWindowFrame" },
             { "file": "Sources/PerglassesLauncher/PanelWindowGeometry.swift", "symbol": "isInteractivePoint" },
             { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "SearchPanelView" },
-            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "struct SearchField" },
+            { "file": "Sources/PerglassesApp/Search/FileDragView.swift", "symbol": "struct SearchField" },
             { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "panelSearchFieldHeight" },
             { "file": "Sources/PerglassesApp/DesignSystem/AdaptiveGlass.swift", "symbol": "glassEffect" },
             { "file": "Sources/PerglassesApp/DesignSystem/PerglassesTokens.swift", "symbol": "PerglassesTokens" },
@@ -1792,7 +1792,7 @@
             { "file": "Sources/PerglassesCore/Search/QueryFilterParser.swift", "symbol": "QueryFilterParser" },
             { "file": "Sources/PerglassesCore/Platform/SpotlightMetadataBridge.swift", "symbol": "SpotlightMetadataBridge" },
             { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "searchSpotlight" },
-            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "SpotlightProvenanceBadge" }
+            { "file": "Sources/PerglassesApp/Search/UnifiedResultList.swift", "symbol": "SpotlightProvenanceBadge" }
           ]
         },
         "main_window": {
@@ -1849,7 +1849,7 @@
             { "file": "Sources/PerglassesLauncher/Converter.swift", "symbol": "enum Converter" },
             { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case conversion" },
             { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "Converter.evaluate" },
-            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "case let .conversion(conv):" }
+            { "file": "Sources/PerglassesApp/Search/EntryPreviewPane.swift", "symbol": "case let .conversion(conv):" }
           ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Instant unit, currency, and timezone conversions belong to the Spotlight panel." },
@@ -1976,7 +1976,7 @@
             { "file": "Sources/PerglassesApp/Launcher/MenuBarCatalog.swift", "symbol": "MenuBarCatalog" },
             { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case menuCommand" },
             { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "prepareForFrontmostApp" },
-            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "case let .menuCommand(cmd):" }
+            { "file": "Sources/PerglassesApp/Search/EntryPreviewPane.swift", "symbol": "case let .menuCommand(cmd):" }
           ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Active-app menu search is invoked from the floating Spotlight panel." },
@@ -2022,7 +2022,7 @@
             { "file": "Sources/PerglassesLauncher/PGFlow.swift", "symbol": "matchWorkflowsDetailed" },
             { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case shortcut" },
             { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "shortcutsCatalog" },
-            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "quickKeyPillText" }
+            { "file": "Sources/PerglassesApp/Search/UnifiedResultList.swift", "symbol": "quickKeyPillText" }
           ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Shortcuts execution and 2-letter Quick Keys trigger from the Spotlight panel." },
@@ -2068,7 +2068,7 @@
             { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case calendarEvent" },
             { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case reminder" },
             { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "joinMeeting" },
-            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "contactAvatar" }
+            { "file": "Sources/PerglassesApp/Search/UnifiedResultList.swift", "symbol": "contactAvatar" }
           ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Quick personal data lookup and 1-click meeting join belong to the Spotlight panel." },

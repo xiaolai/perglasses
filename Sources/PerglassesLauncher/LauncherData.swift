@@ -599,12 +599,21 @@ public struct PathEntry: Identifiable, Equatable, Sendable {
     public let name: String
     public let url: URL
     public let isDirectory: Bool
+    public let fileSizeBytes: Int64?
+    public let modifiedTimestamp: TimeInterval?
 
-    public init(url: URL, isDirectory: Bool) {
+    public init(
+        url: URL,
+        isDirectory: Bool,
+        fileSizeBytes: Int64? = nil,
+        modifiedTimestamp: TimeInterval? = nil
+    ) {
         self.id = url.path
         self.name = url.lastPathComponent
         self.url = url
         self.isDirectory = isDirectory
+        self.fileSizeBytes = fileSizeBytes
+        self.modifiedTimestamp = modifiedTimestamp
     }
 }
 
@@ -633,18 +642,26 @@ public nonisolated enum PathNavigator {
 
         let showHidden = filterPrefix.hasPrefix(".")
         let dirURL = URL(fileURLWithPath: dirPath)
+        let prefetchedKeys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
         guard let urls = try? fm.contentsOfDirectory(
             at: dirURL,
-            includingPropertiesForKeys: [.isDirectoryKey],
+            includingPropertiesForKeys: prefetchedKeys,
             options: showHidden ? [] : [.skipsHiddenFiles]
         ) else { return [] }
 
         var entries: [PathEntry] = []
+        let keySet = Set(prefetchedKeys)
         for url in urls {
             let name = url.lastPathComponent
             if !filterPrefix.isEmpty && !name.lowercased().hasPrefix(filterPrefix) { continue }
-            let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            entries.append(PathEntry(url: url, isDirectory: isDirectory))
+            let vals = try? url.resourceValues(forKeys: keySet)
+            let isDirectory = vals?.isDirectory ?? false
+            entries.append(PathEntry(
+                url: url,
+                isDirectory: isDirectory,
+                fileSizeBytes: isDirectory ? nil : vals?.fileSize.map(Int64.init),
+                modifiedTimestamp: vals?.contentModificationDate?.timeIntervalSince1970
+            ))
         }
         entries.sort {
             if $0.isDirectory != $1.isDirectory { return $0.isDirectory && !$1.isDirectory }

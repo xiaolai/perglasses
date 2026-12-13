@@ -10,11 +10,11 @@ public enum ConversionCategory: String, Equatable, Sendable, CaseIterable {
 
     public var categoryLabel: String {
         switch self {
-        case .unit: "Unit Conversion"
-        case .currency: "Currency"
-        case .timezone: "World Clock"
-        case .date: "Date Math"
-        case .unixEpoch: "Unix Timestamp"
+        case .unit: LauncherL10n.tr("Unit Conversion")
+        case .currency: LauncherL10n.tr("Currency")
+        case .timezone: LauncherL10n.tr("World Clock")
+        case .date: LauncherL10n.tr("Date Math")
+        case .unixEpoch: LauncherL10n.tr("Unix Timestamp")
         }
     }
 
@@ -88,7 +88,7 @@ public struct CurrencyRateSnapshot: Codable, Equatable, Sendable {
     }
 
     public var attributionText: String {
-        isLive ? "Rates as of \(dateString)" : "Offline reference rate"
+        isLive ? LauncherL10n.fmt("Rates as of %@", dateString) : LauncherL10n.tr("Offline reference rate")
     }
 }
 
@@ -235,11 +235,20 @@ public final class CurrencyRateStore: @unchecked Sendable {
         return (payload.date, payload.rates)
     }
 
+    private static let ephemeralSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.waitsForConnectivity = false
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
     private static func fetchFrankfurterRates() async -> (date: String, rates: [String: Double])? {
         guard let url = URL(string: "https://api.frankfurter.dev/v1/latest?base=USD") else { return nil }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         request.setValue("Perglasses/1.0", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await ephemeralSession.data(for: request),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode) else {
             return nil
@@ -357,10 +366,10 @@ public nonisolated enum Converter {
                 subtitle: "Unix seconds · \(utcISO)",
                 rateOrMetaNote: "UTC \(utcISO)",
                 details: [
-                    ConversionDetail(label: "Seconds", value: "\(secs)"),
-                    ConversionDetail(label: "Milliseconds", value: "\(millis)"),
-                    ConversionDetail(label: "UTC (ISO-8601)", value: utcISO),
-                    ConversionDetail(label: "Local (\(timeZoneShortLabel(localTimeZone, at: now)))", value: localStr),
+                    ConversionDetail(label: LauncherL10n.tr("Seconds"), value: "\(secs)"),
+                    ConversionDetail(label: LauncherL10n.tr("Milliseconds"), value: "\(millis)"),
+                    ConversionDetail(label: LauncherL10n.tr("UTC (ISO-8601)"), value: utcISO),
+                    ConversionDetail(label: LauncherL10n.fmt("Local (%@)", timeZoneShortLabel(localTimeZone, at: now)), value: localStr),
                 ]
             )
         }
@@ -417,10 +426,10 @@ public nonisolated enum Converter {
             subtitle: "\(utcISO) · \(rel)",
             rateOrMetaNote: "\(unitLabel) · \(tzLabel)",
             details: [
-                ConversionDetail(label: "Local (\(tzLabel))", value: localStr),
-                ConversionDetail(label: "UTC (ISO-8601)", value: utcISO),
-                ConversionDetail(label: "Relative", value: rel),
-                ConversionDetail(label: "Unix Seconds", value: "\(Int64(seconds.rounded(.towardZero)))"),
+                ConversionDetail(label: LauncherL10n.fmt("Local (%@)", tzLabel), value: localStr),
+                ConversionDetail(label: LauncherL10n.tr("UTC (ISO-8601)"), value: utcISO),
+                ConversionDetail(label: LauncherL10n.tr("Relative"), value: rel),
+                ConversionDetail(label: LauncherL10n.tr("Unix Seconds"), value: "\(Int64(seconds.rounded(.towardZero)))"),
             ]
         )
     }
@@ -450,10 +459,10 @@ public nonisolated enum Converter {
                 subtitle: "\(yearForWeek)-W\(String(format: "%02d", week)) · \(prettyDate)",
                 rateOrMetaNote: "Day \(dayOfYear) of \(yearForWeek)",
                 details: [
-                    ConversionDetail(label: "ISO Week", value: "\(yearForWeek)-W\(String(format: "%02d", week))"),
-                    ConversionDetail(label: "Today", value: prettyDate),
-                    ConversionDetail(label: "ISO Date", value: isoDate),
-                    ConversionDetail(label: "Day of Year", value: "\(dayOfYear)"),
+                    ConversionDetail(label: LauncherL10n.tr("ISO Week"), value: "\(yearForWeek)-W\(String(format: "%02d", week))"),
+                    ConversionDetail(label: LauncherL10n.tr("Today"), value: prettyDate),
+                    ConversionDetail(label: LauncherL10n.tr("ISO Date"), value: isoDate),
+                    ConversionDetail(label: LauncherL10n.tr("Day of Year"), value: "\(dayOfYear)"),
                 ]
             )
         }
@@ -470,9 +479,9 @@ public nonisolated enum Converter {
                 subtitle: "Local: \(localStr)",
                 rateOrMetaNote: "UTC+0",
                 details: [
-                    ConversionDetail(label: "ISO-8601", value: iso),
-                    ConversionDetail(label: "Local", value: localStr),
-                    ConversionDetail(label: "Unix Epoch", value: "\(Int64(now.timeIntervalSince1970))"),
+                    ConversionDetail(label: LauncherL10n.tr("ISO-8601"), value: iso),
+                    ConversionDetail(label: LauncherL10n.tr("Local"), value: localStr),
+                    ConversionDetail(label: LauncherL10n.tr("Unix Epoch"), value: "\(Int64(now.timeIntervalSince1970))"),
                 ]
             )
         }
@@ -566,10 +575,10 @@ public nonisolated enum Converter {
             subtitle: "\(label) · \(breakdown)",
             rateOrMetaNote: breakdown,
             details: [
-                ConversionDetail(label: "From", value: formatMediumDate(startDay, timeZone: timeZone)),
-                ConversionDetail(label: "To", value: formatMediumDate(endDay, timeZone: timeZone)),
-                ConversionDetail(label: "Weeks", value: breakdown),
-                ConversionDetail(label: "Hours", value: "\(days * 24) hr"),
+                ConversionDetail(label: LauncherL10n.tr("From"), value: formatMediumDate(startDay, timeZone: timeZone)),
+                ConversionDetail(label: LauncherL10n.tr("To"), value: formatMediumDate(endDay, timeZone: timeZone)),
+                ConversionDetail(label: LauncherL10n.tr("Weeks"), value: breakdown),
+                ConversionDetail(label: LauncherL10n.tr("Hours"), value: "\(days * 24) hr"),
             ]
         )
     }
@@ -718,10 +727,10 @@ public nonisolated enum Converter {
             subtitle: "\(iso) · \(yearForWeek)-W\(String(format: "%02d", week))",
             rateOrMetaNote: "\(dayDiff >= 0 ? "+" : "")\(dayDiff) days",
             details: [
-                ConversionDetail(label: "Date", value: pretty),
-                ConversionDetail(label: "ISO-8601", value: iso),
-                ConversionDetail(label: "ISO Week", value: "\(yearForWeek)-W\(String(format: "%02d", week))"),
-                ConversionDetail(label: "Day Offset", value: "\(dayDiff >= 0 ? "+" : "")\(dayDiff) days"),
+                ConversionDetail(label: LauncherL10n.tr("Date"), value: pretty),
+                ConversionDetail(label: LauncherL10n.tr("ISO-8601"), value: iso),
+                ConversionDetail(label: LauncherL10n.tr("ISO Week"), value: "\(yearForWeek)-W\(String(format: "%02d", week))"),
+                ConversionDetail(label: LauncherL10n.tr("Day Offset"), value: "\(dayDiff >= 0 ? "+" : "")\(dayDiff) days"),
             ]
         )
     }
@@ -896,9 +905,9 @@ public nonisolated enum Converter {
             rateOrMetaNote: "\(abbrev) (\(utcOffset)) · \(deltaLabel) from \(localAbbrev)",
             details: [
                 ConversionDetail(label: target.displayName, value: "\(timeStr) · \(dateStr)"),
-                ConversionDetail(label: "Offset", value: "\(abbrev) (\(utcOffset))"),
-                ConversionDetail(label: "Difference", value: "\(deltaLabel) from \(localAbbrev) (\(localClock))"),
-                ConversionDetail(label: "IANA Zone", value: target.timeZone.identifier),
+                ConversionDetail(label: LauncherL10n.tr("Offset"), value: "\(abbrev) (\(utcOffset))"),
+                ConversionDetail(label: LauncherL10n.tr("Difference"), value: "\(deltaLabel) from \(localAbbrev) (\(localClock))"),
+                ConversionDetail(label: LauncherL10n.tr("IANA Zone"), value: target.timeZone.identifier),
             ]
         )
     }
@@ -954,8 +963,8 @@ public nonisolated enum Converter {
             details: [
                 ConversionDetail(label: srcLabel, value: "\(srcTime) \(srcAbbrev) (\(srcOffset))"),
                 ConversionDetail(label: dstLabel, value: "\(dstTime) \(dstAbbrev) · \(dstDateStr)"),
-                ConversionDetail(label: "Offset Delta", value: "\(deltaLabel)\(dayDiff == 0 ? "" : (dayDiff > 0 ? " · Next day" : " · Previous day"))"),
-                ConversionDetail(label: "UTC (ISO-8601)", value: formatISO8601UTC(moment)),
+                ConversionDetail(label: LauncherL10n.tr("Offset Delta"), value: "\(deltaLabel)\(dayDiff == 0 ? "" : (dayDiff > 0 ? " · Next day" : " · Previous day"))"),
+                ConversionDetail(label: LauncherL10n.tr("UTC (ISO-8601)"), value: formatISO8601UTC(moment)),
             ]
         )
     }
@@ -1481,25 +1490,31 @@ public nonisolated enum Converter {
             subtitle: "\(srcDisplay) · \(snapshot.attributionText)",
             rateOrMetaNote: "\(unitRateStr) · \(snapshot.attributionText)",
             details: [
-                ConversionDetail(label: "Exchange Rate", value: unitRateStr),
-                ConversionDetail(label: "Inverse Rate", value: inverseRateStr),
-                ConversionDetail(label: "Source", value: snapshot.attributionText),
+                ConversionDetail(label: LauncherL10n.tr("Exchange Rate"), value: unitRateStr),
+                ConversionDetail(label: LauncherL10n.tr("Inverse Rate"), value: inverseRateStr),
+                ConversionDetail(label: LauncherL10n.tr("Source"), value: snapshot.attributionText),
             ]
         )
     }
 
     private static func formatCurrencyDisplay(_ value: Double, info: CurrencyInfo) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = true
-        formatter.minimumFractionDigits = info.decimals
-        formatter.maximumFractionDigits = info.decimals
+        let minDigits: Int
+        let maxDigits: Int
         if abs(value) > 0 && abs(value) < 0.01 && info.decimals <= 2 {
-            formatter.minimumFractionDigits = 4
-            formatter.maximumFractionDigits = 6
+            minDigits = 4
+            maxDigits = 6
+        } else {
+            minDigits = info.decimals
+            maxDigits = info.decimals
         }
-        let numStr = formatter.string(from: NSNumber(value: value)) ?? String(format: "%.2f", value)
+        let numStr = CachedFormatters.formatNumber(
+            NSNumber(value: value),
+            style: .decimal,
+            minFractionDigits: minDigits,
+            maxFractionDigits: maxDigits,
+            usesGroupingSeparator: true,
+            locale: Locale(identifier: "en_US_POSIX")
+        ) ?? String(format: "%.2f", value)
         if info.symbol.isEmpty {
             return "\(numStr) \(info.code)"
         }
@@ -1777,22 +1792,22 @@ public nonisolated enum Converter {
         let raw = formatRawDecimal(convertedValue, maxDecimals: 6)
 
         var details: [ConversionDetail] = [
-            ConversionDetail(label: "From", value: srcStr),
-            ConversionDetail(label: "To", value: formatted),
+            ConversionDetail(label: LauncherL10n.tr("From"), value: srcStr),
+            ConversionDetail(label: LauncherL10n.tr("To"), value: formatted),
         ]
         // Add helpful cross-reference for temperature (Kelvin) or storage (IEC vs SI)
         if case let (.temperature(s), _) = (source.dimension, target.dimension) {
             let kelvin = Measurement(value: value, unit: s).converted(to: .kelvin).value
             if target.displaySymbol != "K" {
-                details.append(ConversionDetail(label: "Kelvin", value: "\(formatCleanNumber(kelvin, maxDecimals: 2)) K"))
+                details.append(ConversionDetail(label: LauncherL10n.tr("Kelvin"), value: "\(formatCleanNumber(kelvin, maxDecimals: 2)) K"))
             }
         } else if case let (.storage(s), _) = (source.dimension, target.dimension) {
             let bytes = Measurement(value: value, unit: s).converted(to: .bytes).value
             if target.displaySymbol != "GiB" && bytes >= 1024 * 1024 {
                 let gib = Measurement(value: value, unit: s).converted(to: .gibibytes).value
-                details.append(ConversionDetail(label: "Binary (GiB)", value: "\(formatCleanNumber(gib, maxDecimals: 4)) GiB"))
+                details.append(ConversionDetail(label: LauncherL10n.tr("Binary (GiB)"), value: "\(formatCleanNumber(gib, maxDecimals: 4)) GiB"))
             } else if target.displaySymbol != "B" {
-                details.append(ConversionDetail(label: "Bytes", value: "\(formatCleanNumber(bytes, maxDecimals: 0)) B"))
+                details.append(ConversionDetail(label: LauncherL10n.tr("Bytes"), value: "\(formatCleanNumber(bytes, maxDecimals: 0)) B"))
             }
         }
 
@@ -1955,22 +1970,23 @@ public nonisolated enum Converter {
 
     private static func formatCleanNumber(_ value: Double, maxDecimals: Int = 2) -> String {
         if abs(value) < 1e-12 { return "0" }
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = abs(value) >= 1000
         let rounded = value.rounded()
+        let effectiveMax: Int
         if abs(value - rounded) < 1e-9 && abs(rounded) < 1e15 {
-            formatter.minimumFractionDigits = 0
-            formatter.maximumFractionDigits = 0
+            effectiveMax = 0
         } else if abs(value) < 0.01 {
-            formatter.minimumFractionDigits = 0
-            formatter.maximumFractionDigits = max(maxDecimals, 6)
+            effectiveMax = max(maxDecimals, 6)
         } else {
-            formatter.minimumFractionDigits = 0
-            formatter.maximumFractionDigits = maxDecimals
+            effectiveMax = maxDecimals
         }
-        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.4g", value)
+        return CachedFormatters.formatNumber(
+            NSNumber(value: value),
+            style: .decimal,
+            minFractionDigits: 0,
+            maxFractionDigits: effectiveMax,
+            usesGroupingSeparator: abs(value) >= 1000,
+            locale: Locale(identifier: "en_US_POSIX")
+        ) ?? String(format: "%.4g", value)
     }
 
     private static func formatRawDecimal(_ value: Double, maxDecimals: Int) -> String {
@@ -1979,76 +1995,42 @@ public nonisolated enum Converter {
         if abs(value - rounded) < 1e-9 && abs(rounded) < 1e15 {
             return String(Int64(rounded))
         }
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = maxDecimals
-        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.6g", value)
+        return CachedFormatters.formatNumber(
+            NSNumber(value: value),
+            style: .decimal,
+            minFractionDigits: 0,
+            maxFractionDigits: maxDecimals,
+            usesGroupingSeparator: false,
+            locale: Locale(identifier: "en_US_POSIX")
+        ) ?? String(format: "%.6g", value)
     }
 
     private static func formatISO8601UTC(_ date: Date, includeMillis: Bool = false) -> String {
-        let f = ISO8601DateFormatter()
-        f.timeZone = TimeZone(secondsFromGMT: 0)
-        f.formatOptions = includeMillis
-            ? [.withInternetDateTime, .withFractionalSeconds]
-            : [.withInternetDateTime]
-        return f.string(from: date)
+        CachedFormatters.formatISO8601UTC(date, includeMillis: includeMillis)
     }
 
     private static func formatISODate(_ date: Date, timeZone: TimeZone) -> String {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = timeZone
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+        CachedFormatters.formatDate(date, format: "yyyy-MM-dd", timeZone: timeZone)
     }
 
     private static func formatMediumDate(_ date: Date, timeZone: TimeZone) -> String {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = timeZone
-        f.dateFormat = "MMM d, yyyy"
-        return f.string(from: date)
+        CachedFormatters.formatDate(date, format: "MMM d, yyyy", timeZone: timeZone)
     }
 
     private static func formatMediumDateWithWeekday(_ date: Date, timeZone: TimeZone) -> String {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = timeZone
-        f.dateFormat = "EEE, MMM d, yyyy"
-        return f.string(from: date)
+        CachedFormatters.formatDate(date, format: "EEE, MMM d, yyyy", timeZone: timeZone)
     }
 
     private static func formatWeekdayMonthDay(_ date: Date, timeZone: TimeZone) -> String {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = timeZone
-        f.dateFormat = "EEE, MMM d"
-        return f.string(from: date)
+        CachedFormatters.formatDate(date, format: "EEE, MMM d", timeZone: timeZone)
     }
 
     private static func formatFullDateTime(_ date: Date, timeZone: TimeZone) -> String {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = timeZone
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return f.string(from: date)
+        CachedFormatters.formatDate(date, format: "yyyy-MM-dd HH:mm:ss", timeZone: timeZone)
     }
 
     private static func formatClockTime(_ date: Date, timeZone: TimeZone) -> String {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = timeZone
-        f.dateFormat = "HH:mm"
-        return f.string(from: date)
+        CachedFormatters.formatDate(date, format: "HH:mm", timeZone: timeZone)
     }
 
     private static func timeZoneShortLabel(_ tz: TimeZone, at date: Date) -> String {

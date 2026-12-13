@@ -256,13 +256,21 @@ public final class ShortcutsCatalog: @unchecked Sendable {
         Task.detached(priority: .utility) { [weak self] in
             let names = Self.discoverShortcutNames(executablePath: execPath)
             guard let self else { return }
+            let keyMapSnapshot = self.lock.withLock { self.quickKeyMap }
+            // Build `ShortcutItem` values (and ICU multilingual search keys) outside `self.lock`.
+            let builtItems = names?.map { ShortcutItem(name: $0, quickKey: keyMapSnapshot[$0]) }
             let changed: Bool = self.lock.withLock {
                 self.isRefreshing = false
                 self.lastRefreshAt = Date()
-                guard let names else { return false }
-                let built = names.map { ShortcutItem(name: $0, quickKey: self.quickKeyMap[$0]) }
-                let didChange = built != self.items
-                self.items = built
+                guard let built = builtItems else { return false }
+                let merged = built.map { item in
+                    let latestKey = self.quickKeyMap[item.name]
+                    return latestKey == item.quickKey
+                        ? item
+                        : ShortcutItem(name: item.name, folder: item.folder, quickKey: latestKey)
+                }
+                let didChange = merged != self.items
+                self.items = merged
                 return didChange
             }
             if let names, let cacheURL {
@@ -275,39 +283,18 @@ public final class ShortcutsCatalog: @unchecked Sendable {
         }
     }
 
-    /// Runs `/usr/bin/shortcuts list` safely with a bounded timeout; returns `nil` on error/unavailable binary.
+    /// Runs `/usr/bin/shortcuts list` safely with concurrent pipe draining & bounded timeout; returns `nil` on error/unavailable binary.
     public static func discoverShortcutNames(
         executablePath: String = ShortcutsCatalog.shortcutsExecutablePath,
         timeoutSeconds: TimeInterval = 5.0
     ) -> [String]? {
-        guard FileManager.default.isExecutableFile(atPath: executablePath) else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = ["list"]
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        process.standardInput = FileHandle.nullDevice
-
-        let done = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in done.signal() }
-
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-
-        let waitResult = done.wait(timeout: .now() + timeoutSeconds)
-        if waitResult == .timedOut {
-            if process.isRunning { process.terminate() }
-            return nil
-        }
-        guard process.terminationStatus == 0 else { return nil }
-        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        guard let output = String(data: data, encoding: .utf8) else { return nil }
-        return parseShortcutsList(output)
+        let result = BoundedSubprocessRunner.run(
+            executablePath: executablePath,
+            arguments: ["list"],
+            timeoutSeconds: timeoutSeconds
+        )
+        guard result.succeeded else { return nil }
+        return parseShortcutsList(result.stdoutString)
     }
 
     // MARK: - Multilingual & Quick Key Matching
@@ -379,7 +366,6 @@ public final class ShortcutsCatalog: @unchecked Sendable {
         item: ShortcutItem
     ) -> Double? {
         let q = query.folded
-        let qc = query.compact
         // Require >= 2 chars for Latin unless it's CJK/Hangul/Kana (Quick Key handled above)
         let minLengthOK = q.count >= 2
             || MultilingualSearchNormalizer.containsHanOrKana(q)
@@ -387,55 +373,19 @@ public final class ShortcutsCatalog: @unchecked Sendable {
         guard minLengthOK else { return nil }
 
         let keys = item.searchKeys
-        var best: Double?
-
-        func consider(_ score: Double) {
-            if best == nil || score > best! { best = score }
-        }
-
-        for folded in keys.foldedNames {
-            if folded == q {
-                consider(120)
-            } else if folded.hasPrefix(q) {
-                consider(102 - Double(min(folded.count - q.count, 40)) * 0.15)
-            } else if folded.contains(" " + q) {
-                consider(88)
-            } else if q.count >= 2 && folded.contains(q) {
-                consider(76)
-            }
-        }
-
-        if !qc.isEmpty {
-            for compact in keys.compactNames {
-                if compact == qc { consider(116) }
-                else if compact.hasPrefix(qc) { consider(98) }
-                else if qc.count >= 3 && compact.contains(qc) { consider(74) }
-            }
-        }
-
-        if query.isChoseongOnly && !query.choseong.isEmpty {
-            for cho in keys.hangulChoseongs {
-                if cho == query.choseong { consider(108) }
-                else if cho.hasPrefix(query.choseong) { consider(92) }
-            }
-        }
-
-        if query.isASCIIAlphaNumeric && qc.count >= 2 {
-            for latin in keys.latinCompact {
-                if latin == qc { consider(104) }
-                else if latin.hasPrefix(qc) { consider(90) }
-                else if qc.count >= 3 && latin.contains(qc) { consider(76) }
-            }
-            for spaced in keys.latinSpaced {
-                if spaced == q { consider(104) }
-                else if spaced.hasPrefix(q) { consider(90) }
-                else if spaced.contains(" " + q) { consider(82) }
-            }
-            for initStr in keys.initials {
-                if initStr == qc { consider(92) }
-                else if initStr.hasPrefix(qc) { consider(80) }
-            }
-        }
+        var best = MultilingualSearchNormalizer.score(
+            query: query,
+            keys: keys,
+            options: .init(
+                includePrimaryBonus: false,
+                minFoldedContainsLength: 2,
+                minCompactContainsLength: 3,
+                minASCIIPrefixLength: 2,
+                minLatinContainsLength: 3,
+                minInitialsLength: 2,
+                allowChoseongContains: false
+            )
+        )
 
         // Token-based multi-word query ("remove bg" -> "Remove Background", "focus timer" -> "Start 25m Focus Timer")
         let qTokens = q.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
@@ -450,7 +400,7 @@ public final class ShortcutsCatalog: @unchecked Sendable {
                         || (qt.count >= 2 && Self.isAnchoredSubsequence(qt, in: nt))
                 }
             }) {
-                consider(96)
+                best = max(best ?? 0, 96)
             }
         }
 
@@ -521,42 +471,28 @@ public final class ShortcutsCatalog: @unchecked Sendable {
             }
         }
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = buildRunArguments(shortcutName: shortcutName, inputFilePath: tempInputURL?.path)
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        process.standardInput = FileHandle.nullDevice
-
-        let done = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in done.signal() }
-
-        do {
-            try process.run()
-        } catch {
-            return ShortcutRunResult(succeeded: false, output: "", errorMessage: error.localizedDescription)
+        let result = BoundedSubprocessRunner.run(
+            executablePath: executablePath,
+            arguments: buildRunArguments(shortcutName: shortcutName, inputFilePath: tempInputURL?.path),
+            timeoutSeconds: timeoutSeconds
+        )
+        if result.launchFailed {
+            return ShortcutRunResult(succeeded: false, output: "", errorMessage: LauncherL10n.tr("Shortcuts CLI is unavailable"))
+        }
+        if result.timedOut {
+            return ShortcutRunResult(succeeded: false, output: "", errorMessage: LauncherL10n.tr("Shortcut timed out"))
         }
 
-        let waitResult = done.wait(timeout: .now() + timeoutSeconds)
-        if waitResult == .timedOut {
-            if process.isRunning { process.terminate() }
-            return ShortcutRunResult(succeeded: false, output: "", errorMessage: "Shortcut timed out")
-        }
+        let outStr = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let errStr = result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        let outStr = (String(data: outData, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let errStr = (String(data: errData, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if process.terminationStatus == 0 {
+        if result.succeeded {
             return ShortcutRunResult(succeeded: true, output: outStr)
         }
         return ShortcutRunResult(
             succeeded: false,
             output: outStr,
-            errorMessage: errStr.isEmpty ? "Shortcut exited with status \(process.terminationStatus)" : errStr
+            errorMessage: errStr.isEmpty ? LauncherL10n.fmt("Shortcut exited with status %d", result.exitStatus) : errStr
         )
     }
 

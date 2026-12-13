@@ -301,19 +301,35 @@ final class SearchModel {
         task = Task {
             let vector = await engine.embedQuery(text)
             guard !Task.isCancelled, current == generation else { return }
-            let localAll = await engine.search(text, vector: vector, prefixLast: false, limit: 120)
-            let spotlightAll = engine.isSpotlightFallbackEnabled
+            let spotlightEnabled = engine.isSpotlightFallbackEnabled
+            async let localAllTask = engine.search(text, vector: vector, prefixLast: false, limit: 120)
+            async let spotlightAllTask: [SearchHit] = spotlightEnabled
                 ? await engine.searchSpotlight(text, kinds: nil, limit: 60, timeoutMs: 300)
                 : []
+            async let localFilteredTask: [SearchHit]? = {
+                guard let filter else { return nil }
+                return await engine.search(text, vector: vector, prefixLast: false, kinds: filter.kinds, limit: 120)
+            }()
+            async let spotlightFilteredTask: [SearchHit]? = {
+                guard let filter, spotlightEnabled else { return nil }
+                return await engine.searchSpotlight(text, kinds: filter.kinds, limit: 60, timeoutMs: 300)
+            }()
+
+            let (localAll, spotlightAll, localFiltered, spotlightFiltered) = await (
+                localAllTask,
+                spotlightAllTask,
+                localFilteredTask,
+                spotlightFilteredTask
+            )
+            guard !Task.isCancelled, current == generation else { return }
             let all = SpotlightMetadataBridge.merge(local: localAll, spotlight: spotlightAll, limit: 120)
             let shown: [SearchHit]
-            if let filter {
-                let localFiltered = await engine.search(text, vector: vector, prefixLast: false,
-                                                        kinds: filter.kinds, limit: 120)
-                let spotlightFiltered = engine.isSpotlightFallbackEnabled
-                    ? await engine.searchSpotlight(text, kinds: filter.kinds, limit: 60, timeoutMs: 300)
-                    : []
-                shown = SpotlightMetadataBridge.merge(local: localFiltered, spotlight: spotlightFiltered, limit: 120)
+            if filter != nil {
+                shown = SpotlightMetadataBridge.merge(
+                    local: localFiltered ?? [],
+                    spotlight: spotlightFiltered ?? [],
+                    limit: 120
+                )
             } else {
                 shown = all
             }

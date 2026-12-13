@@ -545,7 +545,7 @@ final class SearchPanelController {
             return
         }
         guard let target = selectedEntry, !target.paletteActions.isEmpty else {
-            flash("No actions for this item")
+            flash(L10n.tr("No actions for this item"))
             return
         }
         mode = .actions(target)
@@ -556,7 +556,7 @@ final class SearchPanelController {
     func toggleClipboardPause() {
         let next = !isClipboardPaused
         app.setClipboardPaused(next)
-        flash(next ? "Clipboard capture paused" : "Clipboard capture resumed")
+        flash(next ? L10n.tr("Clipboard capture paused") : L10n.tr("Clipboard capture resumed"))
     }
 
     func triggerSemanticSearch() {
@@ -710,7 +710,7 @@ final class SearchPanelController {
             _ = try? launcher.pluginStore.save(flow, pinTrust: true)
             app.reloadDynamicHotkeys()
             showingPromoteStrip = false
-            flash("Saved “\(pinned.name)” as .pgflow")
+            flash(L10n.fmt("Saved “%@” as .pgflow", pinned.name))
             hide()
         } catch {
             flash(error.localizedDescription)
@@ -734,14 +734,11 @@ final class SearchPanelController {
     }
 
     private static func isDedicatedInstantPrefix(_ raw: String) -> Bool {
-        let lower = raw.lowercased()
-        return lower == "clip:" || lower.hasPrefix("clip:") || lower.hasPrefix("cb ")
-            || lower == "ipa" || lower.hasPrefix("ipa ") || lower.hasPrefix("ipa:")
-            || lower == "sym" || lower.hasPrefix("sym ") || lower.hasPrefix("sym:")
-            || lower == "snip" || lower.hasPrefix("snip ") || lower.hasPrefix("snip:")
-            || lower.hasPrefix("d ")
-            || WindowSwitcherIndex.parseWindowPrefix(raw).isExplicit
-            || PathNavigator.isPathQuery(raw)
+        InstantPrefixRouter.isDedicatedExclusivePrefix(raw)
+    }
+
+    func ignoreClipboardChange() {
+        launcher.clipboardMonitor?.ignoreCurrentChange()
     }
 
     private func refreshInstantProviders() {
@@ -765,7 +762,7 @@ final class SearchPanelController {
               !QueryFilterParser.parse(typed).hasMetadataFilters else {
             return
         }
-        let updated = launcher.evaluateInstant(query: typed, clipboardOnly: false)
+        let updated = launcher.evaluateInstant(query: query, clipboardOnly: false)
         guard updated != instantEntries else { return }
         instantEntries = updated
         if !navigated {
@@ -935,7 +932,7 @@ final class SearchPanelController {
         let highlightQuery = parsedQuery.freeText.isEmpty ? text : parsedQuery.freeText
         results = .empty
         if scope == nil && !code && !explicitSemantic && !parsedQuery.hasMetadataFilters {
-            instantEntries = launcher.evaluateInstant(query: typed, clipboardOnly: false)
+            instantEntries = launcher.evaluateInstant(query: query, clipboardOnly: false)
         } else {
             instantEntries = []
         }
@@ -948,10 +945,10 @@ final class SearchPanelController {
             selection = nil
         }
 
-        // Dedicated instant prefixes (clip:, ipa, snip, path, dictionary) never touch FTS5 or worker.
-        if scope == nil && !code && Self.isDedicatedInstantPrefix(typed) {
+        // Dedicated exclusive instant prefixes (clip:, cb , ipa:/ipa , sym:/sym , snip:/snip , win:/win , path, dictionary) never touch FTS5 or worker.
+        if scope == nil && !code && Self.isDedicatedInstantPrefix(query) {
             results = .empty
-            if let explicitWord = launcher.explicitDictionaryWord(for: typed) {
+            if let explicitWord = launcher.explicitDictionaryWord(for: query) {
                 if instantEntries.isEmpty, NativeDictionary.cachedLookup(explicitWord) == .notCached {
                     phase = .instant
                     dictionaryTask = Task {
@@ -1275,7 +1272,7 @@ final class SearchPanelController {
                 exitSnippetsDrillDown()
             } else if pendingConfirmCommand != nil {
                 pendingConfirmCommand = nil
-                flash("Cancelled")
+                flash(L10n.tr("Cancelled"))
             } else if quickBrowseMode != nil {
                 setQuickBrowseMode(nil)
             } else {
@@ -1522,7 +1519,7 @@ final class SearchPanelController {
         guard let entry = selectedEntry else { return }
         if let linkURL = entry.copyLinkURL {
             writeTextToPasteboard(linkURL.absoluteString)
-            flash("Copied link")
+            flash(L10n.tr("Copied link"))
             return
         }
         if let payload = entry.largeTypePayload {
@@ -1616,10 +1613,10 @@ final class SearchPanelController {
             }
         case let .calculation(res):
             writeTextToPasteboard(res.formattedValue)
-            flash("Copied \(res.formattedValue)")
+            flash(L10n.fmt("Copied %@", L10n.ltr(res.formattedValue)))
         case let .conversion(res):
             writeTextToPasteboard(res.formattedValue)
-            flash("Copied \(res.formattedValue)")
+            flash(L10n.fmt("Copied %@", L10n.ltr(res.formattedValue)))
         case .allSnippets:
             snippetsDrillDown = true
             query = ""
@@ -1659,7 +1656,7 @@ final class SearchPanelController {
                 hidePanel: { [weak self] in self?.hide() }
             ) { [weak self] outcome in
                 if outcome == .copiedOnlyNoAccessibility {
-                    self?.flash("Copied \(item.glyph)")
+                    self?.flash(L10n.fmt("Copied %@", item.glyph))
                 }
             }
         case let .action(act, arg):
@@ -1684,29 +1681,36 @@ final class SearchPanelController {
             launcher.frecency?.recordUse(of: openWin.id, query: frecencyQuery)
             launcher.windowSwitcher.raiseWindow(openWin, hidePanel: { [weak self] in self?.hide() })
         case let .audioOutput(device):
-            if launcher.audioDevices.selectOutputDevice(device) {
-                launcher.frecency?.recordUse(of: "audio:\(device.uid)", query: frecencyQuery)
-                refreshInstantProviders()
-                flash("Audio output switched to \(device.name)")
-            } else {
-                flash("Could not switch audio output to \(device.name)")
+            launcher.audioDevices.selectOutputDevice(device) { [weak self] ok in
+                guard let self else { return }
+                if ok {
+                    self.launcher.frecency?.recordUse(of: "audio:\(device.uid)", query: frecencyQuery)
+                    self.refreshInstantProviders()
+                    self.flash(L10n.fmt("Audio output switched to %@", device.name))
+                } else {
+                    self.flash(L10n.fmt("Could not switch audio output to %@", device.name))
+                }
             }
         case let .command(cmd):
             if cmd.kind.requiresDoubleConfirm, pendingConfirmCommand != cmd.kind {
                 pendingConfirmCommand = cmd.kind
-                flash("Press Return again to confirm \(cmd.title)")
+                flash(L10n.fmt("Press Return again to confirm %@", cmd.title))
                 return
             }
             pendingConfirmCommand = nil
             launcher.frecency?.recordUse(of: cmd.id, query: frecencyQuery)
-            let msg = launcher.executeCommand(cmd)
-            flash(msg)
             let keepPanelOpenForFeedback: Set<SystemCommandKind> = [
                 .keepAwake, .toggleMute, .volumeUp, .volumeDown, .setVolume, .copyIPAddress, .copyMacOSVersion,
             ]
-            if keepPanelOpenForFeedback.contains(cmd.kind) {
-                refreshInstantProviders()
-            } else {
+            let keepOpen = keepPanelOpenForFeedback.contains(cmd.kind)
+            launcher.executeCommand(cmd) { [weak self] msg in
+                guard let self else { return }
+                self.flash(msg)
+                if keepOpen {
+                    self.refreshInstantProviders()
+                }
+            }
+            if !keepOpen {
                 hide()
             }
         case let .webSearch(match):
@@ -1745,10 +1749,10 @@ final class SearchPanelController {
             }
         case let .textTransform(res):
             writeTextToPasteboard(res.output)
-            flash("Copied \(res.title)")
+            flash(L10n.fmt("Copied %@", res.title))
             hide()
         case let .scriptResult(script):
-            flash("Running \(script.manifest.title)…")
+            flash(L10n.fmt("Running %@…", script.manifest.title))
             launcher.runHumanScript(script) { [weak self] output in
                 DispatchQueue.main.async {
                     self?.writeTextToPasteboard(output)
@@ -1766,7 +1770,7 @@ final class SearchPanelController {
         guard case let .actions(target) = mode, let action = selectedAction else { return }
         if action.requiresConfirm, pendingConfirmAction != action.kind {
             pendingConfirmAction = action.kind
-            flash("Press Return again to confirm \(action.title)")
+            flash(L10n.fmt("Press Return again to confirm %@", action.title))
             return
         }
         pendingConfirmAction = nil
@@ -1782,7 +1786,7 @@ final class SearchPanelController {
         case .copyPath:
             if let url = target.fileURL {
                 writeTextToPasteboard(url.path)
-                flash("Copied path")
+                flash(L10n.tr("Copied path"))
                 mode = .unified
             }
         case .copyFile:
@@ -1790,7 +1794,7 @@ final class SearchPanelController {
                 pasteboard.clearContents()
                 pasteboard.writeObjects([url as NSURL])
                 launcher.clipboardMonitor?.ignoreCurrentChange()
-                flash("Copied \(url.lastPathComponent)")
+                flash(L10n.fmt("Copied %@", url.lastPathComponent))
                 mode = .unified
             }
         case .copyValue:
@@ -1799,7 +1803,7 @@ final class SearchPanelController {
         case .copyLink:
             if let url = target.copyLinkURL {
                 writeTextToPasteboard(url.absoluteString)
-                flash("Copied link")
+                flash(L10n.tr("Copied link"))
             }
             mode = .unified
         case .largeType:
@@ -1819,7 +1823,7 @@ final class SearchPanelController {
         case .moveToTrash:
             if let url = target.fileURL {
                 try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
-                flash("Moved \(url.lastPathComponent) to Trash")
+                flash(L10n.fmt("Moved %@ to Trash", url.lastPathComponent))
                 mode = .unified
                 queryChanged()
             }
@@ -1836,17 +1840,17 @@ final class SearchPanelController {
         case .copyDefinition:
             if case let .dictionary(dict) = target {
                 writeTextToPasteboard(dict.definition)
-                flash("Copied definition of “\(dict.headword)”")
+                flash(L10n.fmt("Copied definition of “%@”", dict.headword))
                 mode = .unified
             }
         case .copyContactEmail:
             if case let .contact(person) = target, let email = person.primaryEmail {
-                copyText(email, label: "Copied \(email)")
+                copyText(email, label: L10n.fmt("Copied %@", L10n.ltr(email)))
                 mode = .unified
             }
         case .copyContactPhone:
             if case let .contact(person) = target, let phone = person.primaryPhone {
-                copyText(phone, label: "Copied \(phone)")
+                copyText(phone, label: L10n.fmt("Copied %@", L10n.ltr(phone)))
                 mode = .unified
             }
         case .composeMail:
@@ -1873,7 +1877,7 @@ final class SearchPanelController {
             }
         case .copyMeetingLink:
             if case let .calendarEvent(ev) = target, let meeting = ev.meetingLink {
-                copyText(meeting.url.absoluteString, label: "Copied \(meeting.providerName) link")
+                copyText(meeting.url.absoluteString, label: L10n.fmt("Copied %@ link", meeting.providerName))
                 mode = .unified
             }
         case .openInCalendar:
@@ -1896,10 +1900,10 @@ final class SearchPanelController {
             }
         case .copyURL:
             if case let .browserTab(tab) = target {
-                copyText(tab.url.absoluteString, label: "Copied URL")
+                copyText(tab.url.absoluteString, label: L10n.tr("Copied URL"))
                 mode = .unified
             } else if case let .browserBookmark(bm) = target {
-                copyText(bm.url.absoluteString, label: "Copied URL")
+                copyText(bm.url.absoluteString, label: L10n.tr("Copied URL"))
                 mode = .unified
             }
         case .openURL:
@@ -1927,7 +1931,7 @@ final class SearchPanelController {
             hide()
         } else if let primary = person.primaryPhone ?? person.primaryEmail {
             writeTextToPasteboard(primary)
-            flash("Copied \(primary)")
+            flash(L10n.fmt("Copied %@", L10n.ltr(primary)))
         } else if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.AddressBook") {
             NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
             hide()
@@ -1936,7 +1940,7 @@ final class SearchPanelController {
 
     func joinMeeting(_ meeting: MeetingJoinLink) {
         NSWorkspace.shared.open(meeting.url)
-        flash("Joining \(meeting.providerName)…")
+        flash(L10n.fmt("Joining %@…", meeting.providerName))
         hide()
     }
 
@@ -1951,23 +1955,42 @@ final class SearchPanelController {
     }
 
     func toggleReminder(_ rem: ReminderRecord) {
-        switch launcher.calendarRemindersIndex.toggleReminderCompleted(id: rem.id) {
-        case let .success(updated):
-            flash(updated.isCompleted ? "Completed “\(updated.title)”" : "Reopened “\(updated.title)”")
-            queryChanged()
-        case let .failure(err):
-            flash(err.localizedDescription)
+        let index = launcher.calendarRemindersIndex
+        let reminderID = rem.id
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let outcome = index.toggleReminderCompleted(id: reminderID)
+            await MainActor.run {
+                guard let self else { return }
+                switch outcome {
+                case let .success(updated):
+                    self.flash(updated.isCompleted
+                        ? L10n.fmt("Completed “%@”", updated.title)
+                        : L10n.fmt("Reopened “%@”", updated.title))
+                    self.queryChanged()
+                case let .failure(err):
+                    self.flash(err.localizedDescription)
+                }
+            }
         }
     }
 
     func createQuickReminder(_ cmd: QuickReminderCommand) {
-        switch launcher.calendarRemindersIndex.createReminder(title: cmd.title, dueDate: cmd.dueDate) {
-        case let .success(created):
-            flash("Added reminder “\(created.title)”")
-            query = ""
-            hide()
-        case let .failure(err):
-            flash(err.localizedDescription)
+        let index = launcher.calendarRemindersIndex
+        let title = cmd.title
+        let dueDate = cmd.dueDate
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let outcome = index.createReminder(title: title, dueDate: dueDate)
+            await MainActor.run {
+                guard let self else { return }
+                switch outcome {
+                case let .success(created):
+                    self.flash(L10n.fmt("Added reminder “%@”", created.title))
+                    self.query = ""
+                    self.hide()
+                case let .failure(err):
+                    self.flash(err.localizedDescription)
+                }
+            }
         }
     }
 
@@ -1997,7 +2020,7 @@ final class SearchPanelController {
             hide()
         } else {
             writeTextToPasteboard(dict.definition)
-            flash("Copied definition of “\(dict.headword)”")
+            flash(L10n.fmt("Copied definition of “%@”", dict.headword))
             hide()
         }
     }
@@ -2015,64 +2038,64 @@ final class SearchPanelController {
             pasteboard.clearContents()
             pasteboard.writeObjects([row.url as NSURL])
             launcher.clipboardMonitor?.ignoreCurrentChange()
-            flash("Copied \(row.name)")
+            flash(L10n.fmt("Copied %@", row.name))
         case let .calculation(res):
             writeTextToPasteboard(res.formattedValue)
-            flash("Copied \(res.formattedValue)")
+            flash(L10n.fmt("Copied %@", L10n.ltr(res.formattedValue)))
         case let .conversion(res):
             writeTextToPasteboard(res.formattedValue)
-            flash("Copied \(res.formattedValue)")
+            flash(L10n.fmt("Copied %@", L10n.ltr(res.formattedValue)))
         case let .clipboard(item):
             restoreClipboardItem(item)
-            flash("Copied to clipboard")
+            flash(L10n.tr("Copied to clipboard"))
         case let .snippet(item):
             writeTextToPasteboard(item.content)
-            flash("Copied \(item.name)")
+            flash(L10n.fmt("Copied %@", item.name))
         case let .symbol(item):
             writeTextToPasteboard(item.glyph)
-            flash("Copied \(item.glyph)")
+            flash(L10n.fmt("Copied %@", item.glyph))
         case let .dictionary(dict):
             writeTextToPasteboard(dict.definition)
-            flash("Copied definition")
+            flash(L10n.tr("Copied definition"))
         case let .contact(person):
             if let primary = person.primaryEmail ?? person.primaryPhone {
                 writeTextToPasteboard(primary)
-                flash("Copied \(primary)")
+                flash(L10n.fmt("Copied %@", L10n.ltr(primary)))
             }
         case let .calendarEvent(ev):
             let copyVal = ev.meetingLink?.url.absoluteString ?? "\(ev.title) · \(ev.timeSummary())"
             writeTextToPasteboard(copyVal)
-            flash(ev.meetingLink != nil ? "Copied meeting link" : "Copied event")
+            flash(ev.meetingLink != nil ? L10n.tr("Copied meeting link") : L10n.tr("Copied event"))
         case let .reminder(rem):
             writeTextToPasteboard(rem.title)
-            flash("Copied reminder")
+            flash(L10n.tr("Copied reminder"))
         case let .browserTab(tab):
             writeTextToPasteboard(tab.url.absoluteString)
-            flash("Copied URL")
+            flash(L10n.tr("Copied URL"))
         case let .browserBookmark(bm):
             writeTextToPasteboard(bm.url.absoluteString)
-            flash("Copied URL")
+            flash(L10n.tr("Copied URL"))
         case let .textTransform(res):
             writeTextToPasteboard(res.output)
-            flash("Copied result")
+            flash(L10n.tr("Copied result"))
         case let .path(p):
             writeTextToPasteboard(p.url.path)
-            flash("Copied path")
+            flash(L10n.tr("Copied path"))
         case let .app(item, _):
             writeTextToPasteboard(item.url.path)
-            flash("Copied app path")
+            flash(L10n.tr("Copied app path"))
         case let .webSearch(match):
             writeTextToPasteboard(match.url.absoluteString)
-            flash("Copied link")
+            flash(L10n.tr("Copied link"))
         case let .openWindow(win):
             writeTextToPasteboard(win.title)
-            flash("Copied window title")
+            flash(L10n.tr("Copied window title"))
         case let .audioOutput(dev):
             writeTextToPasteboard(dev.name)
-            flash("Copied device name")
+            flash(L10n.tr("Copied device name"))
         case let .command(cmd):
             writeTextToPasteboard(cmd.title)
-            flash("Copied command")
+            flash(L10n.tr("Copied command"))
         default:
             break
         }
@@ -2097,7 +2120,7 @@ final class SearchPanelController {
             case .pasted:
                 break
             case .copiedOnlyNoAccessibility:
-                self?.flash("Copied (enable Accessibility for Auto-Paste)")
+                self?.flash(L10n.tr("Copied (enable Accessibility for Auto-Paste)"))
             case let .failed(msg):
                 self?.flash(msg)
             }
@@ -2115,7 +2138,7 @@ final class SearchPanelController {
             case .pasted:
                 break
             case .copiedOnlyNoAccessibility:
-                self?.flash("Copied “\(item.name)” (enable Accessibility for Auto-Paste)")
+                self?.flash(L10n.fmt("Copied “%@” (enable Accessibility for Auto-Paste)", item.name))
             case let .failed(msg):
                 self?.flash(msg)
             }
@@ -2124,7 +2147,7 @@ final class SearchPanelController {
 
     func copyConversionRaw(_ res: ConversionResult) {
         writeTextToPasteboard(res.rawValue)
-        flash("Copied \(res.rawValue)")
+        flash(L10n.fmt("Copied %@", L10n.ltr(res.rawValue)))
     }
 
     private func writeTextToPasteboard(_ text: String) {
@@ -2149,7 +2172,7 @@ final class SearchPanelController {
         case .image:
             // Load image BEFORE clearing live clipboard so a missing/evicted blob never wipes user's clipboard!
             guard let path = item.blobPath, let img = NSImage(contentsOfFile: path) else {
-                flash("Image is no longer available")
+                flash(L10n.tr("Image is no longer available"))
                 return
             }
             pasteboard.clearContents()
@@ -2162,7 +2185,7 @@ final class SearchPanelController {
         guard case let .clipboard(item) = selectedEntry, item.kind == .text, let text = item.text else { return }
         if let merged = try? launcher.clipboard?.fastAppend(text, separator: "\n"), let body = merged.text {
             writeTextToPasteboard(body)
-            flash("Merged into latest clipboard item")
+            flash(L10n.tr("Merged into latest clipboard item"))
             queryChanged()
         }
     }
@@ -2171,7 +2194,7 @@ final class SearchPanelController {
         for running in NSWorkspace.shared.runningApplications where running.bundleIdentifier == bundleID {
             running.terminate()
         }
-        flash("Quitting \(name)…")
+        flash(L10n.fmt("Quitting %@…", name))
     }
 
     func openInWindow(_ kind: ResultGroupKind? = nil) {

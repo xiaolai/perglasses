@@ -31,6 +31,7 @@ final class AppController {
     var hotkeyTester: (() -> Void)?
 
     init(settings: AppSettings) {
+        L10n.configureBridges()
         let download = ModelDownload(folder: settings.modelsDirectory)
         let model = AppModel(settings: settings, download: download)
         var engineRef: Engine?
@@ -58,6 +59,10 @@ final class AppController {
         self.schedule = schedule
         self.engine = engine
         self.launcher = LauncherServices(settings: settings)
+        let clipboardMonitor = self.launcher.clipboardMonitor
+        FileDragView.defaultClipboardWriteHandler = {
+            clipboardMonitor?.ignoreCurrentChange()
+        }
         updates = Updates(model: model)
     }
 
@@ -306,13 +311,13 @@ final class AppController {
     func setHotkey(_ combo: KeyCombo) -> String? {
         if let conflict = combo.systemConflict { return conflict }
         if let owner = hotkeys.ownerID(of: combo, excluding: "app.search") {
-            return "\(combo.display) is already assigned to \(owner)"
+            return L10n.fmt("%@ is already assigned to %@", L10n.ltr(combo.display), owner)
         }
         let ok = hotkeys.register(id: "app.search", combo: combo) { [weak self] in
             guard let self else { return }
             if let hotkeyTester { hotkeyTester() } else { panel.toggle() }
         }
-        guard ok else { return "Another app is using \(combo.display)" }
+        guard ok else { return L10n.fmt("Another app is using %@", L10n.ltr(combo.display)) }
         AppSettings.save(hotkey: combo.spec)
         model.settings.hotkey = combo.spec
         model.hotkey = combo
@@ -324,12 +329,12 @@ final class AppController {
     func setClipboardHotkey(_ combo: KeyCombo) -> String? {
         if combo.spec == "cmd+space", let conflict = combo.systemConflict { return conflict }
         if let owner = hotkeys.ownerID(of: combo, excluding: "app.clipboard") {
-            return "\(combo.display) is already assigned to \(owner)"
+            return L10n.fmt("%@ is already assigned to %@", L10n.ltr(combo.display), owner)
         }
         let ok = hotkeys.register(id: "app.clipboard", combo: combo) { [weak self] in
             self?.panel.toggleClipboard()
         }
-        guard ok else { return "Another app is using \(combo.display)" }
+        guard ok else { return L10n.fmt("Another app is using %@", L10n.ltr(combo.display)) }
         AppSettings.save(clipboardHotkey: combo.spec)
         model.settings.clipboardHotkey = combo.spec
         model.clipboardHotkey = combo
@@ -475,7 +480,7 @@ final class AppController {
     func hotkeyConflictMessage(for combo: KeyCombo, excluding excludedID: String? = nil) -> String? {
         if combo.spec == "cmd+space", let conflict = combo.systemConflict { return conflict }
         if let owner = hotkeys.ownerID(of: combo, excluding: excludedID) {
-            return "\(combo.display) is already assigned to \(owner)"
+            return L10n.fmt("%@ is already assigned to %@", L10n.ltr(combo.display), owner)
         }
         return nil
     }
@@ -622,7 +627,7 @@ final class AppController {
     func setLauncherSyncDirectory(_ url: URL) -> String? {
         let resolved = AppSettings.folderURL(url.path)
         if launcher.recipeTrustStore.overlaps(directory: resolved) {
-            return "Sync folder cannot overlap Perglasses' local trust directory."
+            return L10n.tr("Sync folder cannot overlap Perglasses' local trust directory.")
         }
         AppSettings.save(launcherSyncDirectory: resolved)
         model.settings.launcherSyncDirectory = resolved

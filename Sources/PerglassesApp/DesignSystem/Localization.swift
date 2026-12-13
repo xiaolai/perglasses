@@ -14,7 +14,7 @@ nonisolated enum L10n {
     static let supportedLocales: [String] = RTLTextSupport.tier1Locales
 
     /// Resolved localization bundle supporting both packaged `.app` and SwiftPM builds.
-    static let bundle: Bundle = {
+    static var bundle: Bundle {
         if Bundle.main.path(forResource: "Localizable", ofType: "strings") != nil
             || Bundle.main.localizations.contains("zh-Hans") {
             return .main
@@ -25,7 +25,32 @@ nonisolated enum L10n {
             return packaged
         }
         return Bundle.module
-    }()
+    }
+
+    /// Dynamically resolved active app locale honoring macOS per-app `AppleLanguages` overrides,
+    /// bundle preferred localizations, and system preferred languages.
+    static var activeLocale: Locale {
+        if let appLangs = UserDefaults.standard.stringArray(forKey: "AppleLanguages"),
+           let first = appLangs.first, !first.isEmpty {
+            return Locale(identifier: first)
+        }
+        if let preferred = bundle.preferredLocalizations.first, !preferred.isEmpty {
+            return Locale(identifier: preferred)
+        }
+        if let first = Locale.preferredLanguages.first, !first.isEmpty {
+            return Locale(identifier: first)
+        }
+        return .current
+    }
+
+    /// Wires `PerglassesLauncher`'s `LauncherL10n` bridge to `L10n` so library-layer models render
+    /// in the active app locale. Safe to call multiple times.
+    static func configureBridges() {
+        LauncherL10n.configure(
+            translate: { L10n.tr($0) },
+            locale: { L10n.activeLocale }
+        )
+    }
 
     /// Looks up a localized string for `key`, defaulting to `key` in English.
     /// Returns a plain `String` so callers can pass it to `Text(verbatim:)` without triggering
@@ -34,10 +59,10 @@ nonisolated enum L10n {
         bundle.localizedString(forKey: key, value: key, table: "Localizable")
     }
 
-    /// Formats a localized template string using `Locale.current`.
+    /// Formats a localized template string using the dynamically resolved `activeLocale`.
     static func fmt(_ key: String, _ args: any CVarArg...) -> String {
         let template = tr(key)
-        return String(format: template, locale: Locale.current, arguments: args)
+        return String(format: template, locale: activeLocale, arguments: args)
     }
 
     /// Wraps technical content (paths, shortcuts, URLs, equations) in LTR isolate marks when embedded
@@ -48,19 +73,9 @@ nonisolated enum L10n {
 
     /// True when the active app localization uses Right-to-Left layout (e.g. Arabic `ar`),
     /// honoring both system language and macOS per-app `AppleLanguages` overrides.
-    static let isRightToLeft: Bool = {
-        if let appLangs = UserDefaults.standard.stringArray(forKey: "AppleLanguages"),
-           let first = appLangs.first, !first.isEmpty {
-            return RTLTextSupport.isRightToLeft(Locale(identifier: first))
-        }
-        if let preferred = bundle.preferredLocalizations.first, !preferred.isEmpty {
-            return RTLTextSupport.isRightToLeft(Locale(identifier: preferred))
-        }
-        if let first = Locale.preferredLanguages.first, !first.isEmpty {
-            return RTLTextSupport.isRightToLeft(Locale(identifier: first))
-        }
-        return RTLTextSupport.isRightToLeft(.current)
-    }()
+    static var isRightToLeft: Bool {
+        RTLTextSupport.isRightToLeft(activeLocale)
+    }
 
     /// SwiftUI layout direction matching the active app localization.
     static var layoutDirection: LayoutDirection {

@@ -32,104 +32,32 @@ public enum PersonalDataAuthorizationStatus: String, Equatable, Sendable {
 // MARK: - Shared Multilingual Field Matcher
 
 enum PersonalDataMatcher {
+    private static let options = MultilingualSearchNormalizer.ScoreOptions(
+        includePrimaryBonus: true,
+        minFoldedContainsLength: 1,
+        minCompactContainsLength: 3,
+        minASCIIPrefixLength: 1,
+        minLatinContainsLength: 3,
+        minInitialsLength: 2,
+        extraWordSeparators: ["/", "."],
+        allowChoseongContains: true,
+        choseongEarlyReturn: true
+    )
+
     static func score(
         query: MultilingualSearchNormalizer.PreparedQuery,
         keys: MultilingualSearchNormalizer.CombinedSearchKeys
     ) -> Double? {
         let q = query.folded
-        let qc = query.compact
         guard !q.isEmpty else { return nil }
+        var best = MultilingualSearchNormalizer.score(query: query, keys: keys, options: options)
 
-        var best: Double?
-        func consider(_ score: Double) {
-            if best == nil || score > best! { best = score }
-        }
-
-        // 1. Korean Hangul Choseong initial-consonant queries
-        if query.isChoseongOnly, !query.choseong.isEmpty {
-            let qCho = query.choseong
-            for cho in keys.hangulChoseongs {
-                if cho == qCho {
-                    consider(112)
-                } else if cho.hasPrefix(qCho) {
-                    consider(98 - Double(cho.count - qCho.count) * 0.2)
-                } else if cho.contains(qCho) {
-                    consider(82 - Double(cho.count - qCho.count) * 0.2)
-                }
-            }
-            if let best { return best }
-        }
-
-        // 2. Primary display title/name
-        if keys.primaryFolded == q || (!qc.isEmpty && keys.primaryCompact == qc) {
-            consider(120)
-        } else if keys.primaryFolded.hasPrefix(q) {
-            consider(102 - Double(keys.primaryFolded.count - q.count) * 0.1)
-        } else if !qc.isEmpty && keys.primaryCompact.hasPrefix(qc) {
-            consider(100 - Double(keys.primaryCompact.count - qc.count) * 0.1)
-        }
-
-        // 3. All folded & compact aliases (exact / prefix / word boundary / contains)
-        for folded in keys.foldedNames {
-            if folded == q {
-                consider(114)
-            } else if folded.hasPrefix(q) {
-                consider(96 - Double(folded.count - q.count) * 0.1)
-            } else if folded.contains(" " + q) || folded.contains("/" + q) || folded.contains("." + q) {
-                consider(84)
-            } else if folded.contains(q) {
-                consider(72)
-            }
-        }
-        if !qc.isEmpty {
-            for compact in keys.compactNames {
-                if compact == qc {
-                    consider(112)
-                } else if compact.hasPrefix(qc) {
-                    consider(94 - Double(compact.count - qc.count) * 0.1)
-                } else if qc.count >= 3, compact.contains(qc) {
-                    consider(68)
-                }
-            }
-        }
-
-        // 4. Transliterated Latin forms (Pinyin, Japanese Romaji, Korean Revised Romanization) & initials
-        if query.isASCIIAlphaNumeric {
-            for latin in keys.latinCompact {
-                if latin == qc {
-                    consider(96)
-                } else if latin.hasPrefix(qc) {
-                    consider(89 - Double(latin.count - qc.count) * 0.1)
-                } else if qc.count >= 3, latin.contains(qc) {
-                    consider(70)
-                }
-            }
-            for spaced in keys.latinSpaced {
-                if spaced == q {
-                    consider(95)
-                } else if spaced.hasPrefix(q) {
-                    consider(88 - Double(spaced.count - q.count) * 0.1)
-                } else if spaced.contains(" " + q) {
-                    consider(80)
-                }
-            }
-            if qc.count >= 2 {
-                for initials in keys.initials {
-                    if initials == qc {
-                        consider(91)
-                    } else if initials.hasPrefix(qc) {
-                        consider(83 - Double(initials.count - qc.count) * 0.2)
-                    }
-                }
-            }
-        }
-
-        // 5. Multi-token AND match (e.g. "alice acme", "github swift")
+        // Multi-token AND match (e.g. "alice acme", "github swift")
         let tokens = q.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         if tokens.count >= 2 {
             let haystack = (keys.foldedNames + keys.latinSpaced + keys.latinCompact).joined(separator: " ")
             if tokens.allSatisfy({ haystack.contains($0) }) {
-                consider(86)
+                best = max(best ?? 0, 86)
             }
         }
 
@@ -698,25 +626,21 @@ public struct CalendarEventRecord: Identifiable, Equatable, Sendable {
     }
 
     public func timeSummary(relativeTo now: Date = Date(), calendar: Calendar = .current) -> String {
+        let locale = LauncherL10n.activeLocale
         let dayLabel: String
         if calendar.isDate(startDate, inSameDayAs: now) {
-            dayLabel = "Today"
+            dayLabel = LauncherL10n.tr("Today")
         } else if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
                   calendar.isDate(startDate, inSameDayAs: tomorrow) {
-            dayLabel = "Tomorrow"
+            dayLabel = LauncherL10n.tr("Tomorrow")
         } else {
-            let df = DateFormatter()
-            df.setLocalizedDateFormatFromTemplate("EEE MMM d")
-            dayLabel = df.string(from: startDate)
+            dayLabel = CachedFormatters.formatDate(startDate, template: "EEE MMM d", locale: locale)
         }
         if isAllDay {
-            return "\(dayLabel) · All Day"
+            return "\(dayLabel) · \(LauncherL10n.tr("All Day"))"
         }
-        let tf = DateFormatter()
-        tf.dateStyle = .none
-        tf.timeStyle = .short
-        let startStr = tf.string(from: startDate)
-        let endStr = tf.string(from: endDate)
+        let startStr = CachedFormatters.formatDate(startDate, dateStyle: .none, timeStyle: .short, locale: locale)
+        let endStr = CachedFormatters.formatDate(endDate, dateStyle: .none, timeStyle: .short, locale: locale)
         return "\(dayLabel) · \(startStr)–\(endStr)"
     }
 
@@ -768,24 +692,21 @@ public struct ReminderRecord: Identifiable, Equatable, Sendable {
     }
 
     public func rowSubtitle(relativeTo now: Date = Date(), calendar: Calendar = .current) -> String {
+        let locale = LauncherL10n.activeLocale
         if let due = dueDate {
             let dayPart: String
             if calendar.isDate(due, inSameDayAs: now) {
-                dayPart = "Today"
+                dayPart = LauncherL10n.tr("Today")
             } else if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
                       calendar.isDate(due, inSameDayAs: tomorrow) {
-                dayPart = "Tomorrow"
+                dayPart = LauncherL10n.tr("Tomorrow")
             } else {
-                let df = DateFormatter()
-                df.setLocalizedDateFormatFromTemplate("MMM d")
-                dayPart = df.string(from: due)
+                dayPart = CachedFormatters.formatDate(due, template: "MMM d", locale: locale)
             }
-            let tf = DateFormatter()
-            tf.dateStyle = .none
-            tf.timeStyle = .short
-            return "\(dayPart) \(tf.string(from: due)) · \(listTitle)"
+            let timeStr = CachedFormatters.formatDate(due, dateStyle: .none, timeStyle: .short, locale: locale)
+            return "\(dayPart) \(timeStr) · \(listTitle)"
         }
-        return isCompleted ? "Completed · \(listTitle)" : listTitle
+        return isCompleted ? "\(LauncherL10n.tr("Completed")) · \(listTitle)" : listTitle
     }
 }
 
@@ -1071,9 +992,9 @@ public final class CalendarRemindersIndex: @unchecked Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .disabled: "Reminders search is turned off in Settings → Permissions & Trust."
-            case .unauthorized: "Reminders permission is not granted."
-            case .notFound: "Reminder could not be found."
+            case .disabled: LauncherL10n.tr("Reminders search is turned off in Settings → Permissions & Trust.")
+            case .unauthorized: LauncherL10n.tr("Reminders permission is not granted.")
+            case .notFound: LauncherL10n.tr("Reminder could not be found.")
             case let .saveFailed(msg): msg
             }
         }

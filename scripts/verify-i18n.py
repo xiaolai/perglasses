@@ -9,7 +9,8 @@ import re
 import sys
 
 TIER1_LOCALES = ("en", "zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es", "ar")
-L10N_CALL_RE = re.compile(r'L10n\.(?:tr|fmt)\(\s*"((?:[^"\\]|\\.)*)"')
+L10N_CALL_RE = re.compile(r'(?:L10n|LauncherL10n)\.(?:tr|fmt)\(\s*"((?:[^"\\]|\\.)*)"')
+RAW_FLASH_RE = re.compile(r'\bflash\(\s*"((?:[^"\\]|\\.)*)"')
 
 
 def extract_specifiers(text: str) -> list[str]:
@@ -47,26 +48,36 @@ def extract_specifiers(text: str) -> list[str]:
     return sorted(specs)
 
 
-def extract_code_keys(sources_dir: pathlib.Path) -> set[str]:
+def extract_code_keys(sources_dirs: list[pathlib.Path]) -> tuple[set[str], list[str]]:
     keys: set[str] = set()
-    for swift_file in sorted(sources_dir.rglob("*.swift")):
-        content = swift_file.read_text(encoding="utf-8")
-        for match in L10N_CALL_RE.finditer(content):
-            raw = match.group(1)
-            decoded = (
-                raw.replace(r'\"', '"')
-                .replace(r"\n", "\n")
-                .replace(r"\t", "\t")
-                .replace(r"\\", "\\")
-            )
-            keys.add(decoded)
-    return keys
+    raw_flash_violations: list[str] = []
+    for sources_dir in sources_dirs:
+        if not sources_dir.is_dir():
+            continue
+        for swift_file in sorted(sources_dir.rglob("*.swift")):
+            content = swift_file.read_text(encoding="utf-8")
+            for match in L10N_CALL_RE.finditer(content):
+                raw = match.group(1)
+                decoded = (
+                    raw.replace(r'\"', '"')
+                    .replace(r"\n", "\n")
+                    .replace(r"\t", "\t")
+                    .replace(r"\\", "\\")
+                )
+                keys.add(decoded)
+            for match in RAW_FLASH_RE.finditer(content):
+                line_no = content.count("\n", 0, match.start()) + 1
+                raw_flash_violations.append(f"{swift_file.name}:{line_no}: raw unlocalized flash(\"{match.group(1)}\")")
+    return keys, raw_flash_violations
 
 
 def main() -> int:
     repo_root = pathlib.Path(__file__).resolve().parent.parent
     catalog_path = repo_root / "Sources/PerglassesApp/Resources/Localizable.xcstrings"
-    sources_dir = repo_root / "Sources/PerglassesApp"
+    sources_dirs = [
+        repo_root / "Sources/PerglassesApp",
+        repo_root / "Sources/PerglassesLauncher",
+    ]
     plist_path = repo_root / "Resources/Info.plist"
 
     errors: list[str] = []
@@ -84,7 +95,9 @@ def main() -> int:
         errors.append("catalog has no 'strings' entries")
         strings = {}
 
-    code_keys = extract_code_keys(sources_dir)
+    code_keys, raw_flash_violations = extract_code_keys(sources_dirs)
+    for violation in raw_flash_violations:
+        errors.append(violation)
     catalog_keys = set(strings.keys())
 
     missing_in_catalog = sorted(code_keys - catalog_keys)

@@ -247,6 +247,7 @@ final class LauncherServices {
 
     func start() {
         provenance.start()
+        audioDevices.refreshIfNeeded()
         currencyRates.refreshIfNeeded(enabled: liveFXRatesEnabled)
         shortcutsCatalog.refreshInBackground()
         // Strictly opt-in: every refresh checks its enabled flag first and never triggers unsolicited TCC prompts.
@@ -383,10 +384,10 @@ final class LauncherServices {
 
     /// Returns the explicit dictionary lookup word when the user prefixes with `d <word>`.
     func explicitDictionaryWord(for rawQuery: String) -> String? {
-        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.lowercased().hasPrefix("d ") else { return nil }
-        let word = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-        return word.isEmpty ? nil : word
+        if case let .dictionary(word) = InstantPrefixRouter.dedicatedRoute(for: rawQuery) {
+            return word
+        }
+        return nil
     }
 
     /// Returns a clean lexical query eligible for zero-prefix inline Dictionary lookup,
@@ -453,46 +454,27 @@ final class LauncherServices {
 
         let lower = trimmed.lowercased()
 
-        // Explicit `win` / `window` / `窗口` prefix -> Live Open Window Switcher
-        let parsedWindow = WindowSwitcherIndex.parseWindowPrefix(trimmed)
-        if parsedWindow.isExplicit {
-            return windowSwitcher.match(trimmed, limit: 12).map { .openWindow($0) }
-        }
-
-        // Explicit `clip:` / `cb ` prefix -> Clipboard History
-        if lower == "clip:" || lower.hasPrefix("clip:") || lower.hasPrefix("cb ") {
-            let filter = lower.hasPrefix("clip:")
-                ? String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-                : String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-            return (clipboard?.search(filter, limit: 40) ?? []).map { .clipboard($0) }
-        }
-
-        // Explicit Path Navigation (`~/` or `/`)
-        if PathNavigator.isPathQuery(trimmed) {
-            return PathNavigator.list(for: trimmed, limit: 25).map { .path($0) }
-        }
-
-        // Explicit `ipa ` / `sym ` / `ipa:` prefix -> Symbols & IPA picker
-        if lower == "ipa" || lower.hasPrefix("ipa ") || lower.hasPrefix("ipa:")
-            || lower == "sym" || lower.hasPrefix("sym ") || lower.hasPrefix("sym:") {
-            let rest = trimmed.dropFirst(lower.hasPrefix("ipa:") || lower.hasPrefix("sym:") ? 4 : 3)
-                .trimmingCharacters(in: .whitespaces)
-            let matches = dataStore.matchSymbols(rest.isEmpty && lower.hasPrefix("ipa") ? "ipa" : rest, limit: 20)
-            return matches.map { .symbol($0) }
-        }
-
-        // Explicit `snip ` / `snip:` prefix -> Snippets picker
-        if lower == "snip" || lower.hasPrefix("snip ") || lower.hasPrefix("snip:") {
-            let rest = trimmed.dropFirst(lower.hasPrefix("snip:") ? 5 : 4).trimmingCharacters(in: .whitespaces)
-            return dataStore.matchSnippets(rest, limit: 20).map { .snippet($0) }
-        }
-
-        // Explicit `d <word>` -> Native Dictionary (`DCSCopyTextDefinition`), O(1) cache hit only so keystrokes never stall.
-        if let word = explicitDictionaryWord(for: trimmed) {
-            if case let .hit(entry) = NativeDictionary.cachedLookup(word) {
-                return [.dictionary(entry)]
+        // Explicitly delimited dedicated instant routes (`win `, `win:`, `clip:`, `cb `, `~/`, `/`, `ipa:`, `sym:`, `snip:`, `d `).
+        // Bare words (`win`, `window`, `snip`, `ipa`, `sym`) stay non-exclusive so Quick Keys, `.screenshotSelection`, and files are never shadowed.
+        if let route = InstantPrefixRouter.dedicatedRoute(for: rawQuery) {
+            switch route {
+            case .openWindows:
+                return windowSwitcher.match(trimmed, limit: 12).map { .openWindow($0) }
+            case let .clipboard(filter):
+                return (clipboard?.search(filter, limit: 40) ?? []).map { .clipboard($0) }
+            case let .path(pathQuery):
+                return PathNavigator.list(for: pathQuery, limit: 25).map { .path($0) }
+            case let .symbols(filter, isIPA):
+                let matches = dataStore.matchSymbols(filter.isEmpty && isIPA ? "ipa" : filter, limit: 20)
+                return matches.map { .symbol($0) }
+            case let .snippets(filter):
+                return dataStore.matchSnippets(filter, limit: 20).map { .snippet($0) }
+            case let .dictionary(word):
+                if case let .hit(entry) = NativeDictionary.cachedLookup(word) {
+                    return [.dictionary(entry)]
+                }
+                return []
             }
-            return []
         }
 
         var entries: [PanelEntry] = []
@@ -588,10 +570,11 @@ final class LauncherServices {
             entries.append(.menuCommand(cmd))
         }
 
-        // 5. Snippets (when starting with `;` or exact keyword match)
-        if trimmed.hasPrefix(";") {
+        // 5. Snippets (when starting with `;` or bare `snip` keyword non-exclusively)
+        if trimmed.hasPrefix(";") || lower == "snip" {
+            let snippetQuery = lower == "snip" ? "" : trimmed
             let matchedSnippets = sortByFrecency(
-                dataStore.matchSnippets(trimmed, limit: 6),
+                dataStore.matchSnippets(snippetQuery, limit: 6),
                 query: trimmed,
                 itemID: { "snip:\($0.id)" }
             )
@@ -600,23 +583,20 @@ final class LauncherServices {
             }
         }
 
+        // 5.1. Bare `ipa` / `sym` non-exclusive symbol suggestions (alongside Quick Keys & files)
+        if lower == "ipa" || lower == "sym" {
+            for sym in dataStore.matchSymbols(lower == "ipa" ? "ipa" : "", limit: 6) {
+                entries.append(.symbol(sym))
+            }
+        }
+
         // 5.5. Personal `.pgflow` Workflows + Promoted Reflex Recipes (0-token System-1 lane)
-        var seenFlowIDs = promotedFlowIDs
-        var matchedRecipes: [(recipe: RecipeIR, argument: String, quickKey: String?)] = []
-        for match in flowMatches where !seenFlowIDs.contains(match.flow.id) {
-            seenFlowIDs.insert(match.flow.id)
-            matchedRecipes.append((
-                pluginStore.approvedRecipeIR(for: match.flow),
-                match.argument,
-                match.matchedQuickKey
-            ))
-        }
-        for recipe in recipeStore.match(trimmed, limit: 6) where !seenFlowIDs.contains(recipe.id) {
-            matchedRecipes.append((recipe, "", nil))
-        }
-        for item in sortByFrecency(matchedRecipes, query: trimmed, itemID: { "recipe:\($0.recipe.id)" }) {
-            entries.append(.recipe(item.recipe, argument: item.argument, quickKey: item.quickKey))
-        }
+        entries.append(contentsOf: matchedWorkflowAndRecipeEntries(
+            query: trimmed,
+            flowMatches: flowMatches,
+            excludingFlowIDs: promotedFlowIDs,
+            sortFrecency: true
+        ))
 
         // 5.75. Apple Shortcuts (`/usr/bin/shortcuts list`, cached + background refreshed)
         for match in shortcutMatches where !promotedShortcutNames.contains(match.item.name) {
@@ -634,18 +614,8 @@ final class LauncherServices {
         }
 
         // 7. Native Window Management commands (Window Tiling pack)
-        if pluginStore.isPackEnabled(.windowTiling), trimmed.count >= 2 {
-            let matchedWindows = sortByFrecency(
-                WindowAction.allCases.filter { win in
-                    win.title.lowercased().contains(lower)
-                        || win.keywords.contains(where: { $0.contains(lower) || lower.hasPrefix($0) })
-                },
-                query: trimmed,
-                itemID: { "win:\($0.rawValue)" }
-            )
-            for win in matchedWindows.prefix(4) {
-                entries.append(.windowAction(win))
-            }
+        if trimmed.count >= 2 {
+            entries.append(contentsOf: matchedWindowActionEntries(query: trimmed, sortFrecency: true, limit: 4))
         }
 
         // 7.5. CoreAudio Output Device Switcher (`audio`, `sound`, `airpods`, `speakers`, `音频`, or device name)
@@ -780,18 +750,12 @@ final class LauncherServices {
         // Filtered Actions browse mode
         let flowMatches = pluginStore.matchWorkflowsDetailed(trimmed, limit: 8)
         let shortcutMatches = shortcutsCatalog.match(trimmed, limit: 8)
-        var seenFlowIDs = Set<String>()
-        for match in flowMatches {
-            seenFlowIDs.insert(match.flow.id)
-            entries.append(.recipe(
-                pluginStore.approvedRecipeIR(for: match.flow),
-                argument: match.argument,
-                quickKey: match.matchedQuickKey
-            ))
-        }
-        for recipe in recipeStore.match(trimmed, limit: 6) where !seenFlowIDs.contains(recipe.id) {
-            entries.append(.recipe(recipe, argument: "", quickKey: nil))
-        }
+        entries.append(contentsOf: matchedWorkflowAndRecipeEntries(
+            query: trimmed,
+            flowMatches: flowMatches,
+            excludingFlowIDs: [],
+            sortFrecency: false
+        ))
         for match in shortcutMatches {
             entries.append(.shortcut(match))
         }
@@ -810,14 +774,53 @@ final class LauncherServices {
         for cmd in SystemCommandCatalog.match(trimmed, keepAwakeActive: isKeepAwakeActive, limit: 10) {
             entries.append(.command(cmd))
         }
-        if pluginStore.isPackEnabled(.windowTiling) {
-            let lower = trimmed.lowercased()
-            for winAct in WindowAction.allCases where winAct.title.lowercased().contains(lower)
-                || winAct.keywords.contains(where: { $0.contains(lower) || lower.hasPrefix($0) }) {
-                entries.append(.windowAction(winAct))
-            }
-        }
+        entries.append(contentsOf: matchedWindowActionEntries(query: trimmed, sortFrecency: false, limit: nil))
         return entries
+    }
+
+    private func matchedWorkflowAndRecipeEntries(
+        query trimmed: String,
+        flowMatches: [PGFlowMatch],
+        excludingFlowIDs: Set<String>,
+        sortFrecency: Bool
+    ) -> [PanelEntry] {
+        var seenFlowIDs = excludingFlowIDs
+        var matchedRecipes: [(recipe: RecipeIR, argument: String, quickKey: String?)] = []
+        for match in flowMatches where !seenFlowIDs.contains(match.flow.id) {
+            seenFlowIDs.insert(match.flow.id)
+            matchedRecipes.append((
+                pluginStore.approvedRecipeIR(for: match.flow),
+                match.argument,
+                match.matchedQuickKey
+            ))
+        }
+        for recipe in recipeStore.match(trimmed, limit: 6) where !seenFlowIDs.contains(recipe.id) {
+            matchedRecipes.append((recipe, "", nil))
+        }
+        let ordered = sortFrecency
+            ? sortByFrecency(matchedRecipes, query: trimmed, itemID: { "recipe:\($0.recipe.id)" })
+            : matchedRecipes
+        return ordered.map { .recipe($0.recipe, argument: $0.argument, quickKey: $0.quickKey) }
+    }
+
+    private func matchedWindowActionEntries(
+        query trimmed: String,
+        sortFrecency: Bool,
+        limit: Int?
+    ) -> [PanelEntry] {
+        guard pluginStore.isPackEnabled(.windowTiling) else { return [] }
+        let lower = trimmed.lowercased()
+        let filtered = WindowAction.allCases.filter { win in
+            win.title.lowercased().contains(lower)
+                || win.keywords.contains(where: { $0.contains(lower) || lower.hasPrefix($0) })
+        }
+        let ordered = sortFrecency
+            ? sortByFrecency(filtered, query: trimmed, itemID: { "win:\($0.rawValue)" })
+            : filtered
+        if let limit {
+            return ordered.prefix(limit).map { .windowAction($0) }
+        }
+        return ordered.map { .windowAction($0) }
     }
 
     private func sortByFrecency<T>(_ items: [T], query: String, itemID: (T) -> String) -> [T] {
@@ -848,7 +851,7 @@ final class LauncherServices {
             inputText = argument
         case .clipboard:
             if provenance.isCurrentPasteboardProtected() {
-                feedback("Clipboard is concealed/protected")
+                feedback(L10n.tr("Clipboard is concealed/protected"))
                 return
             }
             inputText = provenance.readSafeString()?.text ?? argument
@@ -869,7 +872,7 @@ final class LauncherServices {
             } else if !argument.isEmpty {
                 inputText = argument
             } else {
-                feedback("No selected text available")
+                feedback(L10n.tr("No selected text available"))
                 return
             }
         }
@@ -884,15 +887,15 @@ final class LauncherServices {
                 hidePanel: hidePanel
             ) { outcome in
                 switch outcome {
-                case .pasted: feedback("Pasted “\(action.title)”")
-                case .copiedOnlyNoAccessibility: feedback("Copied “\(action.title)” (grant Accessibility for Auto-Paste)")
+                case .pasted: feedback(L10n.fmt("Pasted “%@”", action.title))
+                case .copiedOnlyNoAccessibility: feedback(L10n.fmt("Copied “%@” (grant Accessibility for Auto-Paste)", action.title))
                 case let .failed(msg): feedback(msg)
                 }
             }
         case .openPathOrApp:
             hidePanel?()
             guard (try? RecipeValidator.validateSafePath(resolvedTarget)) != nil else {
-                feedback("Unsafe path rejected")
+                feedback(L10n.tr("Unsafe path rejected"))
                 return
             }
             let expanded = (resolvedTarget as NSString).expandingTildeInPath
@@ -902,7 +905,7 @@ final class LauncherServices {
             } else {
                 NSWorkspace.shared.open(url)
             }
-            feedback("Opened \(url.lastPathComponent)")
+            feedback(L10n.fmt("Opened %@", url.lastPathComponent))
         case .openURL:
             hidePanel?()
             var allowed = CharacterSet.urlQueryAllowed
@@ -914,14 +917,14 @@ final class LauncherServices {
                (scheme == "http" || scheme == "https"),
                let host = url.host, !host.isEmpty {
                 NSWorkspace.shared.open(url)
-                feedback("Opened \(host)")
+                feedback(L10n.fmt("Opened %@", host))
             } else {
-                feedback("Invalid http/https URL in action “\(action.title)”")
+                feedback(L10n.fmt("Invalid http/https URL in action “%@”", action.title))
             }
         case .runScript:
             // NEVER interpolate untrusted input into shell source! Pass input strictly via positional $1 + PERGLASSES_QUERY env.
             if action.target.contains("{query}") && !inputText.isEmpty {
-                feedback("Script uses unsafe {query} interpolation; use \"$1\" or $PERGLASSES_QUERY instead")
+                feedback(L10n.tr("Script uses unsafe {query} interpolation; use \"$1\" or $PERGLASSES_QUERY instead"))
                 return
             }
             let scriptBody = action.target
@@ -936,19 +939,19 @@ final class LauncherServices {
                         environment: env,
                         timeoutMs: 8000
                     )
-                    feedback(output.isEmpty ? "Completed \(action.title)" : String(output.prefix(200)))
+                    feedback(output.isEmpty ? L10n.fmt("Completed “%@”", action.title) : String(output.prefix(200)))
                 } catch {
-                    feedback("Script failed")
+                    feedback(L10n.tr("Script failed"))
                 }
             }
         case .dictionaryLookup:
             let word = (inputText.isEmpty ? resolvedTarget : inputText).trimmingCharacters(in: .whitespacesAndNewlines)
             if let entry = NativeDictionary.lookup(word) {
                 autoPaste.pasteText(entry.definition, autoPaste: false, clipboardMonitor: clipboardMonitor, hidePanel: hidePanel) { _ in
-                    feedback("Copied definition of “\(entry.word)”")
+                    feedback(L10n.fmt("Copied definition of “%@”", entry.word))
                 }
             } else {
-                feedback("No dictionary entry for “\(word)”")
+                feedback(L10n.fmt("No dictionary entry for “%@”", word))
             }
         case .openPicker:
             openPicker?(resolvedTarget.lowercased())
@@ -960,7 +963,7 @@ final class LauncherServices {
     func toggleKeepAwake() -> String {
         if isKeepAwakeActive {
             releaseKeepAwakeAssertion()
-            return "Keep Mac Awake stopped"
+            return L10n.tr("Keep Mac Awake stopped")
         }
         var assertionID: IOPMAssertionID = 0
         let status = IOPMAssertionCreateWithName(
@@ -972,9 +975,9 @@ final class LauncherServices {
         if status == kIOReturnSuccess {
             keepAwakeAssertionID = assertionID
             isKeepAwakeActive = true
-            return "Keep Mac Awake active (IOKit assertion)"
+            return L10n.tr("Keep Mac Awake active (IOKit assertion)")
         }
-        return "Could not create Keep Awake assertion"
+        return L10n.tr("Could not create Keep Awake assertion")
     }
 
     private func releaseKeepAwakeAssertion() {
@@ -984,88 +987,121 @@ final class LauncherServices {
         isKeepAwakeActive = false
     }
 
-    func executeCommand(_ invocation: SystemCommandInvocation) -> String {
+    /// Invokes macOS's native `SACLockScreenImmediate` from `login.framework` so `.lockScreen` actually
+    /// locks the session immediately (falling back to `pmset displaysleepnow` only if unavailable).
+    private nonisolated static func lockScreenImmediate() -> Bool {
+        guard let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY) else {
+            return false
+        }
+        defer { dlclose(handle) }
+        guard let sym = dlsym(handle, "SACLockScreenImmediate") else {
+            return false
+        }
+        typealias LockFn = @convention(c) () -> Void
+        let lockFn = unsafeBitCast(sym, to: LockFn.self)
+        lockFn()
+        return true
+    }
+
+    func executeCommand(_ invocation: SystemCommandInvocation, feedback: @escaping @MainActor (String) -> Void) {
         switch invocation.kind {
         case .lockScreen:
-            runDetached(executable: "/usr/bin/pmset", arguments: ["displaysleepnow"])
-            return "Locking screen…"
+            feedback(L10n.tr("Locking screen…"))
+            DispatchQueue.global(qos: .userInitiated).async {
+                if !Self.lockScreenImmediate() {
+                    Self.runDetachedStatic(executable: "/usr/bin/pmset", arguments: ["displaysleepnow"])
+                }
+            }
         case .sleepDisplay:
             runDetached(executable: "/usr/bin/pmset", arguments: ["displaysleepnow"])
-            return "Putting display to sleep…"
+            feedback(L10n.tr("Putting display to sleep…"))
         case .sleep:
             runDetached(executable: "/usr/bin/pmset", arguments: ["sleepnow"])
-            return "Putting Mac to sleep…"
+            feedback(L10n.tr("Putting Mac to sleep…"))
         case .screenSaver:
             let saverURL = URL(fileURLWithPath: "/System/Library/CoreServices/ScreenSaverEngine.app")
             NSWorkspace.shared.openApplication(at: saverURL, configuration: NSWorkspace.OpenConfiguration())
-            return "Starting Screen Saver…"
+            feedback(L10n.tr("Starting Screen Saver…"))
         case .restart:
             runDetached(executable: "/usr/bin/osascript", arguments: ["-e", "tell application \"System Events\" to restart"])
-            return "Restarting Mac…"
+            feedback(L10n.tr("Restarting Mac…"))
         case .shutDown:
             runDetached(executable: "/usr/bin/osascript", arguments: ["-e", "tell application \"System Events\" to shut down"])
-            return "Shutting down Mac…"
+            feedback(L10n.tr("Shutting down Mac…"))
         case .logOut:
             runDetached(executable: "/usr/bin/osascript", arguments: ["-e", "tell application \"System Events\" to log out"])
-            return "Logging out…"
+            feedback(L10n.tr("Logging out…"))
         case .toggleDarkMode:
             runDetached(
                 executable: "/usr/bin/osascript",
                 arguments: ["-e", "tell app \"System Events\" to tell appearance preferences to set dark mode to not dark mode"]
             )
-            return "Toggled Dark Mode"
+            feedback(L10n.tr("Toggled Dark Mode"))
         case .toggleDoNotDisturb:
             if let dndShortcut = shortcutsCatalog.allShortcuts.first(where: {
                 let lower = $0.name.lowercased()
                 return lower.contains("do not disturb") || lower.contains("focus")
             }) {
                 shortcutsCatalog.run(ShortcutMatch(item: dndShortcut, argument: "", matchedQuickKey: nil, score: 0))
-                return "Ran Shortcut “\(dndShortcut.name)”"
+                feedback(L10n.fmt("Ran Shortcut “%@”", dndShortcut.name))
+                return
             }
             if let url = URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension") {
                 NSWorkspace.shared.open(url)
             }
-            return "Opened Focus / Do Not Disturb Settings"
+            feedback(L10n.tr("Opened Focus / Do Not Disturb Settings"))
         case .keepAwake:
-            return toggleKeepAwake()
+            feedback(toggleKeepAwake())
         case .toggleMute:
-            return audioDevices.toggleMute()
+            audioDevices.toggleMute(completion: feedback)
         case .volumeUp:
-            return audioDevices.adjustVolume(deltaPercent: 10)
+            audioDevices.adjustVolume(deltaPercent: 10, completion: feedback)
         case .volumeDown:
-            return audioDevices.adjustVolume(deltaPercent: -10)
+            audioDevices.adjustVolume(deltaPercent: -10, completion: feedback)
         case .setVolume:
-            return audioDevices.setVolume(percent: invocation.volumePercent ?? 50)
+            audioDevices.setVolume(percent: invocation.volumePercent ?? 50, completion: feedback)
         case .emptyTrash:
-            let trashURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
-            if let items = try? FileManager.default.contentsOfDirectory(at: trashURL, includingPropertiesForKeys: nil) {
-                for item in items { try? FileManager.default.removeItem(at: item) }
+            Task.detached(priority: .userInitiated) {
+                let trashURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
+                if let items = try? FileManager.default.contentsOfDirectory(at: trashURL, includingPropertiesForKeys: nil) {
+                    for item in items { try? FileManager.default.removeItem(at: item) }
+                }
+                await MainActor.run { feedback(L10n.tr("Emptied Trash")) }
             }
-            return "Emptied Trash"
         case .trashDownloads:
-            let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
-            var moved = 0
-            if let items = try? FileManager.default.contentsOfDirectory(at: downloads, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-                for item in items {
-                    if (try? FileManager.default.trashItem(at: item, resultingItemURL: nil)) != nil {
-                        moved += 1
+            Task.detached(priority: .userInitiated) {
+                let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+                var moved = 0
+                if let items = try? FileManager.default.contentsOfDirectory(at: downloads, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+                    for item in items {
+                        if (try? FileManager.default.trashItem(at: item, resultingItemURL: nil)) != nil {
+                            moved += 1
+                        }
                     }
                 }
+                let finalMoved = moved
+                await MainActor.run {
+                    feedback(finalMoved == 0
+                        ? L10n.tr("Downloads is already empty")
+                        : L10n.fmt("Moved %d item(s) to Trash", finalMoved))
+                }
             }
-            return moved == 0 ? "Downloads is already empty" : "Moved \(moved) item(s) to Trash"
         case .ejectAllDisks:
-            return ejectAllRemovableDisks()
+            Task.detached(priority: .userInitiated) {
+                let message = Self.ejectAllRemovableDisksBackground()
+                await MainActor.run { feedback(message) }
+            }
         case .openTrash:
             let trashURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
             NSWorkspace.shared.open(trashURL)
-            return "Opened Trash"
+            feedback(L10n.tr("Opened Trash"))
         case .openDownloads:
             let downloadsURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
             NSWorkspace.shared.open(downloadsURL)
-            return "Opened Downloads"
+            feedback(L10n.tr("Opened Downloads"))
         case .showDesktop:
             runDetached(executable: "/usr/bin/open", arguments: ["-a", "Mission Control", "--args", "1"])
-            return "Showing Desktop"
+            feedback(L10n.tr("Showing Desktop"))
         case .hideOtherApps:
             let selfBundle = Bundle.main.bundleIdentifier
             let frontPID = autoPaste.targetApplication?.processIdentifier
@@ -1074,7 +1110,9 @@ final class LauncherServices {
                 guard app.bundleIdentifier != selfBundle, app.processIdentifier != frontPID, !app.isHidden else { continue }
                 if app.hide() { hiddenCount += 1 }
             }
-            return hiddenCount == 0 ? "No other apps to hide" : "Hid \(hiddenCount) other app(s)"
+            feedback(hiddenCount == 0
+                ? L10n.tr("No other apps to hide")
+                : L10n.fmt("Hid %d other app(s)", hiddenCount))
         case .quitAllApps:
             let selfBundle = Bundle.main.bundleIdentifier
             var quitCount = 0
@@ -1082,22 +1120,25 @@ final class LauncherServices {
                 guard app.bundleIdentifier != selfBundle, app.bundleIdentifier != "com.apple.finder" else { continue }
                 if app.terminate() { quitCount += 1 }
             }
-            return quitCount == 0 ? "No user apps running" : "Quitting \(quitCount) app(s)…"
+            feedback(quitCount == 0
+                ? L10n.tr("No user apps running")
+                : L10n.fmt("Quitting %d app(s)…", quitCount))
         case .forceQuitFrontApp:
             if let target = autoPaste.targetApplication,
                target.bundleIdentifier != Bundle.main.bundleIdentifier,
                target.bundleIdentifier != "com.apple.finder" {
-                let name = target.localizedName ?? "App"
+                let name = target.localizedName ?? L10n.tr("App")
                 _ = target.forceTerminate()
-                return "Force quit \(name)"
+                feedback(L10n.fmt("Force quit %@", name))
+            } else {
+                feedback(L10n.tr("No active app to force quit"))
             }
-            return "No active app to force quit"
         case .restartFinder:
             runDetached(executable: "/usr/bin/killall", arguments: ["Finder"])
-            return "Restarted Finder"
+            feedback(L10n.tr("Restarted Finder"))
         case .restartDock:
             runDetached(executable: "/usr/bin/killall", arguments: ["Dock"])
-            return "Restarted Dock"
+            feedback(L10n.tr("Restarted Dock"))
         case .toggleHiddenFiles:
             let current = UserDefaults(suiteName: "com.apple.finder")?.bool(forKey: "AppleShowAllFiles") ?? false
             let next = !current
@@ -1105,7 +1146,7 @@ final class LauncherServices {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 Self.runDetachedStatic(executable: "/usr/bin/killall", arguments: ["Finder"])
             }
-            return next ? "Showing hidden files in Finder" : "Hiding dotfiles in Finder"
+            feedback(next ? L10n.tr("Showing hidden files in Finder") : L10n.tr("Hiding dotfiles in Finder"))
         case .toggleDesktopIcons:
             let current = UserDefaults(suiteName: "com.apple.finder")?.object(forKey: "CreateDesktop") as? Bool ?? true
             let next = !current
@@ -1113,7 +1154,7 @@ final class LauncherServices {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 Self.runDetachedStatic(executable: "/usr/bin/killall", arguments: ["Finder"])
             }
-            return next ? "Desktop icons shown" : "Desktop icons hidden"
+            feedback(next ? L10n.tr("Desktop icons shown") : L10n.tr("Desktop icons hidden"))
         case .toggleDockAutoHide:
             let current = UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "autohide") ?? false
             let next = !current
@@ -1121,63 +1162,64 @@ final class LauncherServices {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 Self.runDetachedStatic(executable: "/usr/bin/killall", arguments: ["Dock"])
             }
-            return next ? "Dock auto-hide enabled" : "Dock auto-hide disabled"
+            feedback(next ? L10n.tr("Dock auto-hide enabled") : L10n.tr("Dock auto-hide disabled"))
         case .flushDNSCache:
             runDetached(executable: "/usr/bin/dscacheutil", arguments: ["-flushcache"])
-            return "Flushed local DNS cache"
+            feedback(L10n.tr("Flushed local DNS cache"))
         case .copyIPAddress:
             if let ip = Self.localLANIPv4Address() {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(ip, forType: .string)
                 clipboardMonitor?.ignoreCurrentChange()
-                return "Copied Local IP: \(ip)"
+                feedback(L10n.fmt("Copied Local IP: %@", L10n.ltr(ip)))
+            } else {
+                feedback(L10n.tr("No active LAN IP address found"))
             }
-            return "No active LAN IP address found"
         case .copyMacOSVersion:
             let version = "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(version, forType: .string)
             clipboardMonitor?.ignoreCurrentChange()
-            return "Copied \(version)"
+            feedback(L10n.fmt("Copied %@", L10n.ltr(version)))
         case .screenshotSelection:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                 Self.runDetachedStatic(executable: "/usr/sbin/screencapture", arguments: ["-i", "-c"])
             }
-            return "Select area to capture to clipboard…"
+            feedback(L10n.tr("Select area to capture to clipboard…"))
         case .screenshotWindow:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                 Self.runDetachedStatic(executable: "/usr/sbin/screencapture", arguments: ["-iW", "-c"])
             }
-            return "Click a window to capture to clipboard…"
+            feedback(L10n.tr("Click a window to capture to clipboard…"))
         case .screenshotFull:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                 Self.runDetachedStatic(executable: "/usr/sbin/screencapture", arguments: ["-c"])
             }
-            return "Captured full screen to clipboard"
+            feedback(L10n.tr("Captured full screen to clipboard"))
         case .openActivityMonitor:
             let url = URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-            return "Opened Activity Monitor"
+            feedback(L10n.tr("Opened Activity Monitor"))
         case .openConsole:
             let url = URL(fileURLWithPath: "/System/Applications/Utilities/Console.app")
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-            return "Opened Console"
+            feedback(L10n.tr("Opened Console"))
         case .openInTerminal:
             openTerminal(at: FileManager.default.homeDirectoryForCurrentUser)
-            return "Opened Terminal"
+            feedback(L10n.tr("Opened Terminal"))
         case .characterViewer:
             NSApp.orderFrontCharacterPalette(nil)
-            return "Opened Character Viewer"
+            feedback(L10n.tr("Opened Character Viewer"))
         }
     }
 
-    private func ejectAllRemovableDisks() -> String {
+    private nonisolated static func ejectAllRemovableDisksBackground() -> String {
         let keys: [URLResourceKey] = [.volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsInternalKey]
         guard let volumes = FileManager.default.mountedVolumeURLs(
             includingResourceValuesForKeys: keys,
             options: [.skipHiddenVolumes]
         ) else {
-            return "No removable disks mounted"
+            return L10n.tr("No removable disks mounted")
         }
         var ejected = 0
         for vol in volumes {
@@ -1189,7 +1231,9 @@ final class LauncherServices {
                 ejected += 1
             }
         }
-        return ejected == 0 ? "No removable disks to eject" : "Ejected \(ejected) disk(s)"
+        return ejected == 0
+            ? L10n.tr("No removable disks to eject")
+            : L10n.fmt("Ejected %d disk(s)", ejected)
     }
 
     private func runDetached(executable: String, arguments: [String]) {
@@ -1253,7 +1297,7 @@ final class LauncherServices {
 
     func runHumanScript(_ entry: ScriptExecutionEntry, completion: @escaping @Sendable (String) -> Void) {
         guard let executable = entry.manifest.argv.first, !executable.isEmpty else {
-            completion("Script has empty argv")
+            completion(L10n.tr("Script has empty argv"))
             return
         }
         let execBase = (executable as NSString).lastPathComponent
@@ -1262,7 +1306,7 @@ final class LauncherServices {
         if RecipeValidator.isBannedExecutableName(execBase),
            !entry.argument.isEmpty,
            rawArgs.contains(where: { $0.contains("{query}") }) {
-            completion("Manifest script uses unsafe {query} interpolation with a shell; use $PERGLASSES_QUERY instead")
+            completion(L10n.tr("Manifest script uses unsafe {query} interpolation with a shell; use $PERGLASSES_QUERY instead"))
             return
         }
         let args = RecipeValidator.isBannedExecutableName(execBase)
@@ -1280,9 +1324,9 @@ final class LauncherServices {
                     environment: env,
                     timeoutMs: timeoutMs
                 )
-                completion(output.isEmpty ? "Completed \(title)" : String(output.prefix(200)))
+                completion(output.isEmpty ? L10n.fmt("Completed “%@”", title) : String(output.prefix(200)))
             } catch {
-                completion("Script failed: \(error.localizedDescription)")
+                completion(L10n.fmt("Script failed: %@", error.localizedDescription))
             }
         }
     }

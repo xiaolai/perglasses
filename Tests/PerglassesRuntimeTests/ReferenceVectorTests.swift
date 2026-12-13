@@ -80,10 +80,12 @@ import Testing
         for (input, vector) in zip(texts, try embedder.embedTexts(texts.map(\.text))) { made[input.name] = vector }
         for (name, file, budget) in images {
             let embedding = try embedder.embedImages([folder.appendingPathComponent(file).path], budget: budget)[0]
-            made[name] = try #require(embedding.vector, "\(file): \(embedding.error ?? "no vector")")
+            let vec: [Float] = try #require(embedding.vector, "\(file): \(embedding.error ?? "no vector")")
+            made[name] = vec
         }
         let speech = try embedder.embedAudio([folder.appendingPathComponent("speech.wav").path])[0]
-        made["speech"] = try #require(speech.vector, "speech.wav: \(speech.error ?? "no vector")")
+        let speechVec: [Float] = try #require(speech.vector, "speech.wav: \(speech.error ?? "no vector")")
+        made["speech"] = speechVec
         return made
     }
 

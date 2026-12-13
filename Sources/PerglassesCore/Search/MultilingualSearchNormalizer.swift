@@ -101,6 +101,149 @@ public enum MultilingualSearchNormalizer {
         PreparedQuery(raw: rawQuery)
     }
 
+    // MARK: - Unified Multilingual Key Scorer
+
+    /// Configurable scoring profile for `MultilingualSearchNormalizer.score(query:keys:options:)`.
+    public struct ScoreOptions: Sendable {
+        public var includePrimaryBonus: Bool
+        public var minFoldedContainsLength: Int
+        public var minCompactContainsLength: Int?
+        public var minASCIIPrefixLength: Int
+        public var minLatinContainsLength: Int?
+        public var minInitialsLength: Int
+        public var extraWordSeparators: [String]
+        public var allowChoseongContains: Bool
+        public var choseongEarlyReturn: Bool
+        public var scale: Double
+
+        public init(
+            includePrimaryBonus: Bool = true,
+            minFoldedContainsLength: Int = 2,
+            minCompactContainsLength: Int? = 3,
+            minASCIIPrefixLength: Int = 2,
+            minLatinContainsLength: Int? = 3,
+            minInitialsLength: Int = 2,
+            extraWordSeparators: [String] = [],
+            allowChoseongContains: Bool = true,
+            choseongEarlyReturn: Bool = false,
+            scale: Double = 1.0
+        ) {
+            self.includePrimaryBonus = includePrimaryBonus
+            self.minFoldedContainsLength = minFoldedContainsLength
+            self.minCompactContainsLength = minCompactContainsLength
+            self.minASCIIPrefixLength = minASCIIPrefixLength
+            self.minLatinContainsLength = minLatinContainsLength
+            self.minInitialsLength = minInitialsLength
+            self.extraWordSeparators = extraWordSeparators
+            self.allowChoseongContains = allowChoseongContains
+            self.choseongEarlyReturn = choseongEarlyReturn
+            self.scale = scale
+        }
+
+        public static let standard = ScoreOptions()
+    }
+
+    /// Unified multilingual relevance scorer across folded names, compact names, Hangul Choseong,
+    /// transliterated Latin forms (Pinyin / Romaji / Korean RR), and acronyms/initials.
+    public static func score(
+        query: PreparedQuery,
+        keys: CombinedSearchKeys,
+        options: ScoreOptions = .standard
+    ) -> Double? {
+        let q = query.folded
+        let qc = query.compact
+        guard !q.isEmpty else { return nil }
+
+        var best: Double?
+        func consider(_ raw: Double) {
+            let value = raw * options.scale
+            if best == nil || value > best! { best = value }
+        }
+
+        // 1. Korean Hangul Choseong initial-consonant queries
+        if query.isChoseongOnly, !query.choseong.isEmpty {
+            let qCho = query.choseong
+            for cho in keys.hangulChoseongs {
+                if cho == qCho {
+                    consider(112)
+                } else if cho.hasPrefix(qCho) {
+                    consider(98 - Double(min(cho.count - qCho.count, 40)) * 0.2)
+                } else if options.allowChoseongContains, cho.contains(qCho) {
+                    consider(82 - Double(min(cho.count - qCho.count, 40)) * 0.2)
+                }
+            }
+            if options.choseongEarlyReturn, let best { return best }
+        }
+
+        // 2. Primary display title/name bonus
+        if options.includePrimaryBonus {
+            if keys.primaryFolded == q || (!qc.isEmpty && keys.primaryCompact == qc) {
+                consider(120)
+            } else if keys.primaryFolded.hasPrefix(q) {
+                consider(102 - Double(min(keys.primaryFolded.count - q.count, 40)) * 0.1)
+            } else if !qc.isEmpty && keys.primaryCompact.hasPrefix(qc) {
+                consider(100 - Double(min(keys.primaryCompact.count - qc.count, 40)) * 0.1)
+            }
+        }
+
+        // 3. Folded & compact names (exact / prefix / word-boundary / substring)
+        for folded in keys.foldedNames {
+            if folded == q {
+                consider(options.includePrimaryBonus ? 116 : 120)
+            } else if folded.hasPrefix(q) {
+                consider((options.includePrimaryBonus ? 98 : 104) - Double(min(folded.count - q.count, 40)) * 0.1)
+            } else if folded.contains(" " + q) || options.extraWordSeparators.contains(where: { folded.contains($0 + q) }) {
+                consider(88)
+            } else if q.count >= options.minFoldedContainsLength && folded.contains(q) {
+                consider(76)
+            }
+        }
+        if !qc.isEmpty {
+            for compact in keys.compactNames {
+                if compact == qc {
+                    consider(115)
+                } else if compact.hasPrefix(qc) {
+                    consider(97 - Double(min(compact.count - qc.count, 40)) * 0.1)
+                } else if let minLen = options.minCompactContainsLength, qc.count >= minLen, compact.contains(qc) {
+                    consider(74)
+                }
+            }
+        }
+
+        // 4. Transliterated Latin forms (Pinyin, Japanese Romaji, Korean Revised Romanization) & initials
+        if query.isASCIIAlphaNumeric && qc.count >= options.minASCIIPrefixLength {
+            for latin in keys.latinCompact {
+                if latin == qc {
+                    consider(104)
+                } else if latin.hasPrefix(qc) {
+                    consider(90 - Double(min(latin.count - qc.count, 40)) * 0.1)
+                } else if let minLen = options.minLatinContainsLength, qc.count >= minLen, latin.contains(qc) {
+                    consider(76)
+                }
+            }
+            for spaced in keys.latinSpaced {
+                if spaced == q {
+                    consider(104)
+                } else if spaced.hasPrefix(q) {
+                    consider(89 - Double(min(spaced.count - q.count, 40)) * 0.1)
+                } else if spaced.contains(" " + q) {
+                    consider(82)
+                }
+            }
+            if qc.count >= options.minInitialsLength {
+                for initStr in keys.initials {
+                    if initStr == qc {
+                        consider(92)
+                    } else if initStr.hasPrefix(qc) {
+                        consider(84 - Double(min(initStr.count - qc.count, 40)) * 0.1)
+                    }
+                }
+            }
+        }
+
+        return best
+    }
+
     // MARK: - Canonical Folding
 
     /// Canonical lowercase script-aware folding for matching, snippets, and FTS5.
