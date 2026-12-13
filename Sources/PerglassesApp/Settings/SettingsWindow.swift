@@ -638,6 +638,18 @@ private struct LauncherSettings: View {
                     subtitle: "When pasting a snippet or history item with Accessibility enabled, restores your previous clipboard text afterward.",
                     isOn: $restoreClipboardAfterPaste
                 )
+                LabeledContent("Auto-Paste Accessibility") {
+                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                        Text(state.app.launcher.autoPaste.isAccessibilityTrusted ? "Granted" : "Not Granted (copy-only)")
+                            .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                            .foregroundStyle(state.app.launcher.autoPaste.isAccessibilityTrusted ? Color.green : Color.orange)
+                        if !state.app.launcher.autoPaste.isAccessibilityTrusted {
+                            Button("Open Accessibility Settings…") {
+                                state.app.control.openAccessibilitySettings()
+                            }
+                        }
+                    }
+                }
                 SettingsToggleRow(
                     title: "Pause clipboard capture",
                     subtitle: "Local human-only history (30-day TTL, 1,000 items, 150 MB image LRU). Never exposed to MCP.",

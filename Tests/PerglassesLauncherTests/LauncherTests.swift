@@ -381,4 +381,72 @@ import PerglassesCore
         #expect(parsed[WindowAction.lastThird.rawValue] == "ctrl+opt+g")
         #expect(parsed[WindowAction.bottomHalf.rawValue] == nil)
     }
+
+    @Test func alfredDuplicatedWorkflowsProduceDistinctActionIDsAndAutoHealLegacyDuplicates() throws {
+        // Reproduce Alfred's duplicate-workflow behavior: two different workflow directories
+        // sharing the EXACT SAME internal trigger/output UIDs (8DA02EA6-... -> DD4414B3-...).
+        let alfredDir = FileManager.default.temporaryDirectory.appendingPathComponent("AlfredDupWF-\(UUID().uuidString)")
+        let wfA = alfredDir.appendingPathComponent("workflows/user.workflow.AAA111")
+        let wfB = alfredDir.appendingPathComponent("workflows/user.workflow.BBB222")
+        try FileManager.default.createDirectory(at: wfA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: wfB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: alfredDir) }
+
+        func makePlist(name: String, keyCode: Int, email: String) -> [String: Any] {
+            [
+                "name": name,
+                "disabled": false,
+                "objects": [
+                    [
+                        "uid": "8DA02EA6-B2AB-4561-B6A6-08BBD630DD0D",
+                        "type": "alfred.workflow.trigger.hotkey",
+                        "config": ["hotkey": keyCode, "hotmod": 1_572_864, "argument": 0], // opt+cmd
+                    ],
+                    [
+                        "uid": "DD4414B3-7BA4-42DA-986A-72767CECF554",
+                        "type": "alfred.workflow.output.clipboard",
+                        "config": ["clipboardtext": email, "autopaste": true, "transient": true],
+                    ],
+                ],
+                "connections": [
+                    "8DA02EA6-B2AB-4561-B6A6-08BBD630DD0D": [["destinationuid": "DD4414B3-7BA4-42DA-986A-72767CECF554"]],
+                ],
+            ]
+        }
+
+        try PropertyListSerialization.data(
+            fromPropertyList: makePlist(name: "Primary Email", keyCode: 26, email: "alice@example.com"),
+            format: .xml, options: 0
+        ).write(to: wfA.appendingPathComponent("info.plist"))
+        try PropertyListSerialization.data(
+            fromPropertyList: makePlist(name: "Secondary Email", keyCode: 22, email: "bob@example.com"),
+            format: .xml, options: 0
+        ).write(to: wfB.appendingPathComponent("info.plist"))
+
+        let imported = AlfredImporter.importWorkflows(from: alfredDir)
+        #expect(imported.actions.count == 2)
+        let ids = Set(imported.actions.map(\.id))
+        #expect(ids.count == 2)
+        let hotkeys = Set(imported.actions.compactMap(\.hotkey))
+        #expect(hotkeys == ["opt+cmd+7", "opt+cmd+6"])
+        #expect(imported.actions.allSatisfy { $0.autoPaste == true })
+
+        // Verify LauncherDataStore.reload() auto-heals pre-existing actions.json containing duplicate IDs
+        let syncDir = FileManager.default.temporaryDirectory.appendingPathComponent("SyncHeal-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: syncDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: syncDir) }
+
+        let dupJSON = """
+        [
+          {"id":"dup-id","title":"Email 1","enabled":true,"hotkey":"opt+cmd+7","input":"none","action":"pasteSnippet","target":"alice@example.com","autoPaste":true},
+          {"id":"dup-id","title":"Email 2","enabled":true,"hotkey":"opt+cmd+6","input":"none","action":"pasteSnippet","target":"bob@example.com","autoPaste":true}
+        ]
+        """
+        try Data(dupJSON.utf8).write(to: syncDir.appendingPathComponent("actions.json"))
+
+        let store = LauncherDataStore(syncDirectory: syncDir)
+        #expect(store.actions.count == 2)
+        #expect(Set(store.actions.map(\.id)).count == 2)
+        #expect(Set(store.actions.compactMap(\.hotkey)) == ["opt+cmd+7", "opt+cmd+6"])
+    }
 }

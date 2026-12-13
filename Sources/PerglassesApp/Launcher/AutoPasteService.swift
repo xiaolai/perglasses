@@ -129,9 +129,11 @@ final class AutoPasteService {
             target.activate(options: [])
         }
 
-        let pasteDelay: TimeInterval = hadPanel ? 0.08 : 0.02
-        DispatchQueue.main.asyncAfter(deadline: .now() + pasteDelay) { [weak clipboardMonitor] in
-            Self.postCommandV()
+        let initialDelay: TimeInterval = hadPanel ? 0.08 : 0.03
+        Self.waitForModifiersReleaseAndPaste(
+            initialDelay: initialDelay,
+            maxWaitSeconds: 0.30
+        ) { [weak clipboardMonitor] in
             completion?(.pasted)
 
             if let savedText {
@@ -145,8 +147,34 @@ final class AutoPasteService {
         }
     }
 
+    /// Waits briefly until interfering physical modifiers (⌥, ⌃, ⇧) from the triggering hotkey are released
+    /// (up to `maxWaitSeconds`) so the target app receives a clean `⌘V` rather than `⌥⌘V` or `⌃⇧⌘V`.
+    private static func waitForModifiersReleaseAndPaste(
+        initialDelay: TimeInterval,
+        maxWaitSeconds: TimeInterval,
+        then done: @escaping @MainActor () -> Void
+    ) {
+        let deadline = Date().addingTimeInterval(initialDelay + maxWaitSeconds)
+        func poll() {
+            let flags = CGEventSource.flagsState(.hidSystemState)
+            let interfering: CGEventFlags = [.maskAlternate, .maskControl, .maskShift]
+            if flags.intersection(interfering).isEmpty || Date() >= deadline {
+                Self.postCommandV()
+                done()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+                    poll()
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + initialDelay) {
+            poll()
+        }
+    }
+
     private static func postCommandV() {
-        guard let source = CGEventSource(stateID: .combinedSessionState) else { return }
+        let source = CGEventSource(stateID: .privateState) ?? CGEventSource(stateID: .combinedSessionState)
+        guard let source else { return }
         let keyCode = CGKeyCode(kVK_ANSI_V)
         guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {

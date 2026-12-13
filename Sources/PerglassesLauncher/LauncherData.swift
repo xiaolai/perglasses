@@ -246,8 +246,12 @@ public final class LauncherDataStore: @unchecked Sendable {
     public func reload() {
         let loadedSnippets = Self.loadJSON([SnippetItem].self, at: syncDirectory.appendingPathComponent("snippets.json"))
             ?? Self.defaultSnippets
-        let loadedActions = Self.loadJSON([LauncherAction].self, at: syncDirectory.appendingPathComponent("actions.json"))
+        let rawActions = Self.loadJSON([LauncherAction].self, at: syncDirectory.appendingPathComponent("actions.json"))
             ?? []
+        let (loadedActions, healedActionIDs) = Self.deduplicateActionIDs(rawActions)
+        if healedActionIDs {
+            try? Self.writeJSON(loadedActions, to: syncDirectory.appendingPathComponent("actions.json"))
+        }
         let loadedSymbols = Self.loadJSON([SymbolItem].self, at: syncDirectory.appendingPathComponent("symbols.json"))
             ?? Self.defaultSymbols
         let rawWeb = Self.loadJSON([WebSearchTemplate].self, at: syncDirectory.appendingPathComponent("websearches.json"))
@@ -271,8 +275,38 @@ public final class LauncherDataStore: @unchecked Sendable {
     }
 
     public func saveActions(_ items: [LauncherAction]) throws {
-        try Self.writeJSON(items, to: syncDirectory.appendingPathComponent("actions.json"))
-        lock.withLock { actions = items }
+        let (deduped, _) = Self.deduplicateActionIDs(items)
+        try Self.writeJSON(deduped, to: syncDirectory.appendingPathComponent("actions.json"))
+        lock.withLock { actions = deduped }
+    }
+
+    /// Ensures every `LauncherAction` has a unique `id` so duplicated Alfred workflows never overwrite each other's hotkeys.
+    public static func deduplicateActionIDs(_ items: [LauncherAction]) -> ([LauncherAction], Bool) {
+        var counts: [String: Int] = [:]
+        var changed = false
+        var out: [LauncherAction] = []
+        out.reserveCapacity(items.count)
+        for item in items {
+            let n = (counts[item.id] ?? 0) + 1
+            counts[item.id] = n
+            if n == 1 {
+                out.append(item)
+            } else {
+                changed = true
+                out.append(LauncherAction(
+                    id: "\(item.id)-\(n)",
+                    title: item.title,
+                    enabled: item.enabled,
+                    hotkey: item.hotkey,
+                    keyword: item.keyword,
+                    input: item.input,
+                    action: item.action,
+                    target: item.target,
+                    autoPaste: item.autoPaste
+                ))
+            }
+        }
+        return (out, changed)
     }
 
     public func matchActions(_ rawQuery: String, limit: Int = 8) -> [(action: LauncherAction, argument: String)] {
@@ -562,7 +596,8 @@ public nonisolated enum AlfredImporter {
                         foundInWorkflow = true
                         continue
                     }
-                    let actionID = "alfred-\(uid)-\(destUID)"
+                    let workflowDirID = dir.lastPathComponent
+                    let actionID = "alfred-\(workflowDirID)-\(uid)-\(destUID)"
                     actions.append(LauncherAction(
                         id: actionID,
                         title: workflowName,

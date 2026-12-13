@@ -314,9 +314,9 @@ final class AppController {
 
         // 2. Declarative Actions (`actions.json`)
         var actionBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
-        for item in launcher.dataStore.actions where item.enabled {
+        for (idx, item) in launcher.dataStore.actions.enumerated() where item.enabled {
             guard let spec = item.hotkey, let combo = KeyCombo(spec) else { continue }
-            actionBindings.append((id: item.id, combo: combo, action: { [weak self] in
+            actionBindings.append((id: "\(item.id)#\(idx)", combo: combo, action: { [weak self] in
                 guard let self else { return }
                 self.launcher.executeAction(
                     item,
@@ -325,7 +325,10 @@ final class AppController {
                 )
             }))
         }
-        _ = hotkeys.replaceAll(prefix: "action:", bindings: actionBindings)
+        let failedActions = hotkeys.replaceAll(prefix: "action:", bindings: actionBindings)
+        if !actionBindings.isEmpty {
+            log("actions: registered \(actionBindings.count - failedActions.count)/\(actionBindings.count) hotkey action(s)")
+        }
 
         // 3. Native Window Management (`window_shortcuts.json`)
         var windowBindings: [(id: String, combo: KeyCombo, action: () -> Void)] = []
