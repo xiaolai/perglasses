@@ -1177,6 +1177,8 @@ struct PermissionsTrustSettings: View {
                         .multilineTextAlignment(.trailing)
                 }
             }
+
+            SovereignVisorSections(state: state)
         }
         .formStyle(.grouped)
     }

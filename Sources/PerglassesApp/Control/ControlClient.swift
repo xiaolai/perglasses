@@ -16,6 +16,9 @@ import ServiceManagement
 @Observable
 final class ControlClient {
     private(set) var activeGrant: ControlGrant?
+    private(set) var activeGrants: [ControlGrant] = []
+    private(set) var grantLedgerHash: String = ConstitutionEpoch.sha256Hex("")
+    private(set) var pendingProposals: [StagedProposal] = []
     private(set) var tccTrusted: Bool = AXIsProcessTrusted()
     private(set) var killSwitchRegistered: Bool = false
     private(set) var physicalTakeoverActive: Bool = false
@@ -29,8 +32,10 @@ final class ControlClient {
     @ObservationIgnored private let confirmSheet = ControlConfirmSheetController()
     @ObservationIgnored private let localSessions = ControlSessionManager()
     @ObservationIgnored private let auditLog = ControlAuditLog()
+    @ObservationIgnored let proposalStore = ProposalStore()
     @ObservationIgnored private let xpcBridge = ControlXPCBridge()
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var isPreviewMode = false
 
     func start() {
         refresh()
@@ -83,7 +88,27 @@ final class ControlClient {
 
     func refresh() {
         tccTrusted = AXIsProcessTrusted()
+        guard !isPreviewMode else { return }
         activeGrant = localSessions.currentGrant
+        activeGrants = localSessions.activeGrants
+        grantLedgerHash = localSessions.grantLedgerHash()
+        auditEntries = auditLog.recent(limit: 20)
+        pendingProposals = proposalStore.pending()
+    }
+
+    func refreshProposals() {
+        pendingProposals = proposalStore.pending()
+    }
+
+    /// Marks an untrusted staged proposal as approved, promoted, or rejected strictly via native human action.
+    func markProposalStatus(id: String, status: ProposalStatus) {
+        _ = try? proposalStore.updateStatus(id: id, to: status)
+        pendingProposals = proposalStore.pending()
+        auditLog.append(ControlAuditEntry(
+            operation: "proposal_\(status.rawValue)",
+            grantID: id,
+            outcome: "ok"
+        ))
         auditEntries = auditLog.recent(limit: 20)
     }
 
@@ -209,11 +234,61 @@ final class ControlClient {
                 localSessions.pauseGrant(reason: pausedReason)
             }
             activeGrant = localSessions.currentGrant
+            activeGrants = localSessions.activeGrants
+            grantLedgerHash = localSessions.grantLedgerHash()
             auditEntries = [
                 ControlAuditEntry(operation: pausedReason != nil ? "pause_grant" : "ui_act.press", bundleID: bundleID, grantID: grant.grantID, outcome: pausedReason != nil ? "paused" : "ok", errorCode: pausedReason),
                 ControlAuditEntry(operation: "mint_grant", bundleID: bundleID, grantID: grant.grantID, outcome: "ok"),
             ]
         }
+    }
+
+    /// Snapshot-only preview state for Sovereign Visor visual regression tests — never touches live user files or XPC.
+    func previewVisorState() {
+        isPreviewMode = true
+        _ = try? localSessions.mintGrant(
+            principalID: "agent:codex@legiod",
+            runID: "run-42",
+            bundleID: "com.apple.Notes",
+            appName: "Notes",
+            mode: .safe,
+            maxOpsPerMinute: 60,
+            idleTTLSeconds: 900
+        )
+        _ = try? localSessions.mintGrant(
+            principalID: "agent:grok@legiod",
+            runID: "run-17",
+            bundleID: "com.apple.Safari",
+            appName: "Safari",
+            mode: .safe,
+            maxOpsPerMinute: 30,
+            idleTTLSeconds: 900
+        )
+        activeGrant = localSessions.currentGrant
+        activeGrants = localSessions.activeGrants
+        grantLedgerHash = localSessions.grantLedgerHash()
+        auditEntries = [
+            ControlAuditEntry(operation: "ui_snapshot", bundleID: "com.apple.Notes", grantID: activeGrants.first?.grantID, principalID: "agent:codex@legiod", runID: "run-42", outcome: "ok"),
+            ControlAuditEntry(operation: "mint_grant", bundleID: "com.apple.Safari", grantID: activeGrants.last?.grantID, principalID: "agent:grok@legiod", runID: "run-17", outcome: "ok"),
+            ControlAuditEntry(operation: "os_overview", bundleID: "com.apple.Notes", grantID: activeGrants.first?.grantID, principalID: "agent:codex@legiod", runID: "run-42", outcome: "ok"),
+        ]
+        pendingProposals = [
+            StagedProposal(
+                id: "prop-archive-01",
+                principalID: "agent:codex@legiod",
+                runID: "run-42",
+                title: "Archive Duplicate Screen Recordings",
+                rationale: "Found 2 older duplicate screen recordings (142 MB) in approved Downloads root.",
+                suggestedKeyword: "arch",
+                suggestedHotkey: nil,
+                steps: [
+                    ProposedStepPayload(kind: "move_or_rename_file", source: "~/Downloads/recording-copy.mov", destination: "~/Documents/Perglasses Archive/", createParents: true),
+                    ProposedStepPayload(kind: "notify", title: "Archive Complete", body: "Moved duplicate recording safely (T1 undoable)."),
+                ],
+                status: .pending,
+                indexGenID: 128
+            ),
+        ]
     }
 
     /// Snapshot-only preview state for visual regression tests — NEVER forwards a grant to the real XPC broker.
@@ -222,11 +297,13 @@ final class ControlClient {
     }
 
     func revokeAll(reason: String) {
-        let hadGrant = activeGrant != nil
+        let hadGrant = activeGrant != nil || !activeGrants.isEmpty
         takeoverMonitor.stop()
         physicalTakeoverActive = false
         localSessions.revokeAll(reason: reason)
         activeGrant = nil
+        activeGrants = []
+        grantLedgerHash = localSessions.grantLedgerHash()
         if hadGrant || reason == "kill_switch_hotkey" {
             lastStatusNote = "All OS-Control grants revoked (\(reason))"
             auditLog.append(ControlAuditEntry(operation: "revoke_all", outcome: "revoked", errorCode: reason))

@@ -194,6 +194,9 @@ enum DebugHooks {
                 ),
             ])
         }
+        if defaults.bool(forKey: "debugSeedVisor"), isSnapshotRun {
+            app.control.previewVisorState()
+        }
         if let grantApp = defaults.string(forKey: "debugMintGrant"), !grantApp.isEmpty, isSnapshotRun {
             let bid = grantApp == "Finder" ? "com.apple.finder" : grantApp
             let paused = defaults.string(forKey: "debugPauseReason")

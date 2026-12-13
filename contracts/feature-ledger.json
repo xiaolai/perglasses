@@ -2451,6 +2451,178 @@
           ]
         }
       }
+    },
+    {
+      "id": "FEAT-SOV-05",
+      "domain": "Sovereign Visor, Sharding & Flywheel (v0.5)",
+      "milestone": "v0.5-P2",
+      "name": "Root-Sharded VectorStorage, Per-Shard zGate Isolation & Coarse Int8 Quantized Candidate Routing",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesCoreTests/ShardedVectorAndEstateTests.swift", "symbol": "rootShardedVectorsIsolateMemoryAndPerShardZGate" },
+        { "file": "Tests/PerglassesCoreTests/ShardedVectorAndEstateTests.swift", "symbol": "coarseInt8QuantizedRoutingMaintainsHighRecallAndSpeed" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Sharded vector storage operates transparently beneath Searcher." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Sharded vector storage operates transparently beneath Searcher." },
+        "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Automatic memory bounding and per-shard zGate require no user knob." },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Storage/ShardedVectorStore.swift", "symbol": "class ShardedVectorStore" },
+            { "file": "Sources/PerglassesCore/Storage/Vectors.swift", "symbol": "class Int8QuantizedStorage" }
+          ]
+        },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Broker intentionally has zero SQLite/vector index dependencies." },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Search/Searcher.swift", "symbol": "shardedVectors" }
+          ]
+        },
+        "xag_deep_search": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Storage/ShardedVectorStore.swift", "symbol": "scoreScoped" }
+          ]
+        },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Pure Swift mmap storage with zero external dependencies." }
+      }
+    },
+    {
+      "id": "FEAT-SOV-06",
+      "domain": "Sovereign Visor, Sharding & Flywheel (v0.5)",
+      "milestone": "v0.5-P2",
+      "name": "Propose -> Dry-Run Preview -> Native Approve -> Promote (⌘P) Flywheel & 0600 ProposalStore",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesControlTests/Phase2VisorAndProposalTests.swift", "symbol": "proposalStoreWrites0600ForcesPendingAndRejectsEscalation" },
+        { "file": "Tests/PerglassesLauncherTests/Phase2FlywheelTests.swift", "symbol": "proposalCompilerAndT1UndoFlywheel" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/ProposalBridge.swift", "symbol": "enum RecipeProposalCompiler" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Staged proposals are inspected and approved inside Permissions & Trust Settings." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SovereignVisorSection.swift", "symbol": "struct SovereignVisorSections" }
+          ]
+        },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControl/ProposalStore.swift", "symbol": "class ProposalStore" }
+          ]
+        },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Proposal staging and approval never expand the XPC broker TCB." },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "sovereign/propose" }
+          ]
+        },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No XAG involvement." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Device-local 0600 JSON store under ~/.perglasses/." }
+      }
+    },
+    {
+      "id": "FEAT-SOV-07",
+      "domain": "Sovereign Visor, Sharding & Flywheel (v0.5)",
+      "milestone": "v0.5-P2",
+      "name": "Optional Local Gravitas/Legiod (:8787) System-2 Delegation & Read-Only Semantic Estate Hygiene Plans",
+      "cli_commands": [],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/Phase2FlywheelTests.swift", "symbol": "synthesisEngineLegiodProviderLoopbackOnlyAndOfflineFallback" },
+        { "file": "Tests/PerglassesCoreTests/ShardedVectorAndEstateTests.swift", "symbol": "estateHygieneQueryFailsClosedAndDetectsDuplicatesAndLargeStaleFiles" },
+        { "file": "Tests/PerglassesLauncherTests/Phase2FlywheelTests.swift", "symbol": "estateHygienePlannerEmitsDryRunT1UndoableArchiveRecipe" }
+      ],
+      "surfaces": {
+        "spotlight_panel": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/SynthesisEngine.swift", "symbol": "case legiod" },
+            { "file": "Sources/PerglassesLauncher/EstateHygienePlanner.swift", "symbol": "enum EstateHygienePlanner" }
+          ]
+        },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "System-2 delegation and dry-run estate archive plans run through SynthesisEngine and RecipeExecutor." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/DesignSystem/Localization.swift", "symbol": "Gravitas / Legiod (Local :8787)" }
+          ]
+        },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Search/EstateHygieneQuery.swift", "symbol": "enum EstateHygieneQuery" }
+          ]
+        },
+        "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Read-only estate queries use IndexStore rows only (zero FDA, zero cleaner daemon)." },
+        "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Archive plans require human dry-run approval and HumanGestureToken." },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Separate from multi-hop passage research." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Zero extra entitlements or background daemons." }
+      }
+    },
+    {
+      "id": "FEAT-SOV-08",
+      "domain": "Sovereign Visor, Sharding & Flywheel (v0.5)",
+      "milestone": "v0.5-P2",
+      "name": "Read-Only Sovereign Visor CLI (perglasses visor --json), MCP Visor & Native Visor UI (<50ms Kill-Switch SLA)",
+      "cli_commands": ["visor"],
+      "mcp_tools": [],
+      "xpc_operations": [],
+      "settings_tabs": [],
+      "tests": [
+        { "file": "Tests/PerglassesControlTests/Phase2VisorAndProposalTests.swift", "symbol": "sovereignVisorSnapshotIsStrictlyReadOnlyAndComplete" },
+        { "file": "Tests/PerglassesControlTests/Phase2VisorAndProposalTests.swift", "symbol": "multiPrincipalKillSwitchRevokes20PrincipalsUnder50msSLA" }
+      ],
+      "surfaces": {
+        "spotlight_panel": { "status": "na", "evidence": [], "waiver_reason": "Sovereign Visor renders in Permissions & Trust Settings and headless JSON CLI." },
+        "main_window": { "status": "na", "evidence": [], "waiver_reason": "Sovereign Visor renders in Permissions & Trust Settings." },
+        "settings_ui": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SovereignVisorSection.swift", "symbol": "SovereignVisorSections" },
+            { "file": "Sources/PerglassesApp/Control/ControlClient.swift", "symbol": "previewVisorState" }
+          ]
+        },
+        "cli": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/Services/VisorCommand.swift", "symbol": "func visorCommand" },
+            { "file": "Sources/PerglassesCLI/main.swift", "symbol": "case \"visor\":" }
+          ]
+        },
+        "xpc_broker": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesControl/SovereignVisorSnapshot.swift", "symbol": "struct SovereignVisorSnapshot" },
+            { "file": "Sources/PerglassesControlBroker/AXBroker.swift", "symbol": "active_leases" }
+          ]
+        },
+        "mcp_server": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCLI/MCP/MCPServer.swift", "symbol": "sovereign/visor" }
+          ]
+        },
+        "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "No XAG involvement." },
+        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Shipped inside Helpers/perglasses and Perglasses.app." }
+      }
     }
   ]
 }

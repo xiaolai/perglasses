@@ -32,7 +32,15 @@ public struct SearchScopePolicy: Equatable, Sendable {
         if requireExistingFile {
             return selection.includesExistingFile(path)
         }
-        return selection.isSearched(FolderSelection.realPath(path))
+        let real = FolderSelection.realPath(path)
+        if selection.isSearched(real) { return true }
+        // When `requireExistingFile == false`, Darwin `realpath` returns the raw path for virtual files;
+        // resolve the parent directory so `/var/...` matches `/private/var/...`.
+        let parent = (path as NSString).deletingLastPathComponent
+        let name = (path as NSString).lastPathComponent
+        let realParent = FolderSelection.realPath(parent)
+        let resolvedViaParent = (realParent as NSString).appendingPathComponent(name)
+        return selection.isSearched(resolvedViaParent)
     }
 }
 
@@ -90,7 +98,8 @@ public struct SearchHit: Sendable {
 /// gives an honest "nothing found". Words rescue what a vector can't hold exactly: codes, IDs and names.
 public final class Searcher {
     let store: IndexStore
-    private var matrix: VectorStorage?   // rows × 768 float16, row-major
+    public let shardedVectors: ShardedVectorStore
+    private var matrix: VectorStorage?   // rows × 768 float16, row-major (unscoped local path)
     private var rowFile: [Int64] = []
     private var rowSegment: [Int64] = []
     private var rowModality: [Modality] = []
@@ -105,6 +114,9 @@ public final class Searcher {
 
     public var vectorCount: Int { rowFile.count }
 
+    /// Exact mmap byte footprint currently held by loaded root/domain vector shards.
+    public var residentShardBytes: Int { shardedVectors.residentBytes }
+
     /// The current monotonic `indexGenID` from the backing `IndexStore`.
     public func currentIndexGenID() throws -> UInt64 {
         try store.indexGenID()
@@ -117,6 +129,7 @@ public final class Searcher {
     /// uses that to stay small while idle: 20k vectors are ~30 MB.
     public init(store: IndexStore, loadVectors: Bool = true) throws {
         self.store = store
+        self.shardedVectors = ShardedVectorStore(store: store)
         if loadVectors { try reload() } else { try reloadFiles() }
     }
 
@@ -161,6 +174,7 @@ public final class Searcher {
         rowModality = []
         rowSetsScale = []
         vectorsLoaded = false
+        shardedVectors.releaseAll()
     }
 
     private func reloadFiles() throws {
@@ -172,16 +186,17 @@ public final class Searcher {
         loadedGenID = try store.indexGenID()
     }
 
-    /// Synchronizes cached file metadata (and loaded vectors, if active) when the index has mutated.
-    private func syncWithStoreIfMutated(needVectors: Bool) throws {
+    /// Synchronizes cached file metadata (and loaded vectors/shards, if active) when the index has mutated.
+    private func syncWithStoreIfMutated(needGlobalVectors: Bool) throws {
         let liveGen = try store.indexGenID()
         if liveGen != loadedGenID {
-            if needVectors || vectorsLoaded {
+            shardedVectors.releaseAll()
+            if needGlobalVectors || vectorsLoaded {
                 try reload()
             } else {
                 try reloadFiles()
             }
-        } else if needVectors && !vectorsLoaded {
+        } else if needGlobalVectors && !vectorsLoaded {
             try reload()
         }
     }
@@ -198,7 +213,8 @@ public final class Searcher {
                        perSegment: Bool = false, scope: SearchScopePolicy? = nil) throws -> [SearchHit] {
         // Fail closed immediately when a caller supplies an empty scope.
         if let scope, scope.isEmpty { return [] }
-        try syncWithStoreIfMutated(needVectors: queryVector != nil)
+        // Scoped vector queries load ONLY authorized root shards (never the full global matrix!).
+        try syncWithStoreIfMutated(needGlobalVectors: queryVector != nil && scope == nil)
 
         let parsed = QueryFilterParser.parse(text)
         let wordWeight = wordWeight ?? (isCode ? Self.codeWordWeight : Self.wordWeight)
@@ -233,22 +249,29 @@ public final class Searcher {
             return kinds == nil || fileKind[file].map { kinds!.contains($0) } ?? false
         }
 
-        // Meaning: score every vector on this query's scale (`meaning`), keep each file's best segment.
-        // When scoped, calibrate `meaning` strictly over authorized rows so out-of-scope vectors never
-        // leak corpus statistics or starve in-scope hits below `zGate`.
-        var best: [Int64: (z: Double, cosine: Double, row: Int)] = [:]
-        if let query = queryVector, query.count == Vectors.dimension, !rowFile.isEmpty {
-            let scores = score(query)
-            let scaleMask: [Bool]
-            if scope != nil {
-                scaleMask = rowFile.indices.map { rowSetsScale[$0] && allowed(rowFile[$0]) }
-            } else {
-                scaleMask = rowSetsScale
-            }
-            let meaning = Self.meaning(scores, rowModality, setsScale: scaleMask)
-            for row in 0..<scores.count where allowed(rowFile[row]) {
-                let z = meaning[row]
-                if z > (best[rowFile[row]]?.z ?? -.infinity) { best[rowFile[row]] = (z, Double(scores[row]), row) }
+        // Meaning: score vectors and keep each file's best segment.
+        // Scoped queries route strictly through `shardedVectors` (per-root shard isolation, per-shard zGate,
+        // bounded resident RSS, and Int8 coarse candidate routing above threshold).
+        var best: [Int64: (z: Double, cosine: Double, segmentID: Int64)] = [:]
+        if let query = queryVector, query.count == Vectors.dimension {
+            if let scope {
+                let sharded = try shardedVectors.scoreScoped(
+                    query: query,
+                    scope: scope,
+                    limit: limit,
+                    perSegment: false,
+                    allowed: allowed
+                )
+                best = sharded.byFile
+            } else if !rowFile.isEmpty {
+                let scores = score(query)
+                let meaning = Self.meaning(scores, rowModality, setsScale: rowSetsScale)
+                for row in 0..<scores.count where allowed(rowFile[row]) {
+                    let z = meaning[row]
+                    if z > (best[rowFile[row]]?.z ?? -.infinity) {
+                        best[rowFile[row]] = (z, Double(scores[row]), rowSegment[row])
+                    }
+                }
             }
         }
 
@@ -320,7 +343,7 @@ public final class Searcher {
             let keyword = wordRank[file]
             // Point at the best meaning segment if it stands out; else at the segment the words matched.
             let useMeaning = semantic.map { $0.z >= zGate || keyword == nil } ?? false
-            guard var segmentID = useMeaning ? semantic.map({ rowSegment[$0.row] }) : keyword?.1.segment else { continue }
+            guard var segmentID = useMeaning ? semantic?.segmentID : keyword?.1.segment else { continue }
             var path: String?
             var kind = FileKind.doc, modified = 0.0, size: Int64 = 0, info: [String: String] = [:]
             try store.db.query("SELECT path, kind, mtime, size, info FROM files WHERE id = ?", [.int(file)]) {
@@ -693,21 +716,26 @@ public final class Searcher {
             return kinds == nil || fileKind[file].map { kinds!.contains($0) } ?? false
         }
 
-        var best: [Int64: (z: Double, cosine: Double, row: Int, file: Int64)] = [:]
-        if let query = queryVector, query.count == Vectors.dimension, !rowFile.isEmpty {
-            let scores = score(query)
-            let scaleMask: [Bool]
-            if scope != nil {
-                scaleMask = rowFile.indices.map { rowSetsScale[$0] && allowed(rowFile[$0]) }
-            } else {
-                scaleMask = rowSetsScale
-            }
-            let meaning = Self.meaning(scores, rowModality, setsScale: scaleMask)
-            for row in 0..<scores.count where allowed(rowFile[row]) {
-                let z = meaning[row]
-                let seg = rowSegment[row]
-                if z > (best[seg]?.z ?? -.infinity) {
-                    best[seg] = (z, Double(scores[row]), row, rowFile[row])
+        var best: [Int64: (z: Double, cosine: Double, file: Int64)] = [:]
+        if let query = queryVector, query.count == Vectors.dimension {
+            if let scope {
+                let sharded = try shardedVectors.scoreScoped(
+                    query: query,
+                    scope: scope,
+                    limit: clampedLimit,
+                    perSegment: true,
+                    allowed: allowed
+                )
+                best = sharded.bySegment
+            } else if !rowFile.isEmpty {
+                let scores = score(query)
+                let meaning = Self.meaning(scores, rowModality, setsScale: rowSetsScale)
+                for row in 0..<scores.count where allowed(rowFile[row]) {
+                    let z = meaning[row]
+                    let seg = rowSegment[row]
+                    if z > (best[seg]?.z ?? -.infinity) {
+                        best[seg] = (z, Double(scores[row]), rowFile[row])
+                    }
                 }
             }
         }

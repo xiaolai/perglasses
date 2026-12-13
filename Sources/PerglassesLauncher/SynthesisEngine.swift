@@ -4,6 +4,7 @@ import Security
 /// Supported LLM backends for ephemeral System-2 Recipe Synthesis (`⌘↵` / `? `).
 public enum SynthesisProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     case offline
+    case legiod
     case ollama
     case openai
     case gemini
@@ -13,6 +14,7 @@ public enum SynthesisProvider: String, Codable, CaseIterable, Identifiable, Send
     public var title: String {
         switch self {
         case .offline: "Offline Compiler Only"
+        case .legiod: "Gravitas / Legiod (Local :8787)"
         case .ollama: "Ollama (Local)"
         case .openai: "OpenAI-Compatible"
         case .gemini: "Google Gemini"
@@ -22,6 +24,7 @@ public enum SynthesisProvider: String, Codable, CaseIterable, Identifiable, Send
     public var defaultBaseURL: String {
         switch self {
         case .offline: ""
+        case .legiod: "http://127.0.0.1:8787/v1"
         case .ollama: "http://127.0.0.1:11434/v1"
         case .openai: "https://api.openai.com/v1"
         case .gemini: "https://generativelanguage.googleapis.com/v1beta"
@@ -31,6 +34,7 @@ public enum SynthesisProvider: String, Codable, CaseIterable, Identifiable, Send
     public var defaultModel: String {
         switch self {
         case .offline: "deterministic-v1"
+        case .legiod: "auto"
         case .ollama: "qwen2.5:7b"
         case .openai: "gpt-4o-mini"
         case .gemini: "gemini-2.5-flash"
@@ -518,7 +522,7 @@ public final class SynthesisEngine: Sendable {
         switch provider {
         case .offline:
             return nil
-        case .ollama:
+        case .ollama, .legiod:
             guard scheme == "https" || (scheme == "http" && isExactLoopback) else { return nil }
         case .openai, .gemini:
             guard scheme == "https" else { return nil }
@@ -625,13 +629,14 @@ public final class SynthesisEngine: Sendable {
         switch config.provider {
         case .offline:
             return nil
-        case .ollama, .openai:
+        case .legiod, .ollama, .openai:
             guard let url = Self.validatedEndpointURL(
                 baseURL: config.baseURL,
                 pathSuffix: "chat/completions",
                 provider: config.provider
             ) else { return nil }
-            var req = URLRequest(url: url, timeoutInterval: 20)
+            let timeout: TimeInterval = (config.provider == .legiod) ? 8 : 20
+            var req = URLRequest(url: url, timeoutInterval: timeout)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if let apiKey, !apiKey.isEmpty {

@@ -187,6 +187,22 @@ final class AXBroker: @unchecked Sendable {
                 "operation": holder.operation.rawValue,
             ]
         }
+        let allGrants = sessions.activeGrants
+        let leases: [[String: Any]] = allGrants.map { g in
+            var row: [String: Any] = [
+                "grant_id": g.grantID,
+                "principal_id": g.principalID,
+                "run_id": g.runID,
+                "bundle_id": g.bundleID,
+                "app_name": g.appName,
+                "mode": g.mode.rawValue,
+                "tier_ceiling": g.tierCeiling.rawValue,
+                "expires_in_s": Int(g.expiresInSeconds()),
+            ]
+            if let paused = g.pausedReason { row["paused_reason"] = paused }
+            return row
+        }
+        payload["active_leases"] = leases
         if let grant {
             payload["grant"] = [
                 "grant_id": grant.grantID,

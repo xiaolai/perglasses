@@ -236,6 +236,7 @@ extension SynthesisProvider {
     nonisolated var localizedTitle: String {
         switch self {
         case .offline: L10n.tr("Offline Compiler Only")
+        case .legiod: L10n.tr("Gravitas / Legiod (Local :8787)")
         case .ollama: L10n.tr("Ollama (Local)")
         case .openai: L10n.tr("OpenAI-Compatible")
         case .gemini: L10n.tr("Google Gemini")

@@ -34,6 +34,8 @@ let usage = """
                                               see SearchService): for shells that can't link PerglassesCore
       \(cliName) download-model [--to DIR]         the model files, from the Hugging Face cache or downloaded with
                                               resume, checked (JSON lines: see DownloadModel)
+      \(cliName) visor [--json] [--offline]        read-only Sovereign Visor snapshot (ConstitutionEpoch, active
+                                              GrantLedger leases, Flight Recorder receipts, staged proposals)
 
     Options:
       --index DIR          index folder (default: \(AppPaths.productName)'s data folder; see `\(cliName) status`)
@@ -733,6 +735,7 @@ do {
     case "worker": exit(workerService(args))
     case "search-service": exit(try searchService(args))
     case "mcp": exit(try mcpServer(args))
+    case "visor": exit(try visorCommand(args))
     case "download-model": exit(try downloadModel(args))
     default:
         print(usage)

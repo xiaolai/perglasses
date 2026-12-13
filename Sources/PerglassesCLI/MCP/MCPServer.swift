@@ -163,6 +163,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
     private let approvedCodeRoots: [String]
     private let embedderBox: MCPQueryEmbedderBox
     private let observeService: ObserveService
+    private let proposalStore: ProposalStore
     private let controlClient: ReconcilingControlClient?
     #if os(macOS)
     private let xpcTransport: XPCControlTransport?
@@ -211,6 +212,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
             requireExistingFile: true,
             queryEmbedder: resolvedEmbedder
         )
+        self.proposalStore = ProposalStore()
 
         #if os(macOS)
         if let customTransport = controlTransport {
@@ -272,6 +274,17 @@ final class PerglassesMCPServer: @unchecked Sendable {
             return MultiplexedJSONRPCServer.responseJSON(idJSON: request.idJSON, result: [String: Any]())
         case "tools/list":
             return MultiplexedJSONRPCServer.responseJSON(idJSON: request.idJSON, result: ["tools": Self.toolDefinitions])
+        case "sovereign/visor":
+            let snapshot = SovereignVisorBuilder.buildSnapshot(indexDirectory: indexDirectory)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            if let data = try? encoder.encode(snapshot),
+               let obj = try? JSONSerialization.jsonObject(with: data) {
+                return MultiplexedJSONRPCServer.responseJSON(idJSON: request.idJSON, result: obj)
+            }
+            return MultiplexedJSONRPCServer.errorJSON(idJSON: request.idJSON, code: -32603, message: "Failed to encode visor snapshot")
+        case "sovereign/propose":
+            return handlePropose(idJSON: request.idJSON, params: params)
         case "tools/call":
             guard let name = params["name"] as? String else {
                 return MultiplexedJSONRPCServer.errorJSON(idJSON: request.idJSON, code: -32602, message: "Missing tool name")
@@ -297,6 +310,48 @@ final class PerglassesMCPServer: @unchecked Sendable {
             return await forwardToControlXPC(tool: name, arguments: arguments)
         default:
             return ("{\"ok\":false,\"error\":\"Unknown tool \(name)\"}", true)
+        }
+    }
+
+    // MARK: - Sovereign Propose (Untrusted Staging Only — Zero Approval / Zero Execution)
+
+    private func handlePropose(idJSON: String, params: [String: Any]) -> String {
+        guard let principalID = params["principal_id"] as? String,
+              !principalID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return MultiplexedJSONRPCServer.errorJSON(idJSON: idJSON, code: -32602, message: "principal_id is required")
+        }
+        guard let title = params["title"] as? String,
+              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return MultiplexedJSONRPCServer.errorJSON(idJSON: idJSON, code: -32602, message: "title is required")
+        }
+        guard let rawSteps = params["steps"] as? [[String: Any]], !rawSteps.isEmpty,
+              let stepsData = try? JSONSerialization.data(withJSONObject: rawSteps),
+              let decodedSteps = try? JSONDecoder().decode([ProposedStepPayload].self, from: stepsData) else {
+            return MultiplexedJSONRPCServer.errorJSON(idJSON: idJSON, code: -32602, message: "valid steps array is required")
+        }
+        let gen = try? observeService.currentIndexGenID(code: false)
+        let incoming = StagedProposal(
+            principalID: principalID,
+            runID: (params["run_id"] as? String) ?? ControlGrant.defaultRunID,
+            title: title,
+            rationale: (params["rationale"] as? String) ?? "",
+            suggestedKeyword: params["suggested_keyword"] as? String,
+            suggestedHotkey: params["suggested_hotkey"] as? String,
+            steps: decodedSteps,
+            status: .pending,
+            indexGenID: gen
+        )
+        do {
+            let staged = try proposalStore.stage(incoming)
+            return MultiplexedJSONRPCServer.responseJSON(idJSON: idJSON, result: [
+                "ok": true,
+                "proposal_id": staged.id,
+                "status": staged.status.rawValue,
+                "proposal_digest": staged.proposalDigest,
+                "approval_authority": "native:Perglasses.app",
+            ])
+        } catch {
+            return MultiplexedJSONRPCServer.errorJSON(idJSON: idJSON, code: -32602, message: error.localizedDescription)
         }
     }
 

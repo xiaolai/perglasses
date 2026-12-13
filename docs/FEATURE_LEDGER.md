@@ -7,10 +7,10 @@ Machine-checked single source of truth generated deterministically from [`contra
 
 - **Product / Version:** `Perglasses` `0.2.3` (`com.perglasses.app.macOS`)
 - **XPC Control Mach Service:** `com.perglasses.app.control`
-- **Capabilities Tracked:** `55` (`53` Shipped · `2` Partial · `0` Planned across `8` surfaces)
+- **Capabilities Tracked:** `59` (`57` Shipped · `2` Partial · `0` Planned across `8` surfaces)
 - **SwiftPM Targets:** `8` source + `4` test
-- **Bidirectional Surface Parity:** CLI `11/11` · MCP `7/7` · XPC ops `9/9` · Settings tabs `6/6`
-- **Surface Cells:** `135` Shipped · `2` Partial · `0` Missing · `303` N/A
+- **Bidirectional Surface Parity:** CLI `12/12` · MCP `7/7` · XPC ops `9/9` · Settings tabs `6/6`
+- **Surface Cells:** `149` Shipped · `2` Partial · `0` Missing · `321` N/A
 - **Legacy Guard:** `0` forbidden leaks · `1` allowlisted migration shim
 
 ## Domain 1 — Core Indexing & Hybrid Search
@@ -122,6 +122,15 @@ Machine-checked single source of truth generated deterministically from [`contra
 | `FEAT-SOV-02` | `v0.3-P1` | Multi-Principal GrantLedger (principal_id + run_id + Quotas + Tier Ceiling) & Exclusive ForegroundControlLease | N/A | N/A | N/A | N/A | **Shipped** — `ControlPolicy.swift` (`typealias GrantLedger`) (+2) | **Shipped** — `ControlProtocol.swift` (`principal_id`) (+1) | N/A | N/A |
 | `FEAT-SOV-03` | `v0.3-P1` | Multiplexed Async JSON-RPC MCP Loop ($/cancelRequest) & Post-Timeout Receipt Reconciliation | N/A | N/A | N/A | **Shipped** — `MCPTransport.swift` (`class MultiplexedJSONRPCServer`) (+1) | **Shipped** — `ControlPolicy.swift` (`class IdempotencyLedger`) (+1) | **Shipped** — `MCPServer.swift` (`MultiplexedJSONRPCServer`) (+1) | N/A | N/A |
 | `FEAT-SOV-04` | `v0.3-P1` | ConstitutionEpoch Schema, CI Target-Isolation Wall, Minimal Entitlements Guard & T3 RecipeIR Reconciliation | **Shipped** — `RecipeIR.swift` (`brokerControlAction`) (+2) | N/A | N/A | N/A | **Shipped** — `ConstitutionEpoch.swift` (`struct ConstitutionEpoch`) (+1) | N/A | N/A | **Shipped** — `constitution-epoch.schema.json` (`grant_ledger_hash`) (+1) |
+
+## Domain 12 — Sovereign Visor, Sharding & Flywheel (v0.5)
+
+| ID | Milestone | Capability | Spotlight Panel | Main Window | Settings & Menu Bar | CLI (`perglasses`) | XPC Broker (`perglasses-control`) | MCP Server (7 Tools) | XAG Deep Search | Packaging, CI & Quality |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `FEAT-SOV-05` | `v0.5-P2` | Root-Sharded VectorStorage, Per-Shard zGate Isolation & Coarse Int8 Quantized Candidate Routing | N/A | N/A | N/A | **Shipped** — `ShardedVectorStore.swift` (`class ShardedVectorStore`) (+1) | N/A | **Shipped** — `Searcher.swift` (`shardedVectors`) | **Shipped** — `ShardedVectorStore.swift` (`scoreScoped`) | N/A |
+| `FEAT-SOV-06` | `v0.5-P2` | Propose -> Dry-Run Preview -> Native Approve -> Promote (⌘P) Flywheel & 0600 ProposalStore | **Shipped** — `ProposalBridge.swift` (`enum RecipeProposalCompiler`) | N/A | **Shipped** — `SovereignVisorSection.swift` (`struct SovereignVisorSections`) | **Shipped** — `ProposalStore.swift` (`class ProposalStore`) | N/A | **Shipped** — `MCPServer.swift` (`sovereign/propose`) | N/A | N/A |
+| `FEAT-SOV-07` | `v0.5-P2` | Optional Local Gravitas/Legiod (:8787) System-2 Delegation & Read-Only Semantic Estate Hygiene Plans | **Shipped** — `SynthesisEngine.swift` (`case legiod`) (+1) | N/A | **Shipped** — `Localization.swift` (`Gravitas / Legiod (Local :8787)`) | **Shipped** — `EstateHygieneQuery.swift` (`enum EstateHygieneQuery`) | N/A | N/A | N/A | N/A |
+| `FEAT-SOV-08` | `v0.5-P2` | Read-Only Sovereign Visor CLI (perglasses visor --json), MCP Visor & Native Visor UI (<50ms Kill-Switch SLA) | N/A | N/A | **Shipped** — `SovereignVisorSection.swift` (`SovereignVisorSections`) (+1) | **Shipped** — `VisorCommand.swift` (`func visorCommand`) (+1) | **Shipped** — `SovereignVisorSnapshot.swift` (`struct SovereignVisorSnapshot`) (+1) | **Shipped** — `MCPServer.swift` (`sovereign/visor`) | N/A | N/A |
 
 ## Tracked Gaps & Waivers
 
