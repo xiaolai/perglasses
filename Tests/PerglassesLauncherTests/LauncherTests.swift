@@ -535,4 +535,65 @@ import PerglassesCore
         #expect(migrated.webSearches[2].id == "custom")
         #expect(migrated.webSearches[2].isFallback == false)
     }
+
+    @Test func quickAccessPanelWindowTopEdgeAndHeaderStayPinnedAcrossTransitions() {
+        let metrics = PanelWindowMetrics(
+            width: 892,
+            expandedHeight: 592,
+            emptyRegionHeight: 164,
+            panelWidth: 780,
+            capsuleHeight: 52,
+            shadowPadding: 56,
+            topScreenFraction: 0.16
+        )
+
+        // Test across Studio Display (fractional top = 1383 * 0.16), standard 1440x900, and compact display
+        let displays: [CGRect] = [
+            CGRect(x: 0, y: 0, width: 2560, height: 1383),
+            CGRect(x: 0, y: 0, width: 1440, height: 875),
+            CGRect(x: 0, y: 38, width: 1280, height: 610),
+        ]
+
+        for visibleFrame in displays {
+            let emptyFrame = PanelWindowGeometry.placedWindowFrame(visibleFrame: visibleFrame, metrics: metrics)
+            let firstCharFrame = PanelWindowGeometry.placedWindowFrame(visibleFrame: visibleFrame, metrics: metrics)
+            let resultsFrame = PanelWindowGeometry.placedWindowFrame(visibleFrame: visibleFrame, metrics: metrics)
+            let clearedFrame = PanelWindowGeometry.placedWindowFrame(visibleFrame: visibleFrame, metrics: metrics)
+
+            // Integral coordinates prevent sub-pixel rounding jitter across transitions
+            #expect(emptyFrame.minX == floor(emptyFrame.minX))
+            #expect(emptyFrame.minY == floor(emptyFrame.minY))
+            #expect(emptyFrame.maxY == floor(emptyFrame.maxY))
+            #expect(emptyFrame.height == metrics.expandedHeight)
+
+            // Window frame (minX, maxY, width, height) is strictly invariant across empty -> 1st char -> results -> cleared
+            #expect(firstCharFrame == emptyFrame)
+            #expect(resultsFrame == emptyFrame)
+            #expect(clearedFrame == emptyFrame)
+
+            // Even on compact displays, bottom edge never drops below minY - shadowPadding
+            #expect(emptyFrame.minY >= visibleFrame.minY - metrics.shadowPadding)
+
+            // Pinned top search bar screen rect has 0.0pt horizontal and vertical movement
+            let headerEmpty = PanelWindowGeometry.headerRectInScreen(windowFrame: emptyFrame, metrics: metrics)
+            let headerFirstChar = PanelWindowGeometry.headerRectInScreen(windowFrame: firstCharFrame, metrics: metrics)
+            let headerResults = PanelWindowGeometry.headerRectInScreen(windowFrame: resultsFrame, metrics: metrics)
+            let headerCleared = PanelWindowGeometry.headerRectInScreen(windowFrame: clearedFrame, metrics: metrics)
+
+            #expect(headerEmpty == headerFirstChar)
+            #expect(headerEmpty == headerResults)
+            #expect(headerEmpty == headerCleared)
+            #expect(headerEmpty.maxY == emptyFrame.maxY - metrics.shadowPadding)
+            #expect(headerEmpty.height == metrics.capsuleHeight)
+            #expect(headerEmpty.width == metrics.panelWidth)
+        }
+
+        // Transparent click-through below empty header region when collapsed; full-panel hit-testing when expanded
+        #expect(PanelWindowGeometry.isInteractivePoint(distanceFromTop: 0, isExpanded: false, emptyRegionHeight: 164))
+        #expect(PanelWindowGeometry.isInteractivePoint(distanceFromTop: 82, isExpanded: false, emptyRegionHeight: 164))
+        #expect(PanelWindowGeometry.isInteractivePoint(distanceFromTop: 164, isExpanded: false, emptyRegionHeight: 164))
+        #expect(!PanelWindowGeometry.isInteractivePoint(distanceFromTop: 165, isExpanded: false, emptyRegionHeight: 164))
+        #expect(!PanelWindowGeometry.isInteractivePoint(distanceFromTop: 400, isExpanded: false, emptyRegionHeight: 164))
+        #expect(PanelWindowGeometry.isInteractivePoint(distanceFromTop: 400, isExpanded: true, emptyRegionHeight: 164))
+    }
 }

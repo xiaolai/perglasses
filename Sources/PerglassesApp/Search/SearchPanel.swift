@@ -174,7 +174,17 @@ final class SearchPanelController {
         launcher = app.launcher
     }
 
+    static let windowMetrics = PanelWindowMetrics(
+        width: PerglassesTokens.panelWindowWidth,
+        expandedHeight: PerglassesTokens.panelExpandedWindowHeight,
+        emptyRegionHeight: PerglassesTokens.panelEmptyWindowHeight,
+        panelWidth: PerglassesTokens.panelWidth,
+        capsuleHeight: PerglassesTokens.panelCapsuleHeight,
+        shadowPadding: PerglassesTokens.panelShadowPadding,
+        topScreenFraction: PerglassesTokens.panelTopScreenFraction
+    )
     var isVisible: Bool { window?.isVisible == true && !fading }
+    var showsResultsCard: Bool { phase != .empty || mode != .unified }
     var windowNumber: Int { window?.windowNumber ?? 0 }
     var liveWindow: NSWindow? { window }
     var visibleScopes: [PanelScope] { PanelScope.allCases.filter { $0 != .code || model.hasCode } }
@@ -529,7 +539,6 @@ final class SearchPanelController {
         showingPromoteStrip = false
         synthesisResult = nil
         phase = .instant
-        resizeWindow()
         guard !cleaned.isEmpty else { return }
         synthesizeIntent(cleaned)
     }
@@ -547,7 +556,6 @@ final class SearchPanelController {
         phase = .instant
         if !isVisible { show() }
         capturedContext = context
-        resizeWindow()
         synthesisTask = Task {
             let plan = await launcher.recipeExecutor.dryRun(recipe: recipe, context: context)
             guard !Task.isCancelled, myGen == synthesisGeneration else { return }
@@ -561,7 +569,6 @@ final class SearchPanelController {
                     : "Modified or unapproved — confirm before running"
             )
             self.isSynthesizing = false
-            self.resizeWindow()
             self.onFinalResults?()
         }
     }
@@ -716,7 +723,6 @@ final class SearchPanelController {
             resultsGeneration = current
             selection = rowIDs.first
             phase = .instant
-            resizeWindow()
             onFinalResults?()
             return
         }
@@ -734,7 +740,6 @@ final class SearchPanelController {
             selection = nil
             resultsGeneration = current
             phase = .empty
-            resizeWindow()
             return
         }
 
@@ -744,7 +749,6 @@ final class SearchPanelController {
             selection = nil
             resultsGeneration = current
             phase = model.hasCode ? .codeHint : .codeOff
-            resizeWindow()
             return
         }
 
@@ -761,7 +765,6 @@ final class SearchPanelController {
         if let firstID {
             selection = firstID
             phase = .instant
-            resizeWindow()
         } else {
             selection = nil
         }
@@ -771,7 +774,6 @@ final class SearchPanelController {
             results = .empty
             selection = rowIDs.first
             phase = .instant
-            resizeWindow()
             onFinalResults?()
             return
         }
@@ -828,7 +830,6 @@ final class SearchPanelController {
             selection = rowIDs.first
         }
         self.phase = phase
-        resizeWindow()
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible { updateQuickLook() }
     }
 
@@ -1502,8 +1503,9 @@ final class SearchPanelController {
 
     private func makeWindow() -> SearchPanelWindow {
         let window = SearchPanelWindow()
-        let hosting = NSHostingView(rootView: SearchPanelView(controller: self))
+        let hosting = SearchPanelHostingView(rootView: SearchPanelView(controller: self))
         hosting.sizingOptions = []
+        hosting.isExpanded = { [weak self] in self?.showsResultsCard ?? false }
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
         window.layoutIfNeeded()
@@ -1511,41 +1513,36 @@ final class SearchPanelController {
         return window
     }
 
-    private var desiredHeight: CGFloat {
-        if mode != .unified { return Self.expandedHeight }
-        return query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.fieldHeight : Self.expandedHeight
-    }
-
     private func placeWindow(_ window: NSWindow) {
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let area = screen?.visibleFrame ?? NSRect(
             x: 0, y: 0, width: PerglassesTokens.fallbackScreenWidth, height: PerglassesTokens.fallbackScreenHeight
         )
-        let top = area.maxY - area.height * PerglassesTokens.panelTopScreenFraction
-        let height = desiredHeight
-        let minY = area.minY - PerglassesTokens.panelShadowPadding
-        let y = max(minY, min(top - height, area.maxY - height + PerglassesTokens.panelShadowPadding))
-        window.setFrame(NSRect(x: area.midX - Self.width / 2, y: y, width: Self.width, height: height),
-                        display: true)
-    }
-
-    private func resizeWindow() {
-        guard let window else { return }
-        let height = desiredHeight
-        guard abs(window.frame.height - height) > PerglassesTokens.panelResizeEpsilon else { return }
-        DispatchQueue.main.async {
-            let screen = window.screen ?? NSScreen.main
-            let minY = (screen?.visibleFrame.minY ?? 0) - PerglassesTokens.panelShadowPadding
-            var frame = window.frame
-            frame.origin.y = max(minY, frame.origin.y + frame.height - height)
-            frame.size.height = height
-            window.setFrame(frame, display: true)
-            window.invalidateShadow()
-        }
+        let frame = PanelWindowGeometry.placedWindowFrame(visibleFrame: area, metrics: Self.windowMetrics)
+        window.setFrame(frame, display: true)
     }
 
     func snapshot(to url: URL) throws {
         try Snapshot.write(window, to: url, cornerRadius: PerglassesTokens.panelCornerRadius, transparent: true)
+    }
+}
+
+/// Hosting view for the fixed-height transparent Quick Access panel.
+/// Passes mouse events straight through the transparent region below the top search bar when collapsed.
+final class SearchPanelHostingView: NSHostingView<SearchPanelView> {
+    var isExpanded: () -> Bool = { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        let distanceFromTop = isFlipped ? local.y : (bounds.height - local.y)
+        guard PanelWindowGeometry.isInteractivePoint(
+            distanceFromTop: distanceFromTop,
+            isExpanded: isExpanded(),
+            emptyRegionHeight: SearchPanelController.fieldHeight
+        ) else {
+            return nil
+        }
+        return super.hitTest(point)
     }
 }
 
@@ -1555,7 +1552,7 @@ final class SearchPanelWindow: NSPanel, QLPreviewPanelDataSource {
 
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: SearchPanelController.width,
-                                       height: SearchPanelController.fieldHeight),
+                                       height: SearchPanelController.expandedHeight),
                    styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = false

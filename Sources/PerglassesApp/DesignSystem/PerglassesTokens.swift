@@ -73,8 +73,10 @@ nonisolated enum PerglassesTokens {
     static let panelHeaderHorizontalPadding: CGFloat = 18
     static let panelHeaderSpacing: CGFloat = 10
     static let panelHeaderIconSize: CGFloat = 19
+    static let panelHeaderIconBoxWidth: CGFloat = 24
     static let panelOrbIconSize: CGFloat = 18
     static let panelSearchFontSize: CGFloat = 20
+    static let panelSearchFieldHeight: CGFloat = 28
     static let panelFooterHorizontalPadding: CGFloat = 16
     static let panelFooterSpacing: CGFloat = 12
     static let panelFooterHeight: CGFloat = 30

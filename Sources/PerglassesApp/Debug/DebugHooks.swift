@@ -69,7 +69,7 @@ enum DebugHooks {
     /// A debug run that decides what to show (the window a launch by hand opens would get in its way).
     static var drivesUI: Bool {
         ["debugOnboarding", "debugWindow", "debugQuery", "debugClipboard", "debugSynthesis", "debugImportSheet",
-         "debugConfirmSheet", "debugLoginItem",
+         "debugConfirmSheet", "debugLoginItem", "debugPanelTransitions",
          "debugWaitForIndex", "debugMenu", "debugMenuView", "debugIcon", "debugKeys", "debugType"].contains {
             UserDefaults.standard.object(forKey: $0) != nil
         }
@@ -344,6 +344,10 @@ enum DebugHooks {
                     if defaults.bool(forKey: "debugQuit") { NSApp.terminate(nil) }
                 }
             }
+            return
+        }
+        if let transitionsDir = defaults.string(forKey: "debugPanelTransitions"), !transitionsDir.isEmpty {
+            runPanelTransitions(to: URL(fileURLWithPath: (transitionsDir as NSString).expandingTildeInPath), app: app)
             return
         }
         if let text = defaults.string(forKey: "debugQuery") {
@@ -876,6 +880,60 @@ enum DebugHooks {
         "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45,
         "m": 46,
     ]
+
+    /// Captures live Quick Access transitions (empty -> 1st char -> multi-row results -> cleared)
+    /// and logs exact AppKit window & SearchField screen coordinates to verify 0.0pt jump.
+    private static func runPanelTransitions(to directory: URL, app: AppController) {
+        let defaults = UserDefaults.standard
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let panel = app.panel!
+        func captureState(_ label: String) {
+            panel.liveWindow?.contentView?.layoutSubtreeIfNeeded()
+            panel.liveWindow?.layoutIfNeeded()
+            let winFrame = panel.liveWindow?.frame ?? .zero
+            let fieldScreen: NSRect
+            if let win = panel.liveWindow, let field = panel.field {
+                let inWindow = field.convert(field.bounds, to: nil)
+                fieldScreen = win.convertToScreen(inWindow)
+            } else {
+                fieldScreen = .zero
+            }
+            log(String(
+                format: "transition[%@]: window=(x=%.2f,y=%.2f,w=%.2f,h=%.2f,maxY=%.2f) field=(x=%.2f,y=%.2f,w=%.2f,h=%.2f,maxY=%.2f) showsResults=%@ entries=%d",
+                label,
+                winFrame.minX, winFrame.minY, winFrame.width, winFrame.height, winFrame.maxY,
+                fieldScreen.minX, fieldScreen.minY, fieldScreen.width, fieldScreen.height, fieldScreen.maxY,
+                panel.showsResultsCard ? "YES" : "NO",
+                panel.allEntries.count
+            ))
+            let outURL = directory.appendingPathComponent("panel-\(label).png")
+            if defaults.bool(forKey: "debugLiveCapture"), !AppController.offscreen, let win = panel.liveWindow {
+                save("transition-\(label)", { try captureLive(win, to: $0) }, to: outURL)
+            } else {
+                save("transition-\(label)", { try panel.snapshot(to: $0) }, to: outURL)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            panel.show()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                captureState("1-empty")
+                panel.query = "s"
+                captureState("2a-firstchar-sync")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    captureState("2b-firstchar-settled")
+                    panel.query = "safari"
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        captureState("3-results")
+                        panel.query = ""
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            captureState("4-cleared")
+                            if defaults.bool(forKey: "debugQuit") { NSApp.terminate(nil) }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private static func captureLive(_ window: NSWindow, to url: URL) throws {
         let process = Process()

@@ -7,17 +7,20 @@ struct SearchPanelView: View {
     @Bindable var controller: SearchPanelController
 
     var body: some View {
-        AdaptiveGlassContainer(spacing: PerglassesTokens.panelGlassSpacing) {
-            VStack(spacing: PerglassesTokens.panelResultsGap) {
+        VStack(spacing: PerglassesTokens.panelResultsGap) {
+            AdaptiveGlassContainer(spacing: PerglassesTokens.panelGlassSpacing) {
                 headerRow
-                if controller.phase != .empty || controller.mode != .unified {
+            }
+            if controller.showsResultsCard {
+                AdaptiveGlassContainer(spacing: PerglassesTokens.panelGlassSpacing) {
                     resultsCard
                 }
             }
         }
+        .frame(width: PerglassesTokens.panelWidth, height: PerglassesTokens.panelExpandedHeight, alignment: .top)
         .padding(PerglassesTokens.panelShadowPadding)
-        .frame(width: SearchPanelController.width)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(width: SearchPanelController.width, height: SearchPanelController.expandedHeight, alignment: .top)
+        .transaction { $0.animation = nil }
     }
 
     private var headerRow: some View {
@@ -50,6 +53,7 @@ struct SearchPanelView: View {
                 .foregroundStyle(controller.isCode || controller.mode != .unified
                                  ? AnyShapeStyle(Color.accentColor)
                                  : AnyShapeStyle(.primary))
+                .frame(width: PerglassesTokens.panelHeaderIconBoxWidth)
                 .accessibilityHidden(true)
             SearchField(
                 text: $controller.query,
@@ -58,6 +62,9 @@ struct SearchPanelView: View {
             ) {
                 controller.field = $0
             }
+            .frame(maxWidth: .infinity,
+                   minHeight: PerglassesTokens.panelSearchFieldHeight,
+                   maxHeight: PerglassesTokens.panelSearchFieldHeight)
             if controller.mode != .clipboard {
                 Button {
                     controller.toggleVoiceWorkflow()
@@ -65,6 +72,9 @@ struct SearchPanelView: View {
                     Image(systemName: controller.isVoiceListening ? "waveform.circle.fill" : "mic.fill")
                         .font(.system(size: PerglassesTokens.panelHeaderIconSize, weight: .medium))
                         .foregroundStyle(controller.isVoiceListening ? Color.red : Color.secondary)
+                        .frame(width: PerglassesTokens.panelHeaderIconBoxWidth,
+                               height: PerglassesTokens.panelHeaderIconBoxWidth)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(controller.isVoiceListening
@@ -1265,10 +1275,22 @@ struct SearchField: NSViewRepresentable {
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.cell?.wraps = false
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.required, for: .vertical)
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
         field.delegate = context.coordinator
         field.setAccessibilityLabel("Search")
         onMake(field)
         return field
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
+        let height = PerglassesTokens.panelSearchFieldHeight
+        if let width = proposal.width, width.isFinite {
+            return CGSize(width: max(0, width), height: height)
+        }
+        return CGSize(width: PerglassesTokens.panelListWidth, height: height)
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
