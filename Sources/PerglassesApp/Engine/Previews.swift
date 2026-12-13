@@ -192,11 +192,11 @@ struct PreviewPicture: View {
             if row.kind == .audio {
                 AudioMoment(row: row)
                     .frame(height: min(size.height, PerglassesTokens.previewAudioMaxHeight))
-            } else if row.kind == .code {
+            } else if row.kind == .code, !row.isSpotlight {
                 CodeLines(row: row)
                     .frame(maxWidth: size.width, maxHeight: size.height)
                     .onTapGesture(count: 2, perform: open)
-            } else if row.segment == .chunk {
+            } else if row.segment == .chunk, !row.isSpotlight {
                 Passage(row: row)
                     .frame(maxWidth: size.width, maxHeight: size.height)
                     .onTapGesture(count: 2, perform: open)
@@ -242,7 +242,7 @@ struct PreviewPicture: View {
         // without its controls.
         .onDisappear { if PreviewPlayback.shared.isCurrent(row) { PreviewPlayback.shared.stop() } }
         .task(id: Previews.shared.key(row, max(size.width, size.height))) {
-            guard row.segment != .chunk, row.kind != .code else { return }
+            guard row.isSpotlight || (row.segment != .chunk && row.kind != .code) else { return }
             let side = max(size.width, size.height)
             image = Previews.shared.cached(row, side: side)
             loaded = image != nil
@@ -330,7 +330,9 @@ struct WhyItMatched: View {
             Label {
                 Text(row.reason)
             } icon: {
-                Image(systemName: row.matchedMeaning ? "sparkle.magnifyingglass" : "textformat")
+                Image(systemName: row.isSpotlight
+                      ? "magnifyingglass.circle"
+                      : (row.matchedMeaning ? "sparkle.magnifyingglass" : "textformat"))
                     .foregroundStyle(row.matchedMeaning ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(.secondary))
             }
             .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))

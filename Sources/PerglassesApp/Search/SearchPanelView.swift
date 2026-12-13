@@ -175,7 +175,7 @@ struct SearchPanelView: View {
                         .frame(maxWidth: PerglassesTokens.panelCodeHintMessageMaxWidth)
                 } else if controller.phase == .words {
                     Text("Searching…").foregroundStyle(.secondary)
-                } else if !controller.model.hasFolders {
+                } else if !controller.model.hasFolders, !controller.model.settings.spotlightFallbackEnabled {
                     Text("No matching apps or commands")
                         .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
                     Text("Choose folders to also search your files by keywords or meaning.").foregroundStyle(.secondary)
@@ -1154,6 +1154,7 @@ private struct PanelRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if let place = row.place { PlaceBadge(text: place) }
+                    if row.isSpotlight { SpotlightProvenanceBadge(selected: selected) }
                 }
                 if let excerpt = row.excerpt, row.matchedWords, row.kind != .code {
                     Text(highlighted(excerpt, size: PerglassesTokens.panelRowSubtitleFontSize))

@@ -222,6 +222,13 @@ final class AppController {
         power.setIndexOnBattery(on)
     }
 
+    func setSpotlightFallbackEnabled(_ enabled: Bool) {
+        AppSettings.save(spotlightFallbackEnabled: enabled)
+        model.settings.spotlightFallbackEnabled = enabled
+        engine.setSpotlightFallbackEnabled(enabled)
+        log("spotlight whole-Mac metadata search: \(enabled ? "on" : "off")")
+    }
+
     /// "Index only at set hours": on or off, and the hours (kept while it's off).
     func setIndexHours(on: Bool, hours: IndexHours) {
         AppSettings.save(indexHoursOn: on, hours: hours)

@@ -22,6 +22,9 @@ public struct SearchHit: Sendable {
     /// line with the query's words. Nil: the stretch's first line.
     public var focus: Double? = nil
 
+    /// True when this hit came from whole-Mac macOS Spotlight (`MDQuery`) rather than Perglasses's local SQLite index.
+    public var isSpotlightFallback: Bool { info["source"] == "spotlight" }
+
     public init(path: String, kind: FileKind, score: Double, z: Double? = nil, cosine: Double? = nil,
                 keywordRank: Int? = nil, segment: SegmentKind, segmentID: Int64, loc: Double? = nil,
                 locEnd: Double? = nil, excerpt: String? = nil, modified: Double = 0, size: Int64 = 0,
@@ -136,14 +139,30 @@ public final class Searcher {
     public func search(_ text: String, queryVector: [Float]?, kinds: Set<FileKind>? = nil, limit: Int = 20,
                        zGate: Double = 2.0, wordWeight: Double? = nil, prefixLast: Bool = false,
                        perSegment: Bool = false) throws -> [SearchHit] {
+        let parsed = QueryFilterParser.parse(text)
         let wordWeight = wordWeight ?? (isCode ? Self.codeWordWeight : Self.wordWeight)
+        if parsed.isFilterOnly {
+            return try searchFilterOnly(parsed: parsed, scopeKinds: kinds, limit: limit)
+        }
         if queryVector != nil, !vectorsLoaded { try reload() }
         if perSegment {
-            return try searchPerSegment(text, queryVector: queryVector, kinds: kinds, limit: limit,
+            return try searchPerSegment(parsed, queryVector: queryVector, kinds: kinds, limit: limit,
                                         zGate: zGate, wordWeight: wordWeight, prefixLast: prefixLast)
         }
+        let searchText = parsed.freeText
+        let prefilteredIDs: Set<Int64>?
+        if parsed.hasMetadataFilters {
+            let matching = try matchingFileIDs(for: parsed.filters, scopeKinds: kinds)
+            if matching.isEmpty { return [] }
+            prefilteredIDs = matching
+        } else {
+            prefilteredIDs = nil
+        }
         let fileKind = self.fileKind
-        let allowed = { (file: Int64) -> Bool in kinds == nil || fileKind[file].map { kinds!.contains($0) } ?? false }
+        let allowed = { (file: Int64) -> Bool in
+            if let prefilteredIDs, !prefilteredIDs.contains(file) { return false }
+            return kinds == nil || fileKind[file].map { kinds!.contains($0) } ?? false
+        }
 
         // Meaning: score every vector on this query's scale (`meaning`), keep each file's best segment.
         var best: [Int64: (z: Double, cosine: Double, row: Int)] = [:]
@@ -158,8 +177,8 @@ public final class Searcher {
 
         // Words: FTS5 with Porter stemming over file names, folder names, OCR, page and document text. A name from code
         // ("quantize_row_q8_0_ref") is matched as one phrase, as it's written.
-        let terms = Self.terms(text)
-        let identifier = isCode ? CodeLookup.identifier(text) : nil
+        let terms = Self.terms(searchText)
+        let identifier = isCode ? CodeLookup.identifier(searchText) : nil
         var words: [(file: Int64, segment: Int64, snippet: String?)] = []
         var coverage: [Int64: Double] = [:]   // share of the query's words found anywhere in the file
         var patterns = identifier.map { [CodeLookup.phrase($0)] } ?? Self.patterns(terms, prefixLast: prefixLast)
@@ -196,7 +215,7 @@ public final class Searcher {
         // (This beat reciprocal-rank fusion on both evals, 2026-10-07: R@1 0.88 vs 0.73 synthetic, 0.86 vs 0.82 real.)
         let lookup = Self.isLookup(terms) || identifier != nil
         let (meaningWeight, wordsWeight) = lookup ? (0.5, wordWeight * 2) : (1, wordWeight)
-        let hinted = Self.kindHints(text)
+        let hinted = Self.kindHints(searchText)
         var candidates = Set(best.filter { $0.value.z >= zGate }.keys)
         for (file, share) in coverage where share >= 0.5 { candidates.insert(file) }
         var scored: [Int64: Double] = [:]
@@ -211,6 +230,12 @@ public final class Searcher {
         var hits: [SearchHit] = []
         for (file, score) in scored.sorted(by: { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }) {
             guard hits.count < limit else { break }
+            if !parsed.filters.excludedTerms.isEmpty, try fileMatchesExcludedTerms(file: file, excludedTerms: parsed.filters.excludedTerms) {
+                continue
+            }
+            if !parsed.filters.exactPhrases.isEmpty, try !fileMatchesExactPhrases(file: file, phrases: parsed.filters.exactPhrases) {
+                continue
+            }
             let rank = hits.count
             let semantic = best[file]
             let keyword = wordRank[file]
@@ -230,13 +255,17 @@ public final class Searcher {
                 }
             }
             guard let path else { continue }
+            if !parsed.filters.tags.isEmpty,
+               !parsed.filters.matches(path: path, fileKind: kind, modified: modified, size: size) {
+                continue
+            }
             var focus: Double?
             if isCode {
                 // Where a name is defined is looked for in the first 10 results only: a name used all over a big repo
                 // (ggml_tensor) is in hundreds of stretches of every file that has it (2026-10-09, llama.cpp and two
                 // more repos: 560 → 100 ms a search; the others take 10–50 ms).
                 (segmentID, focus) = try codePlace(file: file, segment: segmentID,
-                                                   identifier: rank < 10 ? identifier : nil, query: text, terms: terms,
+                                                   identifier: rank < 10 ? identifier : nil, query: searchText, terms: terms,
                                                    wordsHere: keyword?.1.segment == segmentID || identifier != nil)
             }
             var segment = SegmentKind.name, loc: Double?, locEnd: Double?, storedExcerpt: String?
@@ -268,14 +297,179 @@ public final class Searcher {
         return hits
     }
 
+    /// Filter-only local search (e.g. `kind:pdf modified:today`, `in:downloads ext:pdf`, `size:>10mb`) ranked by recency.
+    private func searchFilterOnly(parsed: ParsedSearchQuery, scopeKinds: Set<FileKind>?, limit: Int) throws -> [SearchHit] {
+        guard limit > 0 else { return [] }
+        let (whereSQL, params) = Self.sqlMetadataFilter(filters: parsed.filters, scopeKinds: scopeKinds)
+        guard let whereSQL else { return [] }
+
+        var hits: [SearchHit] = []
+        try store.db.query("""
+            SELECT id, path, kind, mtime, size, info FROM files
+            WHERE \(whereSQL)
+            ORDER BY mtime DESC, id DESC LIMIT ?
+            """, params + [.int(Int64(max(limit * 8, 400)))]) { row in
+            guard hits.count < limit else { return }
+            let fileID = row.int(0)
+            guard let path = Self.visiblePath(row.text(1)) else { return }
+            let kind = FileKind(rawValue: row.text(2) ?? "") ?? .doc
+            let modified = row.double(3)
+            let size = row.int(4)
+            guard parsed.filters.matches(path: path, fileKind: kind, modified: modified, size: size) else { return }
+            var info: [String: String] = [:]
+            if let json = row.text(5)?.data(using: .utf8) {
+                info = (try? JSONSerialization.jsonObject(with: json) as? [String: String]) ?? [:]
+            }
+            var segmentID: Int64 = 0
+            try? store.db.query("SELECT id FROM segments WHERE file = ? AND kind = 'name' LIMIT 1", [.int(fileID)]) {
+                segmentID = $0.int(0)
+            }
+            let score = max(1.1, 2.0 - 0.005 * Double(hits.count))
+            hits.append(SearchHit(
+                path: path,
+                kind: kind,
+                score: score,
+                z: nil,
+                cosine: nil,
+                keywordRank: nil,
+                segment: .name,
+                segmentID: segmentID,
+                loc: nil,
+                locEnd: nil,
+                excerpt: nil,
+                modified: modified,
+                size: size,
+                info: info,
+                focus: nil
+            ))
+        }
+        return hits
+    }
+
+    /// Pre-filters SQLite `files` rows matching structured metadata filters (kind, ext, folder, mtime, size).
+    /// Finder tags (`tag:`) are checked lazily on final candidates to avoid unnecessary filesystem xattr reads.
+    private func matchingFileIDs(for filters: QueryFilters, scopeKinds: Set<FileKind>?) throws -> Set<Int64> {
+        let (whereSQL, params) = Self.sqlMetadataFilter(filters: filters, scopeKinds: scopeKinds)
+        guard let whereSQL else { return [] }
+        var fastFilters = filters
+        fastFilters.tags = []
+        fastFilters.excludedTerms = []
+        fastFilters.exactPhrases = []
+
+        var ids = Set<Int64>()
+        try store.db.query("SELECT id, path, kind, mtime, size FROM files WHERE \(whereSQL)", params) { row in
+            guard let path = Self.visiblePath(row.text(1)) else { return }
+            let kind = FileKind(rawValue: row.text(2) ?? "") ?? .doc
+            let modified = row.double(3)
+            let size = row.int(4)
+            if fastFilters.matches(path: path, fileKind: kind, modified: modified, size: size) {
+                ids.insert(row.int(0))
+            }
+        }
+        return ids
+    }
+
+    /// Builds a SQLite `WHERE` clause pushing `kind`, `mtime`, and `size` bounds directly into SQLite.
+    /// Returns `(nil, [])` when the requested `kind:` filter cannot match any local SQLite `FileKind`.
+    private static func sqlMetadataFilter(filters: QueryFilters, scopeKinds: Set<FileKind>?) -> (String?, [SQLValue]) {
+        var clauses: [String] = ["1=1"]
+        var params: [SQLValue] = []
+
+        var allowedKinds = scopeKinds
+        if !filters.kinds.isEmpty {
+            let filterFileKinds = filters.kinds.reduce(into: Set<FileKind>()) { $0.formUnion($1.matchingLocalFileKinds) }
+            if filterFileKinds.isEmpty { return (nil, []) }
+            if let existing = allowedKinds {
+                allowedKinds = existing.intersection(filterFileKinds)
+            } else {
+                allowedKinds = filterFileKinds
+            }
+            if allowedKinds?.isEmpty == true { return (nil, []) }
+        }
+        if let allowedKinds {
+            let sorted = allowedKinds.map(\.rawValue).sorted()
+            let placeholders = sorted.map { _ in "?" }.joined(separator: ",")
+            clauses.append("kind IN (\(placeholders))")
+            params.append(contentsOf: sorted.map { .text($0) })
+        }
+
+        for range in filters.modified {
+            if let start = range.start {
+                clauses.append(range.startInclusive ? "mtime >= ?" : "mtime > ?")
+                params.append(.double(start))
+            }
+            if let end = range.end {
+                clauses.append(range.endInclusive ? "mtime <= ?" : "mtime < ?")
+                params.append(.double(end))
+            }
+        }
+
+        for range in filters.sizes {
+            if let minBytes = range.minBytes {
+                clauses.append(range.minInclusive ? "size >= ?" : "size > ?")
+                params.append(.int(minBytes))
+            }
+            if let maxBytes = range.maxBytes {
+                clauses.append(range.maxInclusive ? "size <= ?" : "size < ?")
+                params.append(.int(maxBytes))
+            }
+        }
+
+        return (clauses.joined(separator: " AND "), params)
+    }
+
+    /// True if any FTS5 segment of `file` matches one of the negated `-terms`.
+    private func fileMatchesExcludedTerms(file: Int64, excludedTerms: [String]) throws -> Bool {
+        for raw in excludedTerms {
+            let normalizedTerms = MultilingualSearchNormalizer.queryTerms(raw)
+            guard !normalizedTerms.isEmpty else { continue }
+            let phrase = normalizedTerms.map { "\"\($0)\"" }.joined(separator: " ")
+            var matched = false
+            try store.db.query("""
+                SELECT 1 FROM fts JOIN segments s ON s.id = fts.rowid
+                WHERE s.file = ? AND fts MATCH ? LIMIT 1
+                """, [.int(file), .text(phrase)]) { _ in matched = true }
+            if matched { return true }
+        }
+        return false
+    }
+
+    /// True if every quoted `"phrase"` appears in at least one FTS5 segment of `file`.
+    private func fileMatchesExactPhrases(file: Int64, phrases: [String]) throws -> Bool {
+        for phrase in phrases {
+            let phraseTerms = MultilingualSearchNormalizer.queryTerms(phrase)
+            guard !phraseTerms.isEmpty else { continue }
+            let ftsPhrase = "\"" + phraseTerms.joined(separator: " ") + "\""
+            var matched = false
+            try store.db.query("""
+                SELECT 1 FROM fts JOIN segments s ON s.id = fts.rowid
+                WHERE s.file = ? AND fts MATCH ? LIMIT 1
+                """, [.int(file), .text(ftsPhrase)]) { _ in matched = true }
+            if !matched { return false }
+        }
+        return true
+    }
+
     /// Segment-level search: returns the strongest matching segments across files (multiple passages from the same
     /// file may appear), preserving the exact same meaning + keyword scoring formula as `search`.
-    private func searchPerSegment(_ text: String, queryVector: [Float]?, kinds: Set<FileKind>?, limit: Int,
+    private func searchPerSegment(_ parsed: ParsedSearchQuery, queryVector: [Float]?, kinds: Set<FileKind>?, limit: Int,
                                   zGate: Double, wordWeight: Double, prefixLast: Bool) throws -> [SearchHit] {
         let clampedLimit = max(0, min(limit, 1000))
         guard clampedLimit > 0 else { return [] }
+        let searchText = parsed.freeText
+        let prefilteredIDs: Set<Int64>?
+        if parsed.hasMetadataFilters {
+            let matching = try matchingFileIDs(for: parsed.filters, scopeKinds: kinds)
+            if matching.isEmpty { return [] }
+            prefilteredIDs = matching
+        } else {
+            prefilteredIDs = nil
+        }
         let fileKind = self.fileKind
-        let allowed = { (file: Int64) -> Bool in kinds == nil || fileKind[file].map { kinds!.contains($0) } ?? false }
+        let allowed = { (file: Int64) -> Bool in
+            if let prefilteredIDs, !prefilteredIDs.contains(file) { return false }
+            return kinds == nil || fileKind[file].map { kinds!.contains($0) } ?? false
+        }
 
         var best: [Int64: (z: Double, cosine: Double, row: Int, file: Int64)] = [:]
         if let query = queryVector, query.count == Vectors.dimension, !rowFile.isEmpty {
@@ -290,8 +484,8 @@ public final class Searcher {
             }
         }
 
-        let terms = Self.terms(text)
-        let identifier = isCode ? CodeLookup.identifier(text) : nil
+        let terms = Self.terms(searchText)
+        let identifier = isCode ? CodeLookup.identifier(searchText) : nil
         var words: [(file: Int64, segment: Int64, snippet: String?)] = []
         var coverage: [Int64: Double] = [:]
         var patterns = identifier.map { [CodeLookup.phrase($0)] } ?? Self.patterns(terms, prefixLast: prefixLast)
@@ -325,7 +519,7 @@ public final class Searcher {
 
         let lookup = Self.isLookup(terms) || identifier != nil
         let (meaningWeight, wordsWeight) = lookup ? (0.5, wordWeight * 2) : (1, wordWeight)
-        let hinted = Self.kindHints(text)
+        let hinted = Self.kindHints(searchText)
         var candidates = Set(best.filter { $0.value.z >= zGate }.keys)
         var segmentFile: [Int64: Int64] = [:]
         for (seg, info) in best { segmentFile[seg] = info.file }
@@ -347,6 +541,12 @@ public final class Searcher {
         for (segmentID, score) in scored.sorted(by: { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }) {
             guard hits.count < clampedLimit else { break }
             guard let file = segmentFile[segmentID] else { continue }
+            if !parsed.filters.excludedTerms.isEmpty, try fileMatchesExcludedTerms(file: file, excludedTerms: parsed.filters.excludedTerms) {
+                continue
+            }
+            if !parsed.filters.exactPhrases.isEmpty, try !fileMatchesExactPhrases(file: file, phrases: parsed.filters.exactPhrases) {
+                continue
+            }
             let fileMeta: (path: String, kind: FileKind, modified: Double, size: Int64, info: [String: String])?
             if let cached = fileCache[file] {
                 fileMeta = cached
@@ -367,6 +567,10 @@ public final class Searcher {
                 fileMeta = fetched
             }
             guard let fileMeta else { continue }
+            if !parsed.filters.tags.isEmpty,
+               !parsed.filters.matches(path: fileMeta.path, fileKind: fileMeta.kind, modified: fileMeta.modified, size: fileMeta.size) {
+                continue
+            }
             var segment = SegmentKind.name, loc: Double?, locEnd: Double?, storedExcerpt: String?
             try store.db.query("SELECT kind, loc, loc_end, excerpt FROM segments WHERE id = ?", [.int(segmentID)]) {
                 segment = SegmentKind(rawValue: $0.text(0) ?? "") ?? .name
