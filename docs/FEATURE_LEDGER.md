@@ -7,10 +7,10 @@ Machine-checked single source of truth generated deterministically from [`contra
 
 - **Product / Version:** `Perglasses` `0.2.2` (`com.perglasses.app.macOS`)
 - **XPC Control Mach Service:** `com.perglasses.app.control`
-- **Capabilities Tracked:** `51` (`46` Shipped · `2` Partial · `3` Planned across `8` surfaces)
+- **Capabilities Tracked:** `51` (`48` Shipped · `2` Partial · `1` Planned across `8` surfaces)
 - **SwiftPM Targets:** `8` source + `4` test
 - **Bidirectional Surface Parity:** CLI `11/11` · MCP `7/7` · XPC ops `9/9` · Settings tabs `6/6`
-- **Surface Cells:** `118` Shipped · `2` Partial · `6` Missing · `282` N/A
+- **Surface Cells:** `120` Shipped · `2` Partial · `4` Missing · `282` N/A
 - **Legacy Guard:** `0` forbidden leaks · `1` allowlisted migration shim
 
 ## Domain 1 — Core Indexing & Hybrid Search
@@ -31,7 +31,7 @@ Machine-checked single source of truth generated deterministically from [`contra
 | `FEAT-LNCH-03` | `M1` | Unified Clipboard & Snippets Viewer, App Icons & Auto-Paste | **Shipped** — `ClipboardStore.swift` (`ClipboardStore`) (+4) | N/A | **Shipped** — `SettingsWindow.swift` (`ClipboardSnippetsSettings`) (+1) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-04` | `M1` | Hotkey Snippets, IPA/Unicode Symbol Picker & Human Script Manifest | **Shipped** — `LauncherData.swift` (`LauncherDataStore`) (+4) | N/A | **Shipped** — `PluginsWorkflowsSettings.swift` (`launcherSyncDirectory`) (+1) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-05` | `M1` | Web Search Templates, Google AI Mode (udm=50), Direct URL Open & Native macOS Dictionary Lookup | **Shipped** — `LauncherData.swift` (`WebSearchTemplate`) (+4) | N/A | **Shipped** — `PluginsWorkflowsSettings.swift` (`WebSearchesConfigView`) | N/A | N/A | N/A | N/A | N/A |
-| `FEAT-LNCH-06` | `M1` | System Commands with Two-Step Confirmation Guard | **Shipped** — `PanelEntry.swift` (`SystemCommandKind`) (+2) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-LNCH-06` | `M1` | System Commands with Two-Step Confirmation Guard | **Shipped** — `SystemCommands.swift` (`SystemCommandKind`) (+2) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-07` | `M1` | Interactive Path Navigation (/ & ~) & ⌘K Action Palette | **Shipped** — `LauncherData.swift` (`PathEntry`) (+3) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-08` | `M1` | Global Hotkey Center & ⌘Space Spotlight Handoff | **Shipped** — `Hotkey.swift` (`HotkeyCenter`) | N/A | **Shipped** — `LauncherServices.swift` (`SpotlightHandoff`) (+2) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-LNCH-09` | `M2` | Canonical .pgflow Plugin Packs & On-Device Voice-to-Workflow | **Shipped** — `PGFlow.swift` (`PGFlowDocument`) (+3) | N/A | **Shipped** — `PluginsWorkflowsSettings.swift` (`PluginsWorkflowsSettings`) (+1) | N/A | N/A | N/A | N/A | N/A |
@@ -110,8 +110,8 @@ Machine-checked single source of truth generated deterministically from [`contra
 | `FEAT-SPOT-07` | `W2-G7` | G7: Apple Shortcuts CLI Bridge (/usr/bin/shortcuts) & 2-Letter Quick Keys | **Shipped** — `ShortcutsCatalog.swift` (`ShortcutsCatalog`) (+5) | N/A | **Shipped** — `PluginsWorkflowsSettings.swift` (`Apple Shortcuts`) (+2) | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-08` | `W2-G8` | G8: Opt-In Personal Apple Data Providers (Contacts, Calendar 1-Click Join, Reminders) | **Shipped** — `PersonalDataProviders.swift` (`ContactsIndex`) (+7) | N/A | **Shipped** — `AppSettings.swift` (`contactsSearchEnabled`) (+4) | N/A | N/A | N/A | N/A | **Shipped** — `Info.plist` (`NSContactsUsageDescription`) (+2) |
 | `FEAT-SPOT-09` | `W2-G9` | G9: Browser Bookmarks & Open Tabs Search (Safari, Chrome, Arc, Brave, Edge) | **Shipped** — `BrowserIndex.swift` (`BrowserIndex`) (+5) | N/A | **Shipped** — `AppSettings.swift` (`browserBookmarksEnabled`) (+3) | N/A | N/A | N/A | N/A | N/A |
-| `FEAT-SPOT-10` | `W2-G10` | G10: Expanded System Commands (~25), CoreAudio Output Switcher & Live Window Switcher | **Missing** [`SPOTLIGHT-G10`]: Planned Wave 2 P1 (G10): ~25 system commands (destructive commands double-confirmed), CoreAudio output switcher (AudioDeviceService), IOPMAssertion Keep Awake, and live WindowSwitcherService. | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `FEAT-SPOT-11` | `W2-G11` | G11: Keyboard Ergonomics (Tab, ⌘R, ⌘-Path Footer), Drag-Out Polish & Empty-Bar Quick Modes | **Missing** [`SPOTLIGHT-G11`]: Planned Wave 2 P1 (G11): ⌘R Reveal in Finder, contextual Tab autocomplete/Quick Actions, ⌘-hold POSIX path footer, .path/.clipboard drag-out, and empty-bar ⌘1–⌘4 Quick Modes. | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-SPOT-10` | `W2-G10` | G10: Expanded System Commands (~25), CoreAudio Output Switcher & Live Window Switcher | **Shipped** — `SystemCommands.swift` (`SystemCommandKind`) (+8) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
+| `FEAT-SPOT-11` | `W2-G11` | G11: Keyboard Ergonomics (Tab, ⌘R, ⌘-Path Footer), Drag-Out Polish & Empty-Bar Quick Modes | **Shipped** — `PanelKeyboardSupport.swift` (`QuickBrowseMode`) (+8) | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | `FEAT-SPOT-12` | `W3-G12` | G12: Multilingual UI & Internationalization Readiness (.xcstrings, RTL Mirroring) | **Missing** [`SPOTLIGHT-G12`]: Planned Wave 3 P2 (G12): localize Search Panel placeholders, headers, and Quick Actions via Localizable.xcstrings with full RTL mirroring and LTR-isolated paths/code. | **Missing** [`SPOTLIGHT-G12`]: Planned Wave 3 P2 (G12): localize Main Window toolbar, preview inspector, and empty states with RTL-safe leading/trailing layout. | **Missing** [`SPOTLIGHT-G12`]: Planned Wave 3 P2 (G12): externalize all Settings, Onboarding, and Menu Bar copy into Localizable.xcstrings across tier-1 locales (en, zh-Hans, zh-Hant, ja, ko, de, fr, es, ar). | N/A | N/A | N/A | N/A | **Missing** [`SPOTLIGHT-G12`]: Planned Wave 3 P2 (G12): add .process("Resources") to PerglassesApp in Package.swift and verify compiled .lproj strings bundle cleanly in scripts/build.sh. |
 
 ## Tracked Gaps & Waivers
@@ -120,8 +120,6 @@ Machine-checked single source of truth generated deterministically from [`contra
 | --- | --- | --- | --- | --- |
 | `FEAT-DIST-01` | Settings & Menu Bar | **Partial** | `DIST-SPARKLE-FEED` | Updates.swift is wired to Sparkle 2.10.0, waiting for live SUFeedURL and SUPublicEDKey deployment. |
 | `FEAT-DIST-02` | Packaging, CI & Quality | **Partial** | `DIST-BREW-WEB` | Homebrew Cask (0 brew style offenses), release renderer + tests, and static perglasses.com site/appcast are committed locally; waiting on Caesar approval for live perglasses.com DNS/hosting deploy and public GitHub release tag. |
-| `FEAT-SPOT-10` | Spotlight Panel | **Missing** | `SPOTLIGHT-G10` | Planned Wave 2 P1 (G10): ~25 system commands (destructive commands double-confirmed), CoreAudio output switcher (AudioDeviceService), IOPMAssertion Keep Awake, and live WindowSwitcherService. |
-| `FEAT-SPOT-11` | Spotlight Panel | **Missing** | `SPOTLIGHT-G11` | Planned Wave 2 P1 (G11): ⌘R Reveal in Finder, contextual Tab autocomplete/Quick Actions, ⌘-hold POSIX path footer, .path/.clipboard drag-out, and empty-bar ⌘1–⌘4 Quick Modes. |
 | `FEAT-SPOT-12` | Spotlight Panel | **Missing** | `SPOTLIGHT-G12` | Planned Wave 3 P2 (G12): localize Search Panel placeholders, headers, and Quick Actions via Localizable.xcstrings with full RTL mirroring and LTR-isolated paths/code. |
 | `FEAT-SPOT-12` | Main Window | **Missing** | `SPOTLIGHT-G12` | Planned Wave 3 P2 (G12): localize Main Window toolbar, preview inspector, and empty states with RTL-safe leading/trailing layout. |
 | `FEAT-SPOT-12` | Settings & Menu Bar | **Missing** | `SPOTLIGHT-G12` | Planned Wave 3 P2 (G12): externalize all Settings, Onboarding, and Menu Bar copy into Localizable.xcstrings across tier-1 locales (en, zh-Hans, zh-Hant, ja, ko, de, fr, es, ar). |

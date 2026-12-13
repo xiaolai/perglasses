@@ -20,6 +20,7 @@ enum PanelMode: Equatable {
     case clipboard
     case synthesis
     case actions(PanelEntry)
+    case largeType(title: String, body: String)
 }
 
 struct PanelEntryGroup: Identifiable, Equatable {
@@ -112,6 +113,7 @@ final class SearchPanelController {
         didSet { if query != oldValue { queryChanged() } }
     }
     private(set) var mode: PanelMode = .unified
+    private(set) var quickBrowseMode: QuickBrowseMode?
     private(set) var snippetsDrillDown = false
     private(set) var scope: PanelScope?
     private(set) var instantEntries: [PanelEntry] = []
@@ -182,7 +184,13 @@ final class SearchPanelController {
         engine = app.engine
         launcher = app.launcher
         launcher.menuBarCatalog.onSnapshotUpdated = { [weak self] in
-            self?.refreshInstantMenuBarMatches()
+            self?.refreshInstantProviders()
+        }
+        launcher.audioDevices.onDevicesUpdated = { [weak self] in
+            self?.refreshInstantProviders()
+        }
+        launcher.windowSwitcher.onWindowsUpdated = { [weak self] in
+            self?.refreshInstantProviders()
         }
     }
 
@@ -196,7 +204,7 @@ final class SearchPanelController {
         topScreenFraction: PerglassesTokens.panelTopScreenFraction
     )
     var isVisible: Bool { window?.isVisible == true && !fading }
-    var showsResultsCard: Bool { phase != .empty || mode != .unified }
+    var showsResultsCard: Bool { phase != .empty || mode != .unified || quickBrowseMode != nil }
     var windowNumber: Int { window?.windowNumber ?? 0 }
     var liveWindow: NSWindow? { window }
     var visibleScopes: [PanelScope] { PanelScope.allCases.filter { $0 != .code || model.hasCode } }
@@ -208,7 +216,7 @@ final class SearchPanelController {
     /// Fallback web search rows (e.g. Google + Google AI Mode) shown at the bottom of unified results
     /// and promoted to the top automatically when 0 local apps/files match.
     var fallbackWebEntries: [PanelEntry] {
-        guard mode == .unified, scope == nil, !isCode, launcher.pluginStore.isPackEnabled(.webSearch) else { return [] }
+        guard mode == .unified, quickBrowseMode == nil, scope == nil, !isCode, launcher.pluginStore.isPackEnabled(.webSearch) else { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               !Self.isDedicatedInstantPrefix(trimmed),
@@ -359,12 +367,33 @@ final class SearchPanelController {
         return entry.menuShortcutBadge
     }
 
+    func setQuickBrowseMode(_ next: QuickBrowseMode?) {
+        if mode != .unified {
+            mode = .unified
+            pendingConfirmAction = nil
+        }
+        snippetsDrillDown = false
+        scope = nil
+        isCode = false
+        quickBrowseMode = next
+        pendingConfirmCommand = nil
+        queryChanged()
+    }
+
+    #if DEBUG
+    func setCommandHeldForDebug(_ held: Bool) {
+        isCommandHeld = held
+    }
+    #endif
+
     func show() {
         let started = Date()
         shownAt = started
         presentationID &+= 1
         launcher.autoPaste.captureFrontmostApplication()
         launcher.menuBarCatalog.prepareForFrontmostApp(enabled: model.settings.menuBarSearchEnabled)
+        launcher.audioDevices.refreshIfNeeded()
+        launcher.windowSwitcher.refreshForPanelOpen()
         launcher.shortcutsCatalog.refreshInBackground()
         launcher.refreshLiveProvidersOnPanelOpen()
         capturedContext = ContextPacket.captureLive(provenance: launcher.provenance)
@@ -424,6 +453,15 @@ final class SearchPanelController {
         pendingConfirmCommand = nil
         pendingConfirmAction = nil
         if case .actions = mode { mode = .unified }
+        if case .largeType = mode { mode = .unified }
+        if quickBrowseMode != nil {
+            quickBrowseMode = nil
+            snippetsDrillDown = false
+            instantEntries = []
+            results = .empty
+            selection = nil
+            phase = .empty
+        }
         if mode == .clipboard {
             mode = .unified
             snippetsDrillDown = false
@@ -478,10 +516,12 @@ final class SearchPanelController {
 
     func toggleScope(_ target: PanelScope) {
         if mode != .unified { mode = .unified }
+        if quickBrowseMode != nil { quickBrowseMode = nil }
         setScope(activeScope == target ? nil : target)
     }
 
     func setScope(_ next: PanelScope?) {
+        if next != nil { quickBrowseMode = nil }
         let resolvedNext = (next == .code && !model.hasCode) ? nil : next
         let changedScope = scope != resolvedNext
         scope = resolvedNext
@@ -700,14 +740,27 @@ final class SearchPanelController {
             || lower == "sym" || lower.hasPrefix("sym ") || lower.hasPrefix("sym:")
             || lower == "snip" || lower.hasPrefix("snip ") || lower.hasPrefix("snip:")
             || lower.hasPrefix("d ")
+            || WindowSwitcherIndex.parseWindowPrefix(raw).isExplicit
             || PathNavigator.isPathQuery(raw)
     }
 
-    private func refreshInstantMenuBarMatches() {
+    private func refreshInstantProviders() {
         guard isVisible, mode == .unified, scope == nil, !isCode else { return }
         let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let browse = quickBrowseMode {
+            guard browse != .files else { return }
+            let updated = launcher.evaluateInstant(
+                query: typed,
+                clipboardOnly: false,
+                snippetsDrillDown: snippetsDrillDown,
+                browseMode: browse
+            )
+            guard updated != instantEntries else { return }
+            instantEntries = updated
+            if !navigated { selection = rowIDs.first }
+            return
+        }
         guard !typed.isEmpty,
-              !Self.isDedicatedInstantPrefix(typed),
               !Self.isExplicitSemanticQuery(typed),
               !QueryFilterParser.parse(typed).hasMetadataFilters else {
             return
@@ -743,12 +796,14 @@ final class SearchPanelController {
         latestLocalHits = []
         latestSpotlightHits = []
         if case .actions = mode { mode = .unified }
+        if case .largeType = mode { mode = .unified }
         if scope == .code, !model.hasCode { scope = nil }
 
         let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Explicit `? ` prefix -> Ephemeral System-2 Synthesis lane
         if query.hasPrefix("? ") {
+            quickBrowseMode = nil
             let intent = String(query.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
             enterSynthesisMode(intent: intent)
             return
@@ -771,6 +826,76 @@ final class SearchPanelController {
                 query: typed,
                 clipboardOnly: true,
                 snippetsDrillDown: snippetsDrillDown
+            )
+            resultsGeneration = current
+            selection = rowIDs.first
+            phase = .instant
+            onFinalResults?()
+            return
+        }
+
+        // Focused Tahoe-style Quick Browse Modes (`⌘1` Apps, `⌘2` Files, `⌘3` Actions, `⌘4` Clipboard)
+        if let browse = quickBrowseMode {
+            isCode = false
+            if browse == .files {
+                instantEntries = []
+                if typed.isEmpty {
+                    results = .empty
+                    selection = nil
+                    resultsGeneration = current
+                    phase = .instant
+                    ftsTask = Task {
+                        let recent = await engine.recentFiles(limit: 30)
+                        guard !Task.isCancelled, current == generation else { return }
+                        latestLocalHits = recent
+                        ftsDoneGeneration = current
+                        spotlightDoneGeneration = current
+                        dictionaryDoneGeneration = current
+                        show(recent, query: "", phase: .instant, forGeneration: current)
+                        onFinalResults?()
+                    }
+                    return
+                }
+                // Non-empty filter in Files browse mode: search local FTS5 + Spotlight files only
+                results = .empty
+                resultsGeneration = current
+                selection = nil
+                phase = .instant
+                let parsed = QueryFilterParser.parse(typed)
+                let highlightQuery = parsed.freeText.isEmpty ? typed : parsed.freeText
+                let shouldRunSpotlight = model.settings.spotlightFallbackEnabled
+                    && (parsed.hasMetadataFilters || parsed.freeText.count >= 2)
+                if !shouldRunSpotlight { spotlightDoneGeneration = current }
+                dictionaryDoneGeneration = current
+                ftsTask = Task {
+                    let hits = await engine.search(typed, vector: nil, prefixLast: true, kinds: nil, code: false)
+                    guard !Task.isCancelled, current == generation else { return }
+                    latestLocalHits = hits
+                    ftsDoneGeneration = current
+                    let merged = SpotlightMetadataBridge.merge(local: latestLocalHits, spotlight: latestSpotlightHits, limit: 40)
+                    show(merged, query: highlightQuery, phase: .instant, forGeneration: current, preserveValidSelection: !latestSpotlightHits.isEmpty)
+                    if spotlightDoneGeneration == current { onFinalResults?() }
+                }
+                if shouldRunSpotlight {
+                    spotlightTask = Task {
+                        let spotlightHits = await engine.searchSpotlight(typed, kinds: nil, limit: 30, timeoutMs: 250)
+                        guard !Task.isCancelled, current == generation else { return }
+                        latestSpotlightHits = spotlightHits
+                        spotlightDoneGeneration = current
+                        let merged = SpotlightMetadataBridge.merge(local: latestLocalHits, spotlight: latestSpotlightHits, limit: 40)
+                        show(merged, query: highlightQuery, phase: .instant, forGeneration: current, preserveValidSelection: true)
+                        if ftsDoneGeneration == current { onFinalResults?() }
+                    }
+                }
+                return
+            }
+
+            results = .empty
+            instantEntries = launcher.evaluateInstant(
+                query: typed,
+                clipboardOnly: false,
+                snippetsDrillDown: snippetsDrillDown,
+                browseMode: browse
             )
             resultsGeneration = current
             selection = rowIDs.first
@@ -1131,6 +1256,8 @@ final class SearchPanelController {
         case 53:  // Esc
             if previewing {
                 QLPreviewPanel.shared().orderOut(nil)
+            } else if case .largeType = mode {
+                mode = .unified
             } else if case .actions = mode {
                 mode = .unified
                 pendingConfirmAction = nil
@@ -1144,15 +1271,22 @@ final class SearchPanelController {
                     isSynthesizing = false
                     dismiss()
                 }
-            } else if mode == .clipboard && snippetsDrillDown {
+            } else if (mode == .clipboard || quickBrowseMode == .clipboard) && snippetsDrillDown {
                 exitSnippetsDrillDown()
             } else if pendingConfirmCommand != nil {
                 pendingConfirmCommand = nil
                 flash("Cancelled")
+            } else if quickBrowseMode != nil {
+                setQuickBrowseMode(nil)
             } else {
                 dismiss()
             }
             return true
+        case 51 where modifiers.isEmpty && query.isEmpty && quickBrowseMode != nil:  // Backspace on empty browse mode returns to All
+            setQuickBrowseMode(nil)
+            return true
+        case 48 where modifiers.isEmpty:  // Tab: contextual path completion / keyword expansion / Action Palette
+            return handleTabKey()
         case 125, 126:  // ↓ ↑
             guard modifiers.isEmpty else { return false }
             moveSelection(by: event.keyCode == 125 ? 1 : -1)
@@ -1218,6 +1352,15 @@ final class SearchPanelController {
         case 40 where modifiers == .command:  // ⌘K Action Palette
             toggleActionPalette()
             return true
+        case 15 where modifiers == .command:  // ⌘R Reveal in Finder
+            if selectedEntry?.fileURL != nil {
+                revealSelected()
+                return true
+            }
+            return false
+        case 37 where modifiers == .command:  // ⌘L Large Type or Copy Link
+            triggerLargeTypeOrCopyLink()
+            return true
         case 12 where modifiers == .command:  // ⌘Q: quit selected running app if applicable, else hide panel (never quit Perglasses)
             if case let .app(item, true) = selectedEntry, let bundleID = item.bundleID {
                 quitApp(bundleID: bundleID, name: item.name)
@@ -1246,17 +1389,17 @@ final class SearchPanelController {
         case 16 where modifiers == .command:  // ⌘Y
             toggleQuickLook()
             return true
-        case 18 where modifiers == .command:  // ⌘1: All (or row 1 in clipboard mode)
-            if mode == .clipboard { activateClipboardIndex(0) } else { setScope(nil) }
+        case 18 where modifiers == .command:  // ⌘1: Apps browse mode / All / Clipboard row 1
+            handleCommandDigit(1)
             return true
-        case 19 where modifiers == .command:  // ⌘2: Images (or row 2 in clipboard mode)
-            if mode == .clipboard { activateClipboardIndex(1) } else { toggleScope(.images) }
+        case 19 where modifiers == .command:  // ⌘2: Files browse mode / Images / Clipboard row 2
+            handleCommandDigit(2)
             return true
-        case 20 where modifiers == .command:  // ⌘3: Documents (or row 3 in clipboard mode)
-            if mode == .clipboard { activateClipboardIndex(2) } else { toggleScope(.documents) }
+        case 20 where modifiers == .command:  // ⌘3: Actions browse mode / Documents / Clipboard row 3
+            handleCommandDigit(3)
             return true
-        case 21 where modifiers == .command:  // ⌘4: Video (or row 4 in clipboard mode)
-            if mode == .clipboard { activateClipboardIndex(3) } else { toggleScope(.video) }
+        case 21 where modifiers == .command:  // ⌘4: Clipboard browse mode / Video / Clipboard row 4
+            handleCommandDigit(4)
             return true
         case 23 where modifiers == .command:  // ⌘5: Audio (or row 5 in clipboard mode)
             if mode == .clipboard { activateClipboardIndex(4) } else { toggleScope(.audio) }
@@ -1292,6 +1435,98 @@ final class SearchPanelController {
             return true
         default:
             return false
+        }
+    }
+
+    private func handleCommandDigit(_ digit: Int) {
+        let action = QuickBrowseModeStateMachine.resolveCommandDigit(
+            digit,
+            isDedicatedClipboardMode: mode == .clipboard,
+            activeMediaScope: scope != nil || isCode,
+            currentBrowseMode: quickBrowseMode,
+            queryIsEmpty: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        )
+        switch action {
+        case let .setBrowseMode(next):
+            setQuickBrowseMode(next)
+        case let .delegateToClipboardQuickPaste(index):
+            activateClipboardIndex(index)
+        case .delegateToMediaScope:
+            switch digit {
+            case 1: setScope(nil)
+            case 2: toggleScope(.images)
+            case 3: toggleScope(.documents)
+            case 4: toggleScope(.video)
+            default: break
+            }
+        }
+    }
+
+    private func handleTabKey() -> Bool {
+        if case .largeType = mode {
+            mode = .unified
+            return true
+        }
+        guard mode == .unified || mode == .clipboard || {
+            if case .actions = mode { return true }
+            return false
+        }() else {
+            return false
+        }
+        let isActionsOpen: Bool = {
+            if case .actions = mode { return true }
+            return false
+        }()
+        let pathTilde: String?
+        let pathIsDir: Bool
+        if case let .path(entry) = selectedEntry {
+            pathTilde = tildePath(entry.url.path)
+            pathIsDir = entry.isDirectory
+        } else {
+            pathTilde = nil
+            pathIsDir = false
+        }
+        let extraKeywords = Set(
+            launcher.dataStore.webSearches.map { $0.keyword.lowercased() }
+                + launcher.dataStore.webSearches.flatMap { $0.aliases.map { $0.lowercased() } }
+        )
+        let outcome = ContextualTabPlanner.plan(
+            rawQuery: query,
+            isActionPaletteOpen: isActionsOpen,
+            hasSelectedEntryWithActions: !(selectedEntry?.paletteActions.isEmpty ?? true),
+            navigatedIntoResults: navigated,
+            selectedPathTildeString: pathTilde,
+            selectedPathIsDirectory: pathIsDir,
+            extraKeywords: extraKeywords
+        )
+        switch outcome {
+        case .closeActionPalette, .openActionPalette:
+            toggleActionPalette()
+            return true
+        case let .autocompleteQuery(next):
+            query = next
+            if let editor = field?.currentEditor() {
+                editor.selectedRange = NSRange(location: (next as NSString).length, length: 0)
+            }
+            return true
+        case .noOp:
+            return false
+        }
+    }
+
+    func triggerLargeTypeOrCopyLink() {
+        if case .largeType = mode {
+            mode = .unified
+            return
+        }
+        guard let entry = selectedEntry else { return }
+        if let linkURL = entry.copyLinkURL {
+            writeTextToPasteboard(linkURL.absoluteString)
+            flash("Copied link")
+            return
+        }
+        if let payload = entry.largeTypePayload {
+            mode = .largeType(title: payload.title, body: payload.body)
         }
     }
 
@@ -1445,17 +1680,35 @@ final class SearchPanelController {
                 let msg = self.launcher.windowManager.perform(winAction, targetApp: target)
                 log("window command \(winAction.rawValue): \(msg)")
             }
+        case let .openWindow(openWin):
+            launcher.frecency?.recordUse(of: openWin.id, query: frecencyQuery)
+            launcher.windowSwitcher.raiseWindow(openWin, hidePanel: { [weak self] in self?.hide() })
+        case let .audioOutput(device):
+            if launcher.audioDevices.selectOutputDevice(device) {
+                launcher.frecency?.recordUse(of: "audio:\(device.uid)", query: frecencyQuery)
+                refreshInstantProviders()
+                flash("Audio output switched to \(device.name)")
+            } else {
+                flash("Could not switch audio output to \(device.name)")
+            }
         case let .command(cmd):
-            if cmd.requiresDoubleConfirm, pendingConfirmCommand != cmd {
-                pendingConfirmCommand = cmd
+            if cmd.kind.requiresDoubleConfirm, pendingConfirmCommand != cmd.kind {
+                pendingConfirmCommand = cmd.kind
                 flash("Press Return again to confirm \(cmd.title)")
                 return
             }
             pendingConfirmCommand = nil
-            launcher.frecency?.recordUse(of: "cmd:\(cmd.rawValue)", query: frecencyQuery)
+            launcher.frecency?.recordUse(of: cmd.id, query: frecencyQuery)
             let msg = launcher.executeCommand(cmd)
             flash(msg)
-            hide()
+            let keepPanelOpenForFeedback: Set<SystemCommandKind> = [
+                .keepAwake, .toggleMute, .volumeUp, .volumeDown, .setVolume, .copyIPAddress, .copyMacOSVersion,
+            ]
+            if keepPanelOpenForFeedback.contains(cmd.kind) {
+                refreshInstantProviders()
+            } else {
+                hide()
+            }
         case let .webSearch(match):
             NSWorkspace.shared.open(match.url)
             hide()
@@ -1538,6 +1791,21 @@ final class SearchPanelController {
                 pasteboard.writeObjects([url as NSURL])
                 launcher.clipboardMonitor?.ignoreCurrentChange()
                 flash("Copied \(url.lastPathComponent)")
+                mode = .unified
+            }
+        case .copyValue:
+            mode = .unified
+            copySelected()
+        case .copyLink:
+            if let url = target.copyLinkURL {
+                writeTextToPasteboard(url.absoluteString)
+                flash("Copied link")
+            }
+            mode = .unified
+        case .largeType:
+            if let payload = target.largeTypePayload {
+                mode = .largeType(title: payload.title, body: payload.body)
+            } else {
                 mode = .unified
             }
         case .openInTerminal:
@@ -1793,6 +2061,18 @@ final class SearchPanelController {
         case let .app(item, _):
             writeTextToPasteboard(item.url.path)
             flash("Copied app path")
+        case let .webSearch(match):
+            writeTextToPasteboard(match.url.absoluteString)
+            flash("Copied link")
+        case let .openWindow(win):
+            writeTextToPasteboard(win.title)
+            flash("Copied window title")
+        case let .audioOutput(dev):
+            writeTextToPasteboard(dev.name)
+            flash("Copied device name")
+        case let .command(cmd):
+            writeTextToPasteboard(cmd.title)
+            flash("Copied command")
         default:
             break
         }

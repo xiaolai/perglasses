@@ -42,7 +42,10 @@ struct SearchPanelView: View {
         case .clipboard: return "doc.on.clipboard"
         case .synthesis: return "sparkles"
         case .actions: return "command"
-        case .unified: return controller.isCode ? FileKind.code.symbol : "magnifyingglass"
+        case .largeType: return "textformat.size.larger"
+        case .unified:
+            if let browse = controller.quickBrowseMode { return browse.symbol }
+            return controller.isCode ? FileKind.code.symbol : "magnifyingglass"
         }
     }
 
@@ -50,11 +53,42 @@ struct SearchPanelView: View {
         HStack(spacing: PerglassesTokens.panelHeaderSpacing) {
             Image(systemName: headerIcon)
                 .font(.system(size: PerglassesTokens.panelHeaderIconSize, weight: .medium))
-                .foregroundStyle(controller.isCode || controller.mode != .unified
+                .foregroundStyle(controller.isCode || controller.mode != .unified || controller.quickBrowseMode != nil
                                  ? AnyShapeStyle(Color.accentColor)
                                  : AnyShapeStyle(.primary))
                 .frame(width: PerglassesTokens.panelHeaderIconBoxWidth)
                 .accessibilityHidden(true)
+            if controller.mode == .unified, let browse = controller.quickBrowseMode {
+                Button {
+                    controller.setQuickBrowseMode(nil)
+                } label: {
+                    HStack(spacing: PerglassesTokens.quickBrowseChipSpacing) {
+                        Text(browse.title)
+                            .font(.system(size: PerglassesTokens.fontSubhead, weight: .semibold))
+                        Image(systemName: "xmark")
+                            .font(.system(size: PerglassesTokens.fontMicro, weight: .bold))
+                            .foregroundStyle(Color.accentColor.opacity(PerglassesTokens.panelSelectionDetailOpacity))
+                    }
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, PerglassesTokens.quickBrowseChipPaddingH)
+                    .padding(.vertical, PerglassesTokens.quickBrowseChipPaddingV)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.quickBrowseChipCornerRadius, style: .continuous)
+                            .fill(Color.accentColor.opacity(PerglassesTokens.quickBrowseChipFillOpacity))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.quickBrowseChipCornerRadius, style: .continuous)
+                            .strokeBorder(
+                                Color.accentColor.opacity(PerglassesTokens.quickBrowseChipStrokeOpacity),
+                                lineWidth: PerglassesTokens.hairlineWidth
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("Exit \(browse.title) browse mode (Esc or Backspace)")
+                .accessibilityLabel("Exit \(browse.title) mode")
+            }
             SearchField(
                 text: $controller.query,
                 fontSize: PerglassesTokens.panelSearchFontSize,
@@ -65,7 +99,7 @@ struct SearchPanelView: View {
             .frame(maxWidth: .infinity,
                    minHeight: PerglassesTokens.panelSearchFieldHeight,
                    maxHeight: PerglassesTokens.panelSearchFieldHeight)
-            if controller.mode != .clipboard {
+            if controller.mode != .clipboard && controller.quickBrowseMode != .clipboard {
                 Button {
                     controller.toggleVoiceWorkflow()
                 } label: {
@@ -82,7 +116,7 @@ struct SearchPanelView: View {
                       : "Speak to create a .pgflow workflow (on-device Speech)")
                 .accessibilityLabel(controller.isVoiceListening ? "Stop voice dictation" : "Voice to Workflow")
             }
-            if controller.mode == .clipboard {
+            if controller.mode == .clipboard || controller.quickBrowseMode == .clipboard {
                 Button {
                     controller.toggleClipboardPause()
                 } label: {
@@ -130,11 +164,16 @@ struct SearchPanelView: View {
             return "Describe an intent to synthesize into a Recipe…"
         case let .actions(target):
             return "Actions for \(target.title)…"
+        case .largeType:
+            return "Large Type — press Esc to return"
         case .unified:
+            if let browse = controller.quickBrowseMode {
+                return browse.searchPlaceholder
+            }
             if let scope = controller.activeScope {
                 return scope == .code ? "Search your code…" : "Search \(scope.title)…"
             }
-            return controller.isCode ? "Search your code…" : "Perglasses Search — apps, calc, files, ? intent…"
+            return controller.isCode ? "Search your code…" : "Perglasses — ⌘1 Apps · ⌘2 Files · ⌘3 Actions · ⌘4 Clipboard"
         }
     }
 
@@ -157,13 +196,17 @@ struct SearchPanelView: View {
     @ViewBuilder private var content: some View {
         if case let .actions(target) = controller.mode {
             ActionPaletteView(controller: controller, target: target)
+        } else if case let .largeType(title, bodyText) = controller.mode {
+            LargeTypeCardView(title: title, bodyText: bodyText) {
+                controller.triggerLargeTypeOrCopyLink()
+            }
         } else if controller.mode == .synthesis {
             SynthesisCardView(controller: controller)
         } else if controller.phase == .codeHint || controller.phase == .codeOff {
             CodeHint(controller: controller)
         } else if !controller.hasAnyEntries {
             VStack(spacing: PerglassesTokens.panelEmptySpacing) {
-                if controller.mode == .clipboard {
+                if controller.mode == .clipboard || controller.quickBrowseMode == .clipboard {
                     Image(systemName: "doc.on.clipboard")
                         .font(.system(size: PerglassesTokens.panelCodeHintIconSize, weight: .light))
                         .foregroundStyle(.tertiary)
@@ -181,6 +224,16 @@ struct SearchPanelView: View {
                     Text("Choose folders to also search your files by keywords or meaning.").foregroundStyle(.secondary)
                     Button("Choose Folders…") { controller.chooseFolders() }
                         .padding(.top, PerglassesTokens.panelEmptyActionTopPadding)
+                } else if controller.quickBrowseMode == .files && controller.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.system(size: PerglassesTokens.panelCodeHintIconSize, weight: .light))
+                        .foregroundStyle(.tertiary)
+                    Text("No recent files yet")
+                        .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
+                    Text("Choose folders in Settings or start typing to search files across your Mac.")
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: PerglassesTokens.panelCodeHintMessageMaxWidth)
                 } else if controller.isCode {
                     Text("No good matches in your code")
                         .font(.system(size: PerglassesTokens.fontTitle3Strong, weight: .semibold))
@@ -215,14 +268,28 @@ struct SearchPanelView: View {
 
     private var footer: some View {
         HStack(spacing: PerglassesTokens.panelFooterSpacing) {
-            Text(statusText)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: PerglassesTokens.panelEmptySpacing)
-            Text(keysText)
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+            if controller.isCommandHeld, let pathText = controller.selectedEntry?.commandPathFooterText {
+                HStack(spacing: PerglassesTokens.commandPathIconSpacing) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: PerglassesTokens.fontMicro, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                    Text(pathText)
+                        .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+            } else {
+                Text(statusText)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: PerglassesTokens.panelEmptySpacing)
+                Text(keysText)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
         }
         .font(.system(size: PerglassesTokens.fontCaption))
         .padding(.horizontal, PerglassesTokens.panelFooterHorizontalPadding)
@@ -233,86 +300,96 @@ struct SearchPanelView: View {
         if case .actions = controller.mode {
             return "↩ Run Action   ⎋ Back"
         }
+        if case .largeType = controller.mode {
+            return "⎋ Back   ⌘L Close"
+        }
         if controller.mode == .synthesis {
             return "↩ Run Once   ⌘P Promote to Reflex   ⎋ Close"
         }
         guard let entry = controller.selectedEntry else {
-            return "↩ Open   ⌘↩ Synthesize   ⇧↩ Semantic"
+            return "↩ Open   ⌘1–⌘4 Modes   ⇧↩ Semantic"
         }
         switch entry {
         case let .app(item, isRunning):
             if item.isSystemSetting {
-                return "↩ Open Settings   ⌘K Actions"
+                return "↩ Open Settings   Tab Actions"
             }
             return isRunning
-                ? "↩ Launch   ⌘↩ Reveal   ⌘Q Quit   ⌘K Actions"
-                : "↩ Launch   ⌘↩ Reveal   ⌘K Actions"
+                ? "↩ Launch   ⌘R Reveal   ⌘Q Quit   Tab Actions"
+                : "↩ Launch   ⌘R Reveal   Tab Actions"
         case .menuCommand:
             return "↩ Run Menu Command   ⎋ Close"
         case .shortcut:
             return "↩ Run Shortcut   ⎋ Close"
         case .calculation:
-            return "↩ Copy Result   ⌘C Copy"
+            return "↩ Copy Result   ⌘L Large Type   ⌘C Copy"
         case .conversion:
-            return "↩ Copy Result   ⇧↩ Copy Raw   ⌘C Copy"
+            return "↩ Copy Result   ⇧↩ Raw   ⌘L Large Type"
         case .allSnippets:
             return "↩ Browse Snippets   ⎋ Close"
         case .clipboard:
-            return "↩ Paste   ⌘2–⌘9 Quick Paste   ⌘M Merge   ⎋ Close"
+            return controller.mode == .clipboard
+                ? "↩ Paste   ⌘2–⌘9 Quick Paste   ⌘M Merge   Tab Actions"
+                : "↩ Paste   ⌘C Copy   Tab Actions   ⎋ All"
         case .snippet:
-            return controller.snippetsDrillDown ? "↩ Paste Snippet   ⎋ Back" : "↩ Paste Snippet   ⎋ Close"
+            return controller.snippetsDrillDown ? "↩ Paste Snippet   ⎋ Back" : "↩ Paste Snippet   Tab Actions"
         case .recipe:
             return "↩ Run Reflex   ⇧⌘Z Undo Last   ⎋ Close"
         case .symbol, .textTransform:
-            return "↩ Paste   ⎋ Close"
+            return "↩ Paste   ⌘L Large Type   ⎋ Close"
         case .action:
             return "↩ Run Action   ⎋ Close"
         case .windowAction:
             return "↩ Resize Window   ⎋ Close"
+        case .openWindow:
+            return "↩ Focus Window   Tab Actions   ⎋ Close"
+        case .audioOutput:
+            return "↩ Switch Audio Output   Tab Actions   ⎋ Close"
         case .command:
-            return "↩ Run Command   ⎋ Close"
+            return "↩ Run Command   Tab Actions   ⎋ Close"
         case let .webSearch(match):
-            if match.isDirectURL { return "↩ Open URL   ⎋ Close" }
-            return "↩ Open in Browser   ⌃↩ Google   ⌥↩ AI Mode"
+            if match.isDirectURL { return "↩ Open URL   ⌘L Copy Link   ⎋ Close" }
+            return "↩ Open   ⌘L Copy Link   ⌃↩ Google   ⌥↩ AI Mode"
         case .dictionary:
-            return "↩ Open in Dictionary   ⌘C Copy   ⌘K Actions"
+            return "↩ Open in Dictionary   ⌘C Copy   Tab Actions"
         case .contact:
-            return "↩ Open Contact   ⌘C Copy   ⌘K Mail / FaceTime / Copy"
+            return "↩ Open Contact   ⌘C Copy   Tab Mail / FaceTime / Copy"
         case let .calendarEvent(ev):
             return ev.meetingLink != nil
-                ? "↩ Join \(ev.meetingLink!.providerName)   ⌘C Copy Link   ⌘K Actions"
-                : "↩ Open Calendar   ⌘C Copy   ⌘K Actions"
+                ? "↩ Join \(ev.meetingLink!.providerName)   ⌘C Copy Link   Tab Actions"
+                : "↩ Open Calendar   ⌘C Copy   Tab Actions"
         case .reminder:
-            return "↩ Complete Reminder   ⌘C Copy   ⌘K Actions"
+            return "↩ Complete Reminder   ⌘C Copy   Tab Actions"
         case .createReminder:
             return "↩ Add Reminder   ⎋ Close"
         case .browserTab:
-            return "↩ Switch to Tab   ⌘C Copy URL   ⌘K Actions"
+            return "↩ Switch to Tab   ⌘C Copy URL   Tab Actions"
         case .browserBookmark:
-            return "↩ Open Bookmark   ⌘C Copy URL   ⌘K Actions"
+            return "↩ Open Bookmark   ⌘C Copy URL   Tab Actions"
         case let .path(p):
             return p.isDirectory
-                ? "→ Browse   ↩ Open   ⌘↩ Reveal   ⌘K Actions"
-                : "↩ Open   ⌘↩ Reveal   ␣ Quick Look   ⌘K Actions"
+                ? "→ Browse   Tab Complete   ⌘R Reveal   ⌘K Actions"
+                : "↩ Open   ⌘R Reveal   ␣ Quick Look   Tab Actions"
         case .scriptResult:
             return "↩ Run Human Script   ⎋ Close"
         case let .file(row):
             if row.kind == .code {
                 let line = row.segment == .lines ? " at line \(row.codeLine)" : ""
-                return "↩ \(row.openTitle)\(line)   ⌘↩ Reveal   ⌘K Actions"
+                return "↩ \(row.openTitle)\(line)   ⌘R Reveal   Tab Actions"
             }
-            return "↩ \(row.openTitle)   ⌘↩ Reveal   ␣ Quick Look   ⌘K Actions"
+            return "↩ \(row.openTitle)   ⌘R Reveal   ␣ Quick Look   Tab Actions"
         }
     }
 
     private var statusText: String {
         if let note = controller.note { return note }
-        if controller.isCommandHeld, let url = controller.selectedEntry?.fileURL {
-            return tildePath(url.path)
+        if controller.isCommandHeld, let pathText = controller.selectedEntry?.commandPathFooterText {
+            return pathText
         }
         if case .actions = controller.mode { return "Action Palette" }
+        if case .largeType = controller.mode { return "Large Type" }
         if controller.mode == .synthesis { return "Ephemeral System-2 · Zero chat history" }
-        if controller.mode == .clipboard {
+        if controller.mode == .clipboard || controller.quickBrowseMode == .clipboard {
             if controller.snippetsDrillDown {
                 let count = controller.instantEntries.count
                 return count == 1 ? "All Snippets · 1 snippet" : "All Snippets · \(count) snippets"
@@ -322,6 +399,10 @@ struct SearchPanelView: View {
                 return false
             }.count
             return clipCount == 1 ? "1 clipboard item · Snippets pinned" : "\(clipCount) clipboard items · Snippets pinned"
+        }
+        if let browse = controller.quickBrowseMode {
+            let total = controller.allEntries.count
+            return "\(browse.title) · \(total) \(total == 1 ? "item" : "items")"
         }
         switch controller.phase {
         case .instant:
@@ -406,7 +487,7 @@ private struct UnifiedResultList: View {
             }
             .id(row.id)
             .overlay(FileDragArea(
-                url: row.url,
+                urls: [row.url],
                 openTitle: row.openTitle,
                 canAct: { controller.hasCurrentResults },
                 onClick: { controller.select(row) },
@@ -416,19 +497,35 @@ private struct UnifiedResultList: View {
                 }
             ))
         } else {
-            InstantEntryRow(
+            let dragURLs = entry.dragFileURLs
+            let baseRow = InstantEntryRow(
                 entry: entry,
                 selected: entry.id == controller.selection,
                 shortcutBadge: controller.shortcutBadge(for: entry)
             )
-                .id(entry.id)
-                .onTapGesture(count: 2) {
-                    controller.selectEntry(entry)
-                    controller.openSelected()
-                }
-                .onTapGesture(count: 1) {
-                    controller.selectEntry(entry)
-                }
+            .id(entry.id)
+            if !dragURLs.isEmpty {
+                baseRow
+                    .overlay(FileDragArea(
+                        urls: dragURLs,
+                        openTitle: "Open",
+                        canAct: { controller.hasCurrentResults },
+                        onClick: { controller.selectEntry(entry) },
+                        onOpen: {
+                            controller.selectEntry(entry)
+                            controller.openSelected()
+                        }
+                    ))
+            } else {
+                baseRow
+                    .onTapGesture(count: 2) {
+                        controller.selectEntry(entry)
+                        controller.openSelected()
+                    }
+                    .onTapGesture(count: 1) {
+                        controller.selectEntry(entry)
+                    }
+            }
         }
     }
 }
@@ -472,6 +569,22 @@ private struct InstantEntryRow: View {
                 }
             }
             Spacer(minLength: 0)
+            if let activeBadge = entry.activeStatusBadge {
+                Text(activeBadge)
+                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                    .foregroundStyle(selected
+                        ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor))
+                        : AnyShapeStyle(Color.green))
+                    .padding(.horizontal, PerglassesTokens.activeStatusBadgePaddingH)
+                    .padding(.vertical, PerglassesTokens.activeStatusBadgePaddingV)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.activeStatusBadgeCornerRadius, style: .continuous)
+                            .fill(selected
+                                  ? Color.white.opacity(PerglassesTokens.clipboardShortcutBadgeSelectedOpacity)
+                                  : Color.green.opacity(PerglassesTokens.activeStatusBadgeFillOpacity))
+                    )
+                    .fixedSize()
+            }
             if let quickKeyPill = entry.quickKeyPillText {
                 Text(quickKeyPill)
                     .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
@@ -589,6 +702,15 @@ private struct InstantEntryRow: View {
             }
         case let .menuCommand(cmd):
             if let appIcon = BundleIconCache.icon(for: cmd.appBundleID) {
+                Image(nsImage: appIcon)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
+            } else {
+                symbolBox(entry.symbolName)
+            }
+        case let .openWindow(win):
+            if let appIcon = BundleIconCache.icon(for: win.appBundleID) {
                 Image(nsImage: appIcon)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -1680,23 +1802,142 @@ private struct EntryPreviewPane: View {
                     .buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .openWindow(win):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if let appIcon = BundleIconCache.icon(for: win.appBundleID) {
+                        Image(nsImage: appIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                    } else {
+                        Image(systemName: "macwindow")
+                            .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                            .background(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                                    .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                            )
+                    }
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(win.title)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                            .lineLimit(2)
+                        Text(win.appName)
+                            .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                VStack(alignment: .leading, spacing: PerglassesTokens.launcherMetaSpacing) {
+                    Text(win.displayLabel.map { "Visible on \($0)" } ?? "Live visible macOS window")
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                    if let bid = win.appBundleID {
+                        Text(bid)
+                            .font(.system(size: PerglassesTokens.fontCaption, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button("Focus Window (↩)") { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Button("Actions (Tab)") { controller.toggleActionPalette() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case let .audioOutput(dev):
+            VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    Image(systemName: dev.symbolName)
+                        .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                        .foregroundStyle(dev.isDefault ? Color.green : Color.accentColor)
+                        .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                        .background(
+                            RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                                .fill((dev.isDefault ? Color.green : Color.accentColor)
+                                    .opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                        )
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        Text(dev.name)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                            .lineLimit(2)
+                        Text(dev.subtitle)
+                            .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
+                            .foregroundStyle(dev.isDefault ? Color.green : Color.secondary)
+                    }
+                }
+                Text(dev.isDefault
+                     ? "This CoreAudio output device is currently active for system audio."
+                     : "Press Return to switch macOS default system audio output immediately via CoreAudio.")
+                    .font(.system(size: PerglassesTokens.fontBody))
+                    .foregroundStyle(.secondary)
+                    .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button(dev.isDefault ? "Active Output ✓" : "Switch Output (↩)") { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Button("Copy Name (⌘C)") { controller.copySelected() }
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .command(cmd):
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
-                Image(systemName: cmd.symbol)
-                    .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    Image(systemName: cmd.kind.symbol)
+                        .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                        .foregroundStyle(cmd.isActive ? Color.green : (cmd.kind.requiresDoubleConfirm ? Color.orange : Color.accentColor))
+                    Spacer(minLength: 0)
+                    if cmd.isActive {
+                        Text("✓ Active")
+                            .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                            .foregroundStyle(Color.green)
+                            .padding(.horizontal, PerglassesTokens.launcherBadgeHorizontalPadding)
+                            .padding(.vertical, PerglassesTokens.launcherBadgeVerticalPadding)
+                            .background(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.launcherBadgeCornerRadius, style: .continuous)
+                                    .fill(Color.green.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                            )
+                    } else if cmd.kind.requiresDoubleConfirm {
+                        Text("Double-Confirm Guard")
+                            .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                            .foregroundStyle(Color.orange)
+                            .padding(.horizontal, PerglassesTokens.launcherBadgeHorizontalPadding)
+                            .padding(.vertical, PerglassesTokens.launcherBadgeVerticalPadding)
+                            .background(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.launcherBadgeCornerRadius, style: .continuous)
+                                    .fill(Color.orange.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                            )
+                    }
+                }
                 Text(cmd.title)
                     .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
                 Text(cmd.subtitle)
                     .font(.system(size: PerglassesTokens.fontBody))
                     .foregroundStyle(.secondary)
-                if controller.pendingConfirmCommand == cmd {
-                    Text("Press Return again to confirm.")
+                if controller.pendingConfirmCommand == cmd.kind {
+                    Text("Press Return again to confirm \(cmd.title).")
                         .font(.system(size: PerglassesTokens.fontSubhead, weight: .semibold))
                         .foregroundStyle(.orange)
                 }
                 Spacer(minLength: 0)
-                Button(controller.pendingConfirmCommand == cmd ? "Confirm \(cmd.title)" : "Run \(cmd.title)") {
+                Button(controller.pendingConfirmCommand == cmd.kind ? "Confirm \(cmd.title)" : "Run \(cmd.title)") {
                     controller.openSelected()
                 }
                 .controlSize(.small)
@@ -1781,7 +2022,16 @@ private struct ActionPaletteView: View {
                         HStack(alignment: .center, spacing: PerglassesTokens.panelRowSpacing) {
                             Image(systemName: action.symbol)
                                 .font(.system(size: PerglassesTokens.launcherActionIconSize, weight: .medium))
+                                .foregroundStyle(selected
+                                    ? Color(nsColor: .alternateSelectedControlTextColor)
+                                    : Color.accentColor)
                                 .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
+                                .background(
+                                    RoundedRectangle(cornerRadius: PerglassesTokens.panelRowIconCornerRadius, style: .continuous)
+                                        .fill(selected
+                                              ? Color.white.opacity(PerglassesTokens.launcherBadgeFillOpacity)
+                                              : Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                                )
                             VStack(alignment: .leading, spacing: PerglassesTokens.panelRowTitleSpacing) {
                                 Text(controller.pendingConfirmAction == action.kind
                                      ? "Press Return again to confirm \(action.title)"
@@ -2153,16 +2403,32 @@ final class FocusReportingField: NSTextField {
 }
 
 struct FileDragArea: NSViewRepresentable {
-    let url: URL
+    let urls: [URL]
     var openTitle = "Open"
     var canAct: () -> Bool = { true }
     let onClick: () -> Void
     let onOpen: () -> Void
 
+    init(url: URL, openTitle: String = "Open", canAct: @escaping () -> Bool = { true }, onClick: @escaping () -> Void, onOpen: @escaping () -> Void) {
+        self.urls = [url]
+        self.openTitle = openTitle
+        self.canAct = canAct
+        self.onClick = onClick
+        self.onOpen = onOpen
+    }
+
+    init(urls: [URL], openTitle: String = "Open", canAct: @escaping () -> Bool = { true }, onClick: @escaping () -> Void, onOpen: @escaping () -> Void) {
+        self.urls = urls
+        self.openTitle = openTitle
+        self.canAct = canAct
+        self.onClick = onClick
+        self.onOpen = onOpen
+    }
+
     func makeNSView(context: Context) -> FileDragView { FileDragView() }
 
     func updateNSView(_ view: FileDragView, context: Context) {
-        view.url = url
+        view.urls = urls
         view.openTitle = openTitle
         view.canAct = canAct
         view.onClick = onClick
@@ -2171,7 +2437,7 @@ struct FileDragArea: NSViewRepresentable {
 }
 
 final class FileDragView: NSView, NSDraggingSource {
-    var url: URL?
+    var urls: [URL] = []
     var openTitle = "Open"
     var canAct: () -> Bool = { true }
     var onClick: () -> Void = {}
@@ -2197,18 +2463,21 @@ final class FileDragView: NSView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard canAct(), let down = mouseDownEvent, let url else { return }
+        guard canAct(), let down = mouseDownEvent, !urls.isEmpty else { return }
         let dx = event.locationInWindow.x - down.locationInWindow.x
         let dy = event.locationInWindow.y - down.locationInWindow.y
         guard dx * dx + dy * dy > PerglassesTokens.dragThresholdSquared else { return }
         mouseDownEvent = nil
-        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
         let point = convert(down.locationInWindow, from: nil)
         let side = PerglassesTokens.dragImageSide
-        let image = Thumbnails.shared.cached(url, side: ThumbnailView.side) ?? NSWorkspace.shared.icon(forFile: url.path)
-        item.setDraggingFrame(NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
-                              contents: image)
-        beginDraggingSession(with: [item], event: down, source: self)
+        let dragItems: [NSDraggingItem] = urls.map { url in
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+            let image = Thumbnails.shared.cached(url, side: ThumbnailView.side) ?? NSWorkspace.shared.icon(forFile: url.path)
+            item.setDraggingFrame(NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
+                                  contents: image)
+            return item
+        }
+        beginDraggingSession(with: dragItems, event: down, source: self)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -2216,22 +2485,22 @@ final class FileDragView: NSView, NSDraggingSource {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard canAct(), let url else { return nil }
+        guard canAct(), let url = urls.first else { return nil }
         onClick()
         let menu = NSMenu()
         menu.addItem(ActionMenuItem(openTitle) { [canAct, onOpen] in
             guard canAct() else { return }
             onOpen()
         })
-        menu.addItem(ActionMenuItem("Show in Finder") { [canAct] in
+        menu.addItem(ActionMenuItem("Show in Finder") { [canAct, urls] in
             guard canAct() else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            NSWorkspace.shared.activateFileViewerSelecting(urls)
         })
         menu.addItem(.separator())
-        menu.addItem(ActionMenuItem("Copy") { [canAct] in
+        menu.addItem(ActionMenuItem("Copy") { [canAct, urls] in
             guard canAct() else { return }
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.writeObjects([url as NSURL])
+            NSPasteboard.general.writeObjects(urls.map { $0 as NSURL })
         })
         menu.addItem(ActionMenuItem("Copy Path") { [canAct] in
             guard canAct() else { return }
@@ -2244,6 +2513,37 @@ final class FileDragView: NSView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession,
                          sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? [.copy, .generic] : []
+    }
+}
+
+private struct LargeTypeCardView: View {
+    let title: String
+    let bodyText: String
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PerglassesTokens.largeTypeSpacing) {
+            HStack {
+                Text(title)
+                    .font(.system(size: PerglassesTokens.fontSubhead, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Button("Close (⎋)", action: onClose)
+                    .controlSize(.small)
+            }
+            Spacer(minLength: 0)
+            Text(bodyText)
+                .font(.system(size: PerglassesTokens.largeTypeBodySize, weight: .bold))
+                .minimumScaleFactor(PerglassesTokens.largeTypeMinScale)
+                .lineLimit(4)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .multilineTextAlignment(.center)
+            Spacer(minLength: 0)
+        }
+        .padding(PerglassesTokens.largeTypePadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

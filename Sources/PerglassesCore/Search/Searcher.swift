@@ -297,6 +297,50 @@ public final class Searcher {
         return hits
     }
 
+    /// Returns the most recently modified indexed files for empty-bar `⌘2` Recent Files browse mode (`<3ms`).
+    public func recentFiles(limit: Int = 30) throws -> [SearchHit] {
+        guard limit > 0 else { return [] }
+        var hits: [SearchHit] = []
+        try store.db.query("""
+            SELECT id, path, kind, mtime, size, info FROM files
+            ORDER BY mtime DESC, id DESC LIMIT ?
+            """, [.int(Int64(max(limit * 4, 120)))]) { row in
+            guard hits.count < limit else { return }
+            let fileID = row.int(0)
+            guard let path = Self.visiblePath(row.text(1)) else { return }
+            let kind = FileKind(rawValue: row.text(2) ?? "") ?? .doc
+            let modified = row.double(3)
+            let size = row.int(4)
+            var info: [String: String] = [:]
+            if let json = row.text(5)?.data(using: .utf8) {
+                info = (try? JSONSerialization.jsonObject(with: json) as? [String: String]) ?? [:]
+            }
+            var segmentID: Int64 = 0
+            try? store.db.query("SELECT id FROM segments WHERE file = ? AND kind = 'name' LIMIT 1", [.int(fileID)]) {
+                segmentID = $0.int(0)
+            }
+            let score = max(1.1, 2.0 - 0.005 * Double(hits.count))
+            hits.append(SearchHit(
+                path: path,
+                kind: kind,
+                score: score,
+                z: nil,
+                cosine: nil,
+                keywordRank: nil,
+                segment: .name,
+                segmentID: segmentID,
+                loc: nil,
+                locEnd: nil,
+                excerpt: nil,
+                modified: modified,
+                size: size,
+                info: info,
+                focus: nil
+            ))
+        }
+        return hits
+    }
+
     /// Filter-only local search (e.g. `kind:pdf modified:today`, `in:downloads ext:pdf`, `size:>10mb`) ranked by recency.
     private func searchFilterOnly(parsed: ParsedSearchQuery, scopeKinds: Set<FileKind>?, limit: Int) throws -> [SearchHit] {
         guard limit > 0 else { return [] }

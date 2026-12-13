@@ -576,6 +576,21 @@ nonisolated enum PerglassesTokens {
     static let quickKeyEditorIdealHeight: CGFloat = 240
     static let shortcutsBadgeGradientTopOpacity: Double = 0.92
     static let shortcutsBadgeGradientBottomOpacity: Double = 1.0
+    static let quickBrowseChipSpacing: CGFloat = 5
+    static let quickBrowseChipPaddingH: CGFloat = 9
+    static let quickBrowseChipPaddingV: CGFloat = 4
+    static let quickBrowseChipCornerRadius: CGFloat = 7
+    static let quickBrowseChipFillOpacity: Double = 0.14
+    static let quickBrowseChipStrokeOpacity: Double = 0.24
+    static let activeStatusBadgePaddingH: CGFloat = 6
+    static let activeStatusBadgePaddingV: CGFloat = 2
+    static let activeStatusBadgeCornerRadius: CGFloat = 5
+    static let activeStatusBadgeFillOpacity: Double = 0.14
+    static let largeTypePadding: CGFloat = 24
+    static let largeTypeSpacing: CGFloat = 12
+    static let largeTypeBodySize: CGFloat = 34
+    static let largeTypeMinScale: CGFloat = 0.45
+    static let commandPathIconSpacing: CGFloat = 5
 
     // MARK: Window Manager & Launcher Editors
     static let windowSnapOverlayCornerRadius: CGFloat = 14

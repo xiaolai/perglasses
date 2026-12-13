@@ -3,71 +3,6 @@ import PerglassesCore
 import PerglassesLauncher
 import Foundation
 
-/// Fixed native Swift system commands for human launcher use only (NEVER callable by MCP).
-enum SystemCommandKind: String, CaseIterable, Identifiable, Sendable {
-    case lockScreen
-    case sleep
-    case toggleDarkMode
-    case emptyTrash
-    case trashDownloads
-    case openInTerminal
-    case characterViewer
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .lockScreen: "Lock Screen"
-        case .sleep: "Sleep Mac"
-        case .toggleDarkMode: "Toggle Dark Mode"
-        case .emptyTrash: "Empty Trash"
-        case .trashDownloads: "Move Downloads to Trash"
-        case .openInTerminal: "Open in Terminal"
-        case .characterViewer: "Emoji & Symbols Viewer"
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .lockScreen: "Lock this Mac immediately"
-        case .sleep: "Put this Mac to sleep"
-        case .toggleDarkMode: "Switch between Light and Dark appearance"
-        case .emptyTrash: "Permanently delete items in Trash (requires confirmation)"
-        case .trashDownloads: "Move files in ~/Downloads to Trash"
-        case .openInTerminal: "Open a new Terminal window"
-        case .characterViewer: "Open macOS Character Viewer"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .lockScreen: "lock.fill"
-        case .sleep: "moon.zzz.fill"
-        case .toggleDarkMode: "circle.lefthalf.filled"
-        case .emptyTrash: "trash.fill"
-        case .trashDownloads: "arrow.down.circle"
-        case .openInTerminal: "terminal.fill"
-        case .characterViewer: "face.smiling"
-        }
-    }
-
-    var keywords: [String] {
-        switch self {
-        case .lockScreen: ["lock", "screen", "suoping"]
-        case .sleep: ["sleep", "suspend"]
-        case .toggleDarkMode: ["dark", "light", "appearance", "theme", "mode"]
-        case .emptyTrash: ["empty", "trash", "bin", "delete"]
-        case .trashDownloads: ["downloads", "clean", "trash"]
-        case .openInTerminal: ["terminal", "shell", "cli"]
-        case .characterViewer: ["emoji", "character", "symbols", "viewer"]
-        }
-    }
-
-    var requiresDoubleConfirm: Bool {
-        self == .emptyTrash || self == .trashDownloads
-    }
-}
-
 struct WebSearchMatch: Equatable, Sendable {
     let template: WebSearchTemplate
     let argument: String
@@ -95,13 +30,16 @@ struct ScriptExecutionEntry: Equatable, Sendable {
     let argument: String
 }
 
-/// An action inside the `⌘K` Action Palette for a selected file, folder, or app.
+/// An action inside the `⌘K` / `Tab` Action Palette for a selected entry.
 struct PanelAction: Identifiable, Equatable, Sendable {
     enum Kind: String, Sendable {
         case open
         case reveal
         case copyPath
         case copyFile
+        case copyValue
+        case copyLink
+        case largeType
         case openInTerminal
         case quickLook
         case moveToTrash
@@ -148,7 +86,9 @@ enum PanelEntry: Identifiable, Equatable {
     case symbol(SymbolItem)
     case action(LauncherAction, argument: String)
     case windowAction(WindowAction)
-    case command(SystemCommandKind)
+    case openWindow(OpenWindowItem)
+    case audioOutput(AudioOutputDevice)
+    case command(SystemCommandInvocation)
     case webSearch(WebSearchMatch)
     case dictionary(DictionaryEntry)
     case contact(ContactRecord)
@@ -176,7 +116,9 @@ enum PanelEntry: Identifiable, Equatable {
         case let .symbol(item): return "sym:\(item.id)"
         case let .action(item, arg): return "act:\(item.id):\(arg)"
         case let .windowAction(act): return "win:\(act.rawValue)"
-        case let .command(cmd): return "cmd:\(cmd.rawValue)"
+        case let .openWindow(win): return win.id
+        case let .audioOutput(dev): return "audio:\(dev.uid)"
+        case let .command(cmd): return cmd.id
         case let .webSearch(match): return "web:\(match.template.id):\(match.argument)"
         case let .dictionary(entry): return "dict:\(entry.word)"
         case let .contact(person): return "contact:\(person.id)"
@@ -206,6 +148,8 @@ enum PanelEntry: Identifiable, Equatable {
         case .symbol: "Symbols & IPA"
         case .action: "Actions"
         case .windowAction: "Window Management"
+        case .openWindow: "Open Windows"
+        case .audioOutput: "Audio Output"
         case .command: "Commands"
         case .webSearch: "Web Search"
         case .dictionary: "Dictionary"
@@ -235,6 +179,8 @@ enum PanelEntry: Identifiable, Equatable {
         case let .symbol(item): "\(item.glyph)  \(item.name)"
         case let .action(item, arg): arg.isEmpty ? item.title : "\(item.title): \(arg)"
         case let .windowAction(act): act.title
+        case let .openWindow(win): win.title
+        case let .audioOutput(dev): dev.name
         case let .command(cmd): cmd.title
         case let .webSearch(match):
             match.isDirectURL
@@ -301,6 +247,8 @@ enum PanelEntry: Identifiable, Equatable {
             if let hk = item.hotkey, let combo = KeyCombo(hk) { parts.append(combo.display) }
             return parts.joined(separator: " · ")
         case let .windowAction(act): return "Window · \(act.title)"
+        case let .openWindow(win): return win.subtitle
+        case let .audioOutput(dev): return dev.subtitle
         case let .command(cmd): return cmd.subtitle
         case let .webSearch(match):
             let host = match.url.host ?? match.url.absoluteString
@@ -351,7 +299,9 @@ enum PanelEntry: Identifiable, Equatable {
         case .symbol: "character.book.closed"
         case let .action(item, _): item.action.symbol
         case let .windowAction(act): act.symbol
-        case let .command(cmd): cmd.symbol
+        case .openWindow: "macwindow"
+        case let .audioOutput(dev): dev.symbolName
+        case let .command(cmd): cmd.kind.symbol
         case let .webSearch(match):
             match.isDirectURL ? "safari" : (match.template.isGoogleAIMode ? "sparkles" : "globe")
         case .dictionary: "book.closed.fill"
@@ -382,6 +332,18 @@ enum PanelEntry: Identifiable, Equatable {
         }
     }
 
+    /// Active status checkmark badge for CoreAudio active default output or active Keep Mac Awake assertion.
+    var activeStatusBadge: String? {
+        switch self {
+        case let .audioOutput(dev):
+            return dev.isDefault ? "✓ Active" : nil
+        case let .command(cmd):
+            return cmd.isActive ? "✓ Active" : nil
+        default:
+            return nil
+        }
+    }
+
     /// Right-aligned native shortcut pill (e.g. `"⇧⌘E"` on active-app menu commands).
     var menuShortcutBadge: String? {
         if case let .menuCommand(cmd) = self { return cmd.shortcutDisplay }
@@ -390,11 +352,136 @@ enum PanelEntry: Identifiable, Equatable {
 
     var fileURL: URL? {
         switch self {
-        case let .app(item, _): item.isSystemSetting ? nil : item.url
-        case let .path(entry): entry.url
-        case let .file(row): row.url
-        case let .clipboard(item): item.filePaths.first.map { URL(fileURLWithPath: $0) }
-        default: nil
+        case let .app(item, _): return item.isSystemSetting ? nil : item.url
+        case let .path(entry): return entry.url
+        case let .file(row): return row.url
+        case let .clipboard(item):
+            if let first = item.filePaths.first {
+                return URL(fileURLWithPath: first)
+            }
+            if item.kind == .image, let blob = item.blobPath {
+                return URL(fileURLWithPath: blob)
+            }
+            return nil
+        default: return nil
+        }
+    }
+
+    /// All file URLs eligible for native Finder/Mail/Chat drag-out (`G11`).
+    var dragFileURLs: [URL] {
+        switch self {
+        case let .file(row):
+            return [row.url]
+        case let .path(entry):
+            return [entry.url]
+        case let .app(item, _):
+            return item.isSystemSetting ? [] : [item.url]
+        case let .clipboard(item):
+            switch item.kind {
+            case .fileURL:
+                return item.filePaths.map { URL(fileURLWithPath: $0) }
+            case .image:
+                if let blob = item.blobPath, FileManager.default.fileExists(atPath: blob) {
+                    return [URL(fileURLWithPath: blob)]
+                }
+                return []
+            case .text:
+                return []
+            }
+        default:
+            return []
+        }
+    }
+
+    /// Human-readable tilde path (+ size & modified date when available) shown in the footer while holding `⌘`.
+    var commandPathFooterText: String? {
+        switch self {
+        case let .file(row):
+            let modTS = row.modified.timeIntervalSince1970
+            return CommandPathFooterFormatter.format(
+                path: row.url.path,
+                fileSizeBytes: row.size > 0 ? row.size : nil,
+                modifiedTimestamp: modTS > 0 ? modTS : nil,
+                isDirectory: false
+            )
+        case let .path(entry):
+            let vals = try? entry.url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            return CommandPathFooterFormatter.format(
+                path: entry.url.path,
+                fileSizeBytes: entry.isDirectory ? nil : vals?.fileSize.map(Int64.init),
+                modifiedTimestamp: vals?.contentModificationDate?.timeIntervalSince1970,
+                isDirectory: entry.isDirectory
+            )
+        case let .app(item, _) where !item.isSystemSetting:
+            return CommandPathFooterFormatter.format(path: item.url.path, isDirectory: true)
+        case let .clipboard(item):
+            if let first = item.filePaths.first {
+                return CommandPathFooterFormatter.format(path: first, isDirectory: false)
+            }
+            if item.kind == .image, let blob = item.blobPath {
+                return CommandPathFooterFormatter.format(
+                    path: blob,
+                    fileSizeBytes: Int64(item.byteSize),
+                    modifiedTimestamp: item.createdAt,
+                    isDirectory: false
+                )
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    /// URL eligible for `⌘L` Copy Link.
+    var copyLinkURL: URL? {
+        switch self {
+        case let .webSearch(match):
+            return match.url
+        case let .clipboard(item):
+            if item.kind == .text, let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let url = WebSearchTemplate.directURL(from: text) {
+                return url
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    /// Text payload displayed in `⌘L` Large Type overlay when no link applies.
+    var largeTypePayload: (title: String, body: String)? {
+        switch self {
+        case let .calculation(res):
+            return (res.expression, res.formattedValue)
+        case let .conversion(res):
+            return (res.inputExpression, res.formattedValue)
+        case let .dictionary(dict):
+            return (dict.headword, dict.summary)
+        case let .clipboard(item):
+            if let text = item.text, !text.isEmpty {
+                return (item.sourceApp ?? "Clipboard", text)
+            }
+            return (item.previewTitle, item.filePaths.joined(separator: "\n"))
+        case let .snippet(item):
+            return (item.name, item.content)
+        case let .symbol(item):
+            return (item.name, item.glyph)
+        case let .textTransform(res):
+            return (res.title, res.output)
+        case let .file(row):
+            return (row.title, tildePath(row.url.path))
+        case let .path(entry):
+            return (entry.name, tildePath(entry.url.path))
+        case let .app(item, _):
+            return (item.name, item.isSystemSetting ? item.url.absoluteString : tildePath(item.url.path))
+        case let .openWindow(win):
+            return (win.appName, win.title)
+        case let .audioOutput(dev):
+            return (dev.subtitle, dev.name)
+        case let .command(cmd):
+            return (cmd.title, cmd.subtitle)
+        default:
+            return nil
         }
     }
 
@@ -403,7 +490,7 @@ enum PanelEntry: Identifiable, Equatable {
         return nil
     }
 
-    /// Context actions shown when pressing `⌘K`.
+    /// Context actions shown when pressing `⌘K` or `Tab`.
     var paletteActions: [PanelAction] {
         switch self {
         case let .app(item, isRunning):
@@ -413,7 +500,7 @@ enum PanelEntry: Identifiable, Equatable {
             ]
             if !item.isSystemSetting {
                 actions.append(PanelAction(kind: .reveal, title: "Show in Finder", subtitle: tildePath(item.url.path),
-                                           symbol: "folder", shortcutHint: "⌘↩", requiresConfirm: false))
+                                           symbol: "folder", shortcutHint: "⌘R", requiresConfirm: false))
                 actions.append(PanelAction(kind: .copyPath, title: "Copy Path", subtitle: item.url.path,
                                            symbol: "doc.on.doc", shortcutHint: "⌘C", requiresConfirm: false))
             }
@@ -427,7 +514,7 @@ enum PanelEntry: Identifiable, Equatable {
                 PanelAction(kind: .open, title: row.openTitle, subtitle: row.name,
                             symbol: "arrow.up.forward.square", shortcutHint: "↩", requiresConfirm: false),
                 PanelAction(kind: .reveal, title: "Show in Finder", subtitle: row.folder,
-                            symbol: "folder", shortcutHint: "⌘↩", requiresConfirm: false),
+                            symbol: "folder", shortcutHint: "⌘R", requiresConfirm: false),
                 PanelAction(kind: .copyFile, title: "Copy File", subtitle: "Copy file reference to clipboard",
                             symbol: "doc.on.clipboard", shortcutHint: "⌘C", requiresConfirm: false),
                 PanelAction(kind: .copyPath, title: "Copy Path", subtitle: row.url.path,
@@ -436,6 +523,8 @@ enum PanelEntry: Identifiable, Equatable {
                             symbol: "terminal", shortcutHint: nil, requiresConfirm: false),
                 PanelAction(kind: .quickLook, title: "Quick Look", subtitle: "Preview without opening",
                             symbol: "eye", shortcutHint: "␣", requiresConfirm: false),
+                PanelAction(kind: .largeType, title: "Show Large Type", subtitle: row.title,
+                            symbol: "textformat.size.larger", shortcutHint: "⌘L", requiresConfirm: false),
                 PanelAction(kind: .moveToTrash, title: "Move to Trash", subtitle: "Requires confirmation",
                             symbol: "trash", shortcutHint: nil, requiresConfirm: true),
             ]
@@ -444,7 +533,7 @@ enum PanelEntry: Identifiable, Equatable {
                 PanelAction(kind: .open, title: "Open \(entry.name)", subtitle: tildePath(entry.url.path),
                             symbol: "arrow.up.forward.square", shortcutHint: "↩", requiresConfirm: false),
                 PanelAction(kind: .reveal, title: "Show in Finder", subtitle: tildePath(entry.url.deletingLastPathComponent().path),
-                            symbol: "folder", shortcutHint: "⌘↩", requiresConfirm: false),
+                            symbol: "folder", shortcutHint: "⌘R", requiresConfirm: false),
                 PanelAction(kind: .copyPath, title: "Copy Path", subtitle: entry.url.path,
                             symbol: "link", shortcutHint: "⌘C", requiresConfirm: false),
                 PanelAction(kind: .openInTerminal, title: "Open in Terminal", subtitle: tildePath(entry.url.path),
@@ -461,6 +550,81 @@ enum PanelEntry: Identifiable, Equatable {
                 PanelAction(kind: .copyDefinition, title: "Copy Definition",
                             subtitle: entry.summary,
                             symbol: "doc.on.doc", shortcutHint: "⌘C", requiresConfirm: false),
+                PanelAction(kind: .largeType, title: "Show Large Type",
+                            subtitle: entry.headword,
+                            symbol: "textformat.size.larger", shortcutHint: "⌘L", requiresConfirm: false),
+            ]
+        case let .audioOutput(dev):
+            return [
+                PanelAction(kind: .open, title: dev.isDefault ? "Keep \(dev.name) Active" : "Switch Output to \(dev.name)",
+                            subtitle: dev.subtitle, symbol: dev.symbolName, shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .copyValue, title: "Copy Device Name", subtitle: dev.name,
+                            symbol: "doc.on.doc", shortcutHint: "⌘C", requiresConfirm: false),
+            ]
+        case let .openWindow(win):
+            return [
+                PanelAction(kind: .open, title: "Focus Window", subtitle: "\(win.appName) — \(win.title)",
+                            symbol: "macwindow", shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .copyValue, title: "Copy Window Title", subtitle: win.title,
+                            symbol: "doc.on.doc", shortcutHint: "⌘C", requiresConfirm: false),
+                PanelAction(kind: .largeType, title: "Show Large Type", subtitle: win.title,
+                            symbol: "textformat.size.larger", shortcutHint: "⌘L", requiresConfirm: false),
+            ]
+        case let .command(cmd):
+            return [
+                PanelAction(kind: .open, title: "Run \(cmd.title)", subtitle: cmd.subtitle,
+                            symbol: cmd.kind.symbol, shortcutHint: "↩", requiresConfirm: cmd.kind.requiresDoubleConfirm),
+                PanelAction(kind: .copyValue, title: "Copy Command Name", subtitle: cmd.title,
+                            symbol: "doc.on.doc", shortcutHint: "⌘C", requiresConfirm: false),
+            ]
+        case let .webSearch(match):
+            return [
+                PanelAction(kind: .open, title: "Open in Browser", subtitle: match.url.absoluteString,
+                            symbol: "safari", shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .copyLink, title: "Copy Link", subtitle: match.url.absoluteString,
+                            symbol: "link", shortcutHint: "⌘L", requiresConfirm: false),
+            ]
+        case let .calculation(res):
+            return [
+                PanelAction(kind: .copyValue, title: "Copy \(res.formattedValue)", subtitle: res.expression,
+                            symbol: "doc.on.doc", shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .largeType, title: "Show Large Type", subtitle: res.formattedValue,
+                            symbol: "textformat.size.larger", shortcutHint: "⌘L", requiresConfirm: false),
+            ]
+        case let .conversion(res):
+            return [
+                PanelAction(kind: .copyValue, title: "Copy \(res.formattedValue)", subtitle: res.inputExpression,
+                            symbol: "doc.on.doc", shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .largeType, title: "Show Large Type", subtitle: res.formattedValue,
+                            symbol: "textformat.size.larger", shortcutHint: "⌘L", requiresConfirm: false),
+            ]
+        case let .clipboard(item):
+            var actions = [
+                PanelAction(kind: .open, title: "Paste Item", subtitle: item.previewTitle,
+                            symbol: "doc.on.clipboard", shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .copyValue, title: "Copy to Clipboard", subtitle: item.sourceApp ?? "Clipboard",
+                            symbol: "doc.on.doc", shortcutHint: "⌘C", requiresConfirm: false),
+            ]
+            if fileURL != nil {
+                actions.append(PanelAction(kind: .reveal, title: "Show in Finder", subtitle: tildePath(fileURL!.path),
+                                           symbol: "folder", shortcutHint: "⌘R", requiresConfirm: false))
+            }
+            if copyLinkURL != nil {
+                actions.append(PanelAction(kind: .copyLink, title: "Copy Link", subtitle: copyLinkURL!.absoluteString,
+                                           symbol: "link", shortcutHint: "⌘L", requiresConfirm: false))
+            } else {
+                actions.append(PanelAction(kind: .largeType, title: "Show Large Type", subtitle: item.previewTitle,
+                                           symbol: "textformat.size.larger", shortcutHint: "⌘L", requiresConfirm: false))
+            }
+            return actions
+        case let .snippet(item):
+            return [
+                PanelAction(kind: .open, title: "Paste Snippet", subtitle: item.name,
+                            symbol: "text.badge.plus", shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .copyValue, title: "Copy Content", subtitle: item.content,
+                            symbol: "doc.on.doc", shortcutHint: "⌘C", requiresConfirm: false),
+                PanelAction(kind: .largeType, title: "Show Large Type", subtitle: item.name,
+                            symbol: "textformat.size.larger", shortcutHint: "⌘L", requiresConfirm: false),
             ]
         case let .contact(person):
             var actions: [PanelAction] = []

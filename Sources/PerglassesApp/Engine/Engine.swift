@@ -935,6 +935,84 @@ nonisolated final class Engine: @unchecked Sendable {
         )
     }
 
+    /// Most recently modified files for empty-bar `⌘2` Recent Files browse mode (local index first, then fast
+    /// `~/Downloads`/`~/Desktop`/`~/Documents` shallow scan when local index has few or zero files).
+    func recentFiles(limit: Int = 30) async -> [SearchHit] {
+        let localHits: [SearchHit] = await withCheckedContinuation { continuation in
+            searchQueue.async { [self] in
+                let (chosen, excluded, types): ([URL], [URL], Set<String>) = lock.withLock {
+                    (self.roots, self.excluded, Set(self.excludedTypes))
+                }
+                let scope = FolderSelection.searchScope(folders: chosen.map(\.path), skipped: excluded.map(\.path))
+                var results = ((try? searcher?.recentFiles(limit: limit)) ?? []).filter { hit in
+                    !types.contains((hit.path as NSString).pathExtension.lowercased())
+                        && scope.includesExistingFile(hit.path)
+                }
+                if results.count < min(limit, 8) {
+                    var seen = Set(results.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path })
+                    let home = FileManager.default.homeDirectoryForCurrentUser
+                    let fallbackDirs = [
+                        home.appendingPathComponent("Downloads"),
+                        home.appendingPathComponent("Desktop"),
+                        home.appendingPathComponent("Documents"),
+                    ]
+                    var diskCandidates: [(url: URL, mtime: Double, size: Int64)] = []
+                    for dir in fallbackDirs {
+                        guard let urls = try? FileManager.default.contentsOfDirectory(
+                            at: dir,
+                            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
+                            options: [.skipsHiddenFiles]
+                        ) else { continue }
+                        for url in urls.prefix(80) {
+                            let canonical = url.standardizedFileURL.path
+                            guard !seen.contains(canonical) else { continue }
+                            guard let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]),
+                                  vals.isRegularFile == true else { continue }
+                            let ext = url.pathExtension.lowercased()
+                            guard !types.contains(ext) else { continue }
+                            let mtime = vals.contentModificationDate?.timeIntervalSince1970 ?? 0
+                            let size = Int64(vals.fileSize ?? 0)
+                            diskCandidates.append((url, mtime, size))
+                        }
+                    }
+                    diskCandidates.sort { $0.mtime > $1.mtime }
+                    for item in diskCandidates where results.count < limit {
+                        let canonical = item.url.standardizedFileURL.path
+                        guard seen.insert(canonical).inserted else { continue }
+                        let kind = Self.inferredFileKind(for: item.url)
+                        let score = max(1.0, 1.8 - 0.01 * Double(results.count))
+                        results.append(SearchHit(
+                            path: canonical,
+                            kind: kind,
+                            score: score,
+                            segment: .name,
+                            segmentID: 0,
+                            modified: item.mtime,
+                            size: item.size
+                        ))
+                    }
+                }
+                continuation.resume(returning: Array(results.prefix(limit)))
+            }
+        }
+        if localHits.count < min(limit, 8), isSpotlightFallbackEnabled {
+            let spotlightRecent = await searchSpotlight("modified:month", kinds: nil, limit: limit, timeoutMs: 250)
+            return SpotlightMetadataBridge.merge(local: localHits, spotlight: spotlightRecent, limit: limit)
+        }
+        return localHits
+    }
+
+    private static func inferredFileKind(for url: URL) -> FileKind {
+        switch url.pathExtension.lowercased() {
+        case "pdf": .pdf
+        case "png", "jpg", "jpeg", "heic", "webp", "gif", "tiff", "bmp", "svg": .image
+        case "mp4", "mov", "m4v", "mkv", "avi", "webm": .video
+        case "mp3", "m4a", "wav", "flac", "aac", "ogg": .audio
+        case "swift", "py", "ts", "tsx", "js", "jsx", "rs", "go", "c", "cpp", "h", "json", "yaml", "yml", "sh": .code
+        default: .doc
+        }
+    }
+
     private func searchCode(_ text: String, vector: QueryVector?, prefixLast: Bool, limit: Int) async -> [SearchHit] {
         await withCheckedContinuation { continuation in
             searchQueue.async { [self] in

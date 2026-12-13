@@ -542,12 +542,14 @@
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
-      "tests": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/SystemCommandsTests.swift", "symbol": "systemCommandsCatalogAndSafetyGuards" }
+      ],
       "surfaces": {
         "spotlight_panel": {
           "status": "shipped",
           "evidence": [
-            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "SystemCommandKind" },
+            { "file": "Sources/PerglassesLauncher/SystemCommands.swift", "symbol": "SystemCommandKind" },
             { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "executeCommand" },
             { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "pendingConfirmCommand" }
           ]
@@ -2147,13 +2149,27 @@
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
-      "tests": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/SystemCommandsTests.swift", "symbol": "systemCommandsCatalogAndSafetyGuards" },
+        { "file": "Tests/PerglassesLauncherTests/SystemCommandsTests.swift", "symbol": "multilingualSystemCommandMatching" },
+        { "file": "Tests/PerglassesLauncherTests/SystemCommandsTests.swift", "symbol": "volumeQueryParsing" },
+        { "file": "Tests/PerglassesLauncherTests/SystemCommandsTests.swift", "symbol": "coreAudioOutputDeviceMatching" },
+        { "file": "Tests/PerglassesLauncherTests/SystemCommandsTests.swift", "symbol": "windowSwitcherFilteringAndMatching" }
+      ],
       "surfaces": {
         "spotlight_panel": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 2 P1 (G10): ~25 system commands (destructive commands double-confirmed), CoreAudio output switcher (AudioDeviceService), IOPMAssertion Keep Awake, and live WindowSwitcherService.",
-          "tracking_task": "SPOTLIGHT-G10"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/SystemCommands.swift", "symbol": "SystemCommandKind" },
+            { "file": "Sources/PerglassesLauncher/SystemCommands.swift", "symbol": "SystemCommandCatalog" },
+            { "file": "Sources/PerglassesLauncher/SystemCommands.swift", "symbol": "AudioDeviceMatcher" },
+            { "file": "Sources/PerglassesLauncher/SystemCommands.swift", "symbol": "WindowSwitcherIndex" },
+            { "file": "Sources/PerglassesApp/Launcher/AudioDeviceSwitcher.swift", "symbol": "AudioDeviceService" },
+            { "file": "Sources/PerglassesApp/Launcher/WindowSwitcher.swift", "symbol": "WindowSwitcherService" },
+            { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "toggleKeepAwake" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case audioOutput" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case openWindow" }
+          ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "System commands, audio output switching, and live window switching run from the Spotlight panel." },
         "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Native CoreAudio/CGWindowList/IOPM commands require no Settings configuration." },
@@ -2173,13 +2189,25 @@
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
-      "tests": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/SystemCommandsTests.swift", "symbol": "quickBrowseModeTransitions" },
+        { "file": "Tests/PerglassesLauncherTests/SystemCommandsTests.swift", "symbol": "contextualTabPlanner" },
+        { "file": "Tests/PerglassesLauncherTests/SystemCommandsTests.swift", "symbol": "commandPathFooterAndZeroDriftGeometry" }
+      ],
       "surfaces": {
         "spotlight_panel": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 2 P1 (G11): ⌘R Reveal in Finder, contextual Tab autocomplete/Quick Actions, ⌘-hold POSIX path footer, .path/.clipboard drag-out, and empty-bar ⌘1–⌘4 Quick Modes.",
-          "tracking_task": "SPOTLIGHT-G11"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/PanelKeyboardSupport.swift", "symbol": "QuickBrowseMode" },
+            { "file": "Sources/PerglassesLauncher/PanelKeyboardSupport.swift", "symbol": "QuickBrowseModeStateMachine" },
+            { "file": "Sources/PerglassesLauncher/PanelKeyboardSupport.swift", "symbol": "ContextualTabPlanner" },
+            { "file": "Sources/PerglassesLauncher/PanelKeyboardSupport.swift", "symbol": "CommandPathFooterFormatter" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "setQuickBrowseMode" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "handleTabKey" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "triggerLargeTypeOrCopyLink" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "dragFileURLs" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "LargeTypeCardView" }
+          ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Spotlight panel keyboard ergonomics and empty-bar quick modes apply to SearchPanel." },
         "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Built-in keyboard ergonomics require no Settings toggle." },

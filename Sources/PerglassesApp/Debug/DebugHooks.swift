@@ -380,6 +380,35 @@ enum DebugHooks {
                 ]
                 app.launcher.shortcutsCatalog.replaceShortcuts(sampleShortcuts)
             }
+            if defaults.bool(forKey: "debugSeedAudioDevices") {
+                let sampleDevices: [AudioOutputDevice] = [
+                    AudioOutputDevice(id: 101, uid: "airpods-pro-2", name: "AirPods Pro", transportType: "Bluetooth", isDefault: true),
+                    AudioOutputDevice(id: 102, uid: "macbook-speakers", name: "MacBook Pro Speakers", transportType: "Built-in", isDefault: false),
+                    AudioOutputDevice(id: 103, uid: "studio-display", name: "Studio Display Speakers", transportType: "DisplayPort", isDefault: false),
+                    AudioOutputDevice(id: 104, uid: "usb-dac", name: "Desktop USB-C DAC", transportType: "USB", isDefault: false),
+                ]
+                app.launcher.audioDevices.seedDebugDevices(sampleDevices)
+            }
+            if defaults.bool(forKey: "debugSeedWindows") {
+                let sampleWindows: [OpenWindowItem] = [
+                    OpenWindowItem(windowNumber: 501, pid: 1001, appName: "Safari", appBundleID: "com.apple.Safari", title: "Swift 6 Concurrency — Apple Developer Documentation", displayLabel: "Main Display", bounds: CGRect(x: 80, y: 80, width: 1200, height: 820)),
+                    OpenWindowItem(windowNumber: 502, pid: 1002, appName: "Terminal", appBundleID: "com.apple.Terminal", title: "zsh — perglasses/main", displayLabel: "Main Display", bounds: CGRect(x: 120, y: 120, width: 920, height: 640)),
+                    OpenWindowItem(windowNumber: 503, pid: 1003, appName: "Notes", appBundleID: "com.apple.Notes", title: "Q4 Architecture Roadmap", displayLabel: "Display 2", bounds: CGRect(x: 1500, y: 100, width: 880, height: 700)),
+                    OpenWindowItem(windowNumber: 504, pid: 1004, appName: "Finder", appBundleID: "com.apple.finder", title: "Downloads", displayLabel: "Main Display", bounds: CGRect(x: 200, y: 180, width: 900, height: 600)),
+                ]
+                app.launcher.windowSwitcher.seedDebugWindows(sampleWindows)
+            }
+            if defaults.bool(forKey: "debugSeedClipboard"), let clip = app.launcher.clipboard {
+                _ = try? clip.recordText("Perglasses replaces Spotlight + Alfred with sub-15ms instant search and conceal-safe clipboard history.",
+                                         frontmostBundleID: "com.apple.Notes",
+                                         frontmostAppName: "Notes", at: Date().timeIntervalSince1970 - 180)
+                _ = try? clip.recordText("https://developer.apple.com/documentation/swiftui",
+                                         frontmostBundleID: "com.apple.Safari",
+                                         frontmostAppName: "Safari", at: Date().timeIntervalSince1970 - 60)
+                _ = try? clip.recordText("swift test && audit_apple.py Sources --strict-tokens",
+                                         frontmostBundleID: "com.apple.Terminal",
+                                         frontmostAppName: "Terminal", at: Date().timeIntervalSince1970 - 10)
+            }
         }
         #endif
         if let synthIntent = defaults.string(forKey: "debugSynthesis") {
@@ -595,13 +624,34 @@ enum DebugHooks {
         }
         if text.isEmpty {   // the panel as the hotkey opens it: nothing to wait for
             panel.show()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                if defaults.bool(forKey: "debugLiveCapture"), !AppController.offscreen, let win = panel.liveWindow {
-                    save("panel", { try captureLive(win, to: $0) }, to: snapshot)
-                } else {
-                    save("panel", { try panel.snapshot(to: $0) }, to: snapshot)
+            if let browseRaw = defaults.string(forKey: "debugBrowseMode")?.lowercased(),
+               let browse = QuickBrowseMode(rawValue: browseRaw) {
+                panel.setQuickBrowseMode(browse)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                if let name = defaults.string(forKey: "debugSelect") {
+                    if let row = panel.rows.first(where: { $0.name.localizedCaseInsensitiveContains(name) }) {
+                        panel.select(row)
+                    } else if let entry = panel.allEntries.first(where: { $0.title.localizedCaseInsensitiveContains(name) || $0.groupTitle.localizedCaseInsensitiveContains(name) }) {
+                        panel.selectEntry(entry)
+                    }
                 }
-                done()
+                #if DEBUG
+                if defaults.bool(forKey: "debugCommandHeld") {
+                    panel.setCommandHeldForDebug(true)
+                }
+                #endif
+                if defaults.bool(forKey: "debugActionPalette") {
+                    panel.toggleActionPalette()
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    if defaults.bool(forKey: "debugLiveCapture"), !AppController.offscreen, let win = panel.liveWindow {
+                        save("panel", { try captureLive(win, to: $0) }, to: snapshot)
+                    } else {
+                        save("panel", { try panel.snapshot(to: $0) }, to: snapshot)
+                    }
+                    done()
+                }
             }
             return
         }
@@ -631,6 +681,14 @@ enum DebugHooks {
             if defaults.bool(forKey: "debugActionPalette") {
                 panel.toggleActionPalette()
             }
+            #if DEBUG
+            if defaults.bool(forKey: "debugCommandHeld") {
+                panel.setCommandHeldForDebug(true)
+            }
+            if defaults.bool(forKey: "debugConfirmCommand") {
+                panel.openSelected()
+            }
+            #endif
             whenPicturesSettle {
                 if defaults.bool(forKey: "debugLiveCapture"), !AppController.offscreen, let win = panel.liveWindow {
                     save("panel", { try captureLive(win, to: $0) }, to: snapshot)
