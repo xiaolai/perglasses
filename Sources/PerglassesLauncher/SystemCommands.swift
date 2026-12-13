@@ -59,7 +59,46 @@ public enum SystemCommandKind: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public var title: String {
-        LauncherL10n.tr(canonicalEnglishTitle)
+        switch self {
+        case .lockScreen: LauncherL10n.tr("Lock Screen")
+        case .sleepDisplay: LauncherL10n.tr("Sleep Display")
+        case .sleep: LauncherL10n.tr("Sleep Mac")
+        case .screenSaver: LauncherL10n.tr("Start Screen Saver")
+        case .restart: LauncherL10n.tr("Restart Mac")
+        case .shutDown: LauncherL10n.tr("Shut Down Mac")
+        case .logOut: LauncherL10n.tr("Log Out")
+        case .toggleDarkMode: LauncherL10n.tr("Toggle Dark Mode")
+        case .toggleDoNotDisturb: LauncherL10n.tr("Toggle Do Not Disturb")
+        case .keepAwake: LauncherL10n.tr("Toggle Keep Mac Awake")
+        case .toggleMute: LauncherL10n.tr("Mute / Unmute Audio")
+        case .volumeUp: LauncherL10n.tr("Volume Up")
+        case .volumeDown: LauncherL10n.tr("Volume Down")
+        case .setVolume: LauncherL10n.tr("Set Volume")
+        case .emptyTrash: LauncherL10n.tr("Empty Trash")
+        case .trashDownloads: LauncherL10n.tr("Move Downloads to Trash")
+        case .ejectAllDisks: LauncherL10n.tr("Eject All Disks")
+        case .openTrash: LauncherL10n.tr("Open Trash")
+        case .openDownloads: LauncherL10n.tr("Open Downloads")
+        case .showDesktop: LauncherL10n.tr("Show Desktop")
+        case .hideOtherApps: LauncherL10n.tr("Hide All Other Apps")
+        case .quitAllApps: LauncherL10n.tr("Quit All Apps")
+        case .forceQuitFrontApp: LauncherL10n.tr("Force Quit Front App")
+        case .restartFinder: LauncherL10n.tr("Restart Finder")
+        case .restartDock: LauncherL10n.tr("Restart Dock")
+        case .toggleHiddenFiles: LauncherL10n.tr("Toggle Hidden Files in Finder")
+        case .toggleDesktopIcons: LauncherL10n.tr("Toggle Desktop Icons")
+        case .toggleDockAutoHide: LauncherL10n.tr("Toggle Dock Auto-Hide")
+        case .flushDNSCache: LauncherL10n.tr("Flush DNS Cache")
+        case .copyIPAddress: LauncherL10n.tr("Copy Local IP Address")
+        case .copyMacOSVersion: LauncherL10n.tr("Copy macOS Version")
+        case .screenshotSelection: LauncherL10n.tr("Take Screenshot (Selection)")
+        case .screenshotWindow: LauncherL10n.tr("Take Screenshot (Window)")
+        case .screenshotFull: LauncherL10n.tr("Take Screenshot (Full Screen)")
+        case .openActivityMonitor: LauncherL10n.tr("Open Activity Monitor")
+        case .openConsole: LauncherL10n.tr("Open Console")
+        case .openInTerminal: LauncherL10n.tr("Open in Terminal")
+        case .characterViewer: LauncherL10n.tr("Emoji & Symbols Viewer")
+        }
     }
 
     /// Canonical English title always indexed alongside multilingual keywords regardless of active UI locale.
@@ -753,7 +792,7 @@ public nonisolated enum WindowSwitcherIndex {
         if exactPrefixes.contains(lower) {
             return (true, "")
         }
-        for prefix in ["window ", "win ", "windows ", "win:", "window:", "窗口 ", "窗口:", "視窗 "] {
+        for prefix in ["window ", "win ", "windows ", "win:", "window:", "windows:", "窗口 ", "窗口:", "視窗 ", "視窗:"] {
             if lower.hasPrefix(prefix) {
                 let rest = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
                 return (true, rest)

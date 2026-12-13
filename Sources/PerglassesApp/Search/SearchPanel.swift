@@ -441,6 +441,7 @@ final class SearchPanelController {
     }
 
     func hide() {
+        presentationID &+= 1
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
             QLPreviewPanel.shared().orderOut(nil)
         }
@@ -1681,10 +1682,21 @@ final class SearchPanelController {
             launcher.frecency?.recordUse(of: openWin.id, query: frecencyQuery)
             launcher.windowSwitcher.raiseWindow(openWin, hidePanel: { [weak self] in self?.hide() })
         case let .audioOutput(device):
+            let capturedPresentation = presentationID
+            let capturedGeneration = generation
             launcher.audioDevices.selectOutputDevice(device) { [weak self] ok in
                 guard let self else { return }
                 if ok {
                     self.launcher.frecency?.recordUse(of: "audio:\(device.uid)", query: frecencyQuery)
+                }
+                guard self.isVisible,
+                      self.presentationID == capturedPresentation,
+                      self.generation == capturedGeneration,
+                      self.pendingConfirmCommand == nil,
+                      self.pendingConfirmAction == nil else {
+                    return
+                }
+                if ok {
                     self.refreshInstantProviders()
                     self.flash(L10n.fmt("Audio output switched to %@", device.name))
                 } else {
@@ -1703,8 +1715,17 @@ final class SearchPanelController {
                 .keepAwake, .toggleMute, .volumeUp, .volumeDown, .setVolume, .copyIPAddress, .copyMacOSVersion,
             ]
             let keepOpen = keepPanelOpenForFeedback.contains(cmd.kind)
+            let capturedPresentation = presentationID
+            let capturedGeneration = generation
             launcher.executeCommand(cmd) { [weak self] msg in
                 guard let self else { return }
+                guard self.isVisible,
+                      self.presentationID == capturedPresentation,
+                      self.generation == capturedGeneration,
+                      self.pendingConfirmCommand == nil,
+                      self.pendingConfirmAction == nil else {
+                    return
+                }
                 self.flash(msg)
                 if keepOpen {
                     self.refreshInstantProviders()

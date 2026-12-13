@@ -697,8 +697,16 @@ public enum SpotlightMetadataBridge {
     // MARK: - CoreServices MDQuery Execution
 
     final class QueryLifecycleBox: @unchecked Sendable {
+        private enum Phase {
+            case idle
+            case starting
+            case running
+            case finished
+        }
+
         private let lock = NSLock()
-        private var finished = false
+        private var phase: Phase = .idle
+        private var pendingCancel = false
         private var query: MDQuery?
         private var observers: [NSObjectProtocol] = []
         private var timeoutWork: DispatchWorkItem?
@@ -711,8 +719,12 @@ public enum SpotlightMetadataBridge {
             continuation: CheckedContinuation<[RawSpotlightItem], Never>,
             execute: (MDQuery) -> Bool = { MDQueryExecute($0, 0) }
         ) {
-            let timeout: DispatchWorkItem? = lock.withLock {
-                if finished { return nil }
+            let prepared: Bool = lock.withLock {
+                if phase == .finished || pendingCancel {
+                    phase = .finished
+                    return false
+                }
+                phase = .starting
                 self.query = query
                 self.continuation = continuation
 
@@ -740,37 +752,69 @@ public enum SpotlightMetadataBridge {
                     self?.complete(collectResults: true)
                 }
                 self.timeoutWork = timeout
-                return timeout
+                return true
             }
 
-            guard let timeout else {
-                // Cancelled before `start` acquired the lock: resume immediately without leaking continuation.
+            guard prepared else {
+                // Cancelled before `start` acquired the lock: resume immediately without calling MDQueryExecute.
                 continuation.resume(returning: [])
                 return
             }
 
-            SpotlightMetadataBridge.queryQueue.asyncAfter(
-                deadline: .now() + .milliseconds(timeoutMs),
-                execute: timeout
-            )
+            // Re-check cancellation immediately before invoking MDQueryExecute so a concurrent cancel()
+            // cannot tear down observers/query while execute() is about to launch an unmanaged MDQuery.
+            let cancelledBeforeExecute: Bool = lock.withLock { pendingCancel || phase == .finished }
+            if cancelledBeforeExecute {
+                complete(collectResults: false, forceStop: false)
+                return
+            }
 
             // Release `lock` BEFORE calling `MDQueryExecute` so synchronous `NotificationCenter`
             // callbacks (`handleProgress` / `complete`) never deadlock on the non-recursive `NSLock`.
             let startedOK = execute(query)
-            if !startedOK {
-                complete(collectResults: false)
+
+            let postExecuteAction: (timeout: DispatchWorkItem?, shouldAbort: Bool) = lock.withLock {
+                if phase == .finished {
+                    return (nil, false)
+                }
+                if !startedOK || pendingCancel {
+                    return (nil, true)
+                }
+                phase = .running
+                return (timeoutWork, false)
+            }
+
+            if postExecuteAction.shouldAbort {
+                complete(collectResults: false, forceStop: startedOK)
+            } else if let timeout = postExecuteAction.timeout {
+                SpotlightMetadataBridge.queryQueue.asyncAfter(
+                    deadline: .now() + .milliseconds(timeoutMs),
+                    execute: timeout
+                )
             }
         }
 
         func cancel() {
-            SpotlightMetadataBridge.queryQueue.async { [weak self] in
-                self?.complete(collectResults: false)
+            let deferToStart: Bool = lock.withLock {
+                pendingCancel = true
+                if phase == .idle {
+                    phase = .finished
+                    return true
+                }
+                // While `start` is between lock release and `execute(query)` return, defer teardown to `start`
+                // so `MDQueryExecute` is never invoked on an already-stopped query without observers/timeout.
+                return phase == .starting || phase == .finished
+            }
+            if !deferToStart {
+                SpotlightMetadataBridge.queryQueue.async { [weak self] in
+                    self?.complete(collectResults: false)
+                }
             }
         }
 
         private func handleProgress(maxCount: Int) {
             let shouldComplete: Bool = lock.withLock {
-                guard !finished, let q = query else { return false }
+                guard phase == .starting || phase == .running, let q = query else { return false }
                 return MDQueryGetResultCount(q) >= maxCount
             }
             if shouldComplete {
@@ -778,11 +822,11 @@ public enum SpotlightMetadataBridge {
             }
         }
 
-        private func complete(collectResults: Bool) {
+        private func complete(collectResults: Bool, forceStop: Bool = true) {
             let state: (query: MDQuery?, observers: [NSObjectProtocol], timeout: DispatchWorkItem?, cont: CheckedContinuation<[RawSpotlightItem], Never>?)? =
                 lock.withLock {
-                    guard !finished else { return nil }
-                    finished = true
+                    guard phase != .finished else { return nil }
+                    phase = .finished
                     let q = query
                     let obs = observers
                     let t = timeoutWork
@@ -800,7 +844,7 @@ public enum SpotlightMetadataBridge {
                 NotificationCenter.default.removeObserver(obs)
             }
             var collected: [RawSpotlightItem] = []
-            if let q = state.query {
+            if let q = state.query, forceStop {
                 MDQueryDisableUpdates(q)
                 if collectResults {
                     collected = SpotlightMetadataBridge.extractItems(from: q)

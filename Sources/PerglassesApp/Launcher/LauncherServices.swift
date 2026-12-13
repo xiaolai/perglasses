@@ -458,8 +458,9 @@ final class LauncherServices {
         // Bare words (`win`, `window`, `snip`, `ipa`, `sym`) stay non-exclusive so Quick Keys, `.screenshotSelection`, and files are never shadowed.
         if let route = InstantPrefixRouter.dedicatedRoute(for: rawQuery) {
             switch route {
-            case .openWindows:
-                return windowSwitcher.match(trimmed, limit: 12).map { .openWindow($0) }
+            case let .openWindows(filter):
+                let queryForMatcher = filter.isEmpty ? "win " : "win \(filter)"
+                return windowSwitcher.match(queryForMatcher, limit: 12).map { .openWindow($0) }
             case let .clipboard(filter):
                 return (clipboard?.search(filter, limit: 40) ?? []).map { .clipboard($0) }
             case let .path(pathQuery):
