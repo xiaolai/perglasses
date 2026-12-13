@@ -104,6 +104,96 @@ enum DebugHooks {
                 break
             }
         }
+        if defaults.bool(forKey: "debugSeedPersonalBrowser"), isSnapshotRun, defaults.string(forKey: "defaultsSuite") != nil {
+            let now = Date()
+            let in25Min = now.addingTimeInterval(25 * 60)
+            let in85Min = now.addingTimeInterval(85 * 60)
+            let tomorrowStart = now.addingTimeInterval(26 * 3600)
+            let tomorrowEnd = tomorrowStart.addingTimeInterval(45 * 60)
+            app.launcher.contactsIndex.loadFixtures([
+                ContactRecord(
+                    id: "fixture:contact:lin",
+                    displayName: "林清雅 · Lin Qingya",
+                    nickname: "Qingya",
+                    organization: "Perglasses Labs",
+                    jobTitle: "Staff Design Engineer",
+                    emails: [ContactLabeledValue(label: "Work", value: "qingya@perglasses.example")],
+                    phones: [ContactLabeledValue(label: "Mobile", value: "+1 (415) 555-0192")]
+                ),
+                ContactRecord(
+                    id: "fixture:contact:marcus",
+                    displayName: "Marcus Weber",
+                    organization: "Zürich Systems",
+                    jobTitle: "Principal Architect",
+                    emails: [ContactLabeledValue(label: "Work", value: "marcus@zurich.example")],
+                    phones: [ContactLabeledValue(label: "Work", value: "+41 44 555 0140")]
+                ),
+            ])
+            app.launcher.calendarRemindersIndex.loadCalendarFixtures([
+                CalendarEventRecord(
+                    id: "fixture:cal:standup",
+                    title: "Weekly Design & Spotlight Sync",
+                    startDate: in25Min,
+                    endDate: in85Min,
+                    location: "Zoom Room",
+                    notes: "Review Wave 2 Spotlight parity milestones.\nJoin: https://us06web.zoom.us/j/89214402910",
+                    calendarTitle: "Work"
+                ),
+                CalendarEventRecord(
+                    id: "fixture:cal:tencent",
+                    title: "Product Roadmap Review",
+                    startDate: tomorrowStart,
+                    endDate: tomorrowEnd,
+                    notes: "Tencent Meeting: https://meeting.tencent.com/dm/9xK4mN2qP8",
+                    calendarTitle: "Team"
+                ),
+            ])
+            app.launcher.calendarRemindersIndex.loadReminderFixtures([
+                ReminderRecord(
+                    id: "fixture:rem:1",
+                    title: "Ship Wave 2 release notes",
+                    notes: "Verify G8 Contacts/Calendar and G9 Browser Bookmarks/Tabs",
+                    dueDate: now.addingTimeInterval(3 * 3600),
+                    listTitle: "Work"
+                ),
+            ])
+            app.launcher.browserIndex.loadTabFixtures([
+                BrowserTab(
+                    title: "Swift 6 Concurrency Migration Guide",
+                    url: URL(string: "https://www.swift.org/migration/documentation/migrationguide/")!,
+                    browser: .safari,
+                    windowIndex: 1,
+                    tabIndex: 2
+                ),
+                BrowserTab(
+                    title: "Perglasses Roadmap — GitHub",
+                    url: URL(string: "https://github.com/xiaolai/perglasses")!,
+                    browser: .chrome,
+                    windowIndex: 1,
+                    tabIndex: 1
+                ),
+            ])
+            app.launcher.browserIndex.loadBookmarkFixtures([
+                BrowserBookmark(
+                    title: "Apple Human Interface Guidelines — macOS",
+                    url: URL(string: "https://developer.apple.com/design/human-interface-guidelines/designing-for-macos")!,
+                    folderPath: "Bookmarks Bar › Design",
+                    browser: .chrome
+                ),
+                BrowserBookmark(
+                    title: "Swift Package Index — Search",
+                    url: URL(string: "https://swiftpackageindex.com")!,
+                    folderPath: "Favorites › Dev",
+                    browser: .safari
+                ),
+                BrowserBookmark(
+                    title: "Perglasses Documentation & Architecture",
+                    url: URL(string: "https://perglasses.com/docs")!,
+                    folderPath: "Bookmarks Bar › Work",
+                    browser: .arc
+                ),
+            ])
+        }
         if let grantApp = defaults.string(forKey: "debugMintGrant"), !grantApp.isEmpty, isSnapshotRun {
             let bid = grantApp == "Finder" ? "com.apple.finder" : grantApp
             let paused = defaults.string(forKey: "debugPauseReason")

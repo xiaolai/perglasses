@@ -35,7 +35,17 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Perglasses asks QuickTime Player to open a recording at the moment that matched your search.</string>
+	<string>Perglasses asks QuickTime Player to open a recording at the moment that matched your search, and optionally switches to open browser tabs when you enable Open Tabs search.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Perglasses optionally searches your Contacts in Quick Search when you turn Contacts on in Settings. Everything stays on this Mac.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Perglasses optionally searches upcoming Calendar events and 1-click meeting join links when you turn Calendar on in Settings. Everything stays on this Mac.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Perglasses optionally searches upcoming Calendar events and 1-click meeting join links when you turn Calendar on in Settings. Everything stays on this Mac.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Perglasses optionally searches, completes, and creates Reminders in Quick Search when you turn Reminders on in Settings. Everything stays on this Mac.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Perglasses optionally searches, completes, and creates Reminders in Quick Search when you turn Reminders on in Settings. Everything stays on this Mac.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Perglasses indexes the folders you choose so you can search them by describing what's inside. Everything stays on this Mac.</string>
 	<key>NSDocumentsFolderUsageDescription</key>

@@ -2048,26 +2048,50 @@
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
-      "tests": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/PersonalDataProviderTests.swift", "symbol": "meetingJoinURLExtractionCoversAllMajorProvidersAndRejectsUnsafeSchemes" },
+        { "file": "Tests/PerglassesLauncherTests/PersonalDataProviderTests.swift", "symbol": "contactsMultilingualMatchingCoversPinyinChoseongDiacriticsEmailAndPhoneDigits" },
+        { "file": "Tests/PerglassesLauncherTests/PersonalDataProviderTests.swift", "symbol": "calendarEventsMatchTitlesIntentsAndRankSoonestMeetingsFirst" },
+        { "file": "Tests/PerglassesLauncherTests/PersonalDataProviderTests.swift", "symbol": "remindersMatchCompleteAndParseInlineQuickReminderCommands" },
+        { "file": "Tests/PerglassesLauncherTests/PersonalDataProviderTests.swift", "symbol": "providersStayStrictlyOptInWithZeroTCCWhenDisabled" }
+      ],
       "surfaces": {
         "spotlight_panel": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 2 P1 (G8): opt-in CNContactStore and EKEventStore providers with rich Contact cards, 1-click Calendar Join Meeting action, and inline remind <task> creation.",
-          "tracking_task": "SPOTLIGHT-G8"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/PersonalDataProviders.swift", "symbol": "ContactsIndex" },
+            { "file": "Sources/PerglassesLauncher/PersonalDataProviders.swift", "symbol": "CalendarRemindersIndex" },
+            { "file": "Sources/PerglassesLauncher/PersonalDataProviders.swift", "symbol": "MeetingLinkExtractor" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case contact" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case calendarEvent" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case reminder" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "joinMeeting" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "contactAvatar" }
+          ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Quick personal data lookup and 1-click meeting join belong to the Spotlight panel." },
         "settings_ui": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 2 P1 (G8): independent opt-in toggles and TCC permission status pills for Contacts, Calendar, and Reminders (zero prompts until enabled).",
-          "tracking_task": "SPOTLIGHT-G8"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/App/AppSettings.swift", "symbol": "contactsSearchEnabled" },
+            { "file": "Sources/PerglassesApp/App/AppSettings.swift", "symbol": "calendarSearchEnabled" },
+            { "file": "Sources/PerglassesApp/App/AppSettings.swift", "symbol": "remindersSearchEnabled" },
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "personalDataToggleRow" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "toggleContactsSearch" }
+          ]
         },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "Human-only GUI personal data providers." },
         "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Uses public Contacts and EventKit frameworks directly inside Perglasses.app." },
         "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "Personal Contacts/Calendar/Reminders are strictly human-only and excluded from MCP." },
         "xag_deep_search": { "status": "na", "evidence": [], "waiver_reason": "Personal Apple stores are never indexed into XAG research." },
-        "packaging_dist": { "status": "na", "evidence": [], "waiver_reason": "Requires standard macOS Contacts/Calendar/Reminders Info.plist usage descriptions." }
+        "packaging_dist": {
+          "status": "shipped",
+          "evidence": [
+            { "file": "Resources/Info.plist", "symbol": "NSContactsUsageDescription" },
+            { "file": "Resources/Info.plist", "symbol": "NSCalendarsFullAccessUsageDescription" },
+            { "file": "Resources/Info.plist", "symbol": "NSRemindersFullAccessUsageDescription" }
+          ]
+        }
       }
     },
     {
@@ -2079,20 +2103,33 @@
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
-      "tests": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/BrowserProviderTests.swift", "symbol": "chromiumBookmarksParserExtractsNestedFoldersAndSkipsUnsafeSchemes" },
+        { "file": "Tests/PerglassesLauncherTests/BrowserProviderTests.swift", "symbol": "safariBookmarksParserExtractsPlistsAndSkipsMissingOrUnreadableFilesGracefully" },
+        { "file": "Tests/PerglassesLauncherTests/BrowserProviderTests.swift", "symbol": "browserIndexReloadsMultiBrowserHomeWithMtimeCacheAndMultilingualMatching" },
+        { "file": "Tests/PerglassesLauncherTests/BrowserProviderTests.swift", "symbol": "openTabScriptParserAndOptInDisabledState" }
+      ],
       "surfaces": {
         "spotlight_panel": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 2 P1 (G9): read-only BrowserProvider parsing Chromium Bookmarks JSON and Safari Bookmarks.plist plus active open-tab focus switching.",
-          "tracking_task": "SPOTLIGHT-G9"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/BrowserIndex.swift", "symbol": "BrowserIndex" },
+            { "file": "Sources/PerglassesLauncher/BrowserIndex.swift", "symbol": "ChromiumBookmarksParser" },
+            { "file": "Sources/PerglassesLauncher/BrowserIndex.swift", "symbol": "SafariBookmarksParser" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case browserTab" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "case browserBookmark" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "activateBrowserTab" }
+          ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Bookmark and open-tab switching lives in the Spotlight panel." },
         "settings_ui": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 2 P1 (G9): per-browser opt-in toggles and privacy notice in Settings.",
-          "tracking_task": "SPOTLIGHT-G9"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/App/AppSettings.swift", "symbol": "browserBookmarksEnabled" },
+            { "file": "Sources/PerglassesApp/App/AppSettings.swift", "symbol": "browserOpenTabsEnabled" },
+            { "file": "Sources/PerglassesApp/Settings/PluginsWorkflowsSettings.swift", "symbol": "browserToggleRow" },
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "toggleBrowserBookmarks" }
+          ]
         },
         "cli": { "status": "na", "evidence": [], "waiver_reason": "Interactive human GUI browser switcher." },
         "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "No OS-Control XPC involvement." },

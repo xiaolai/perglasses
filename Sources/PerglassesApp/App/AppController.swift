@@ -549,6 +549,75 @@ final class AppController {
         log("hotkey: double-tap ⌘ \(enabled ? "on" : "off")")
     }
 
+    func setContactsSearchEnabled(_ enabled: Bool) {
+        AppSettings.save(contactsSearchEnabled: enabled)
+        model.settings.contactsSearchEnabled = enabled
+        launcher.updatePersonalDataSettings(
+            contacts: enabled,
+            calendar: model.settings.calendarSearchEnabled,
+            reminders: model.settings.remindersSearchEnabled
+        )
+        log("personal data: contacts \(enabled ? "on" : "off")")
+    }
+
+    func setCalendarSearchEnabled(_ enabled: Bool) {
+        AppSettings.save(calendarSearchEnabled: enabled)
+        model.settings.calendarSearchEnabled = enabled
+        launcher.updatePersonalDataSettings(
+            contacts: model.settings.contactsSearchEnabled,
+            calendar: enabled,
+            reminders: model.settings.remindersSearchEnabled
+        )
+        log("personal data: calendar \(enabled ? "on" : "off")")
+    }
+
+    func setRemindersSearchEnabled(_ enabled: Bool) {
+        AppSettings.save(remindersSearchEnabled: enabled)
+        model.settings.remindersSearchEnabled = enabled
+        launcher.updatePersonalDataSettings(
+            contacts: model.settings.contactsSearchEnabled,
+            calendar: model.settings.calendarSearchEnabled,
+            reminders: enabled
+        )
+        log("personal data: reminders \(enabled ? "on" : "off")")
+    }
+
+    func setBrowserBookmarksEnabled(_ enabled: Bool) {
+        AppSettings.save(browserBookmarksEnabled: enabled)
+        model.settings.browserBookmarksEnabled = enabled
+        syncBrowserIndex()
+        log("browser index: bookmarks \(enabled ? "on" : "off")")
+    }
+
+    func setBrowserOpenTabsEnabled(_ enabled: Bool) {
+        AppSettings.save(browserOpenTabsEnabled: enabled)
+        model.settings.browserOpenTabsEnabled = enabled
+        syncBrowserIndex()
+        log("browser index: open tabs \(enabled ? "on" : "off")")
+    }
+
+    func setBrowserEnabled(_ browser: BrowserKind, _ enabled: Bool) {
+        var current = Set(model.settings.enabledBrowsers.compactMap(BrowserKind.init(rawValue:)))
+        if enabled {
+            current.insert(browser)
+        } else {
+            current.remove(browser)
+        }
+        let sorted = BrowserKind.allCases.filter { current.contains($0) }.map(\.rawValue)
+        AppSettings.save(enabledBrowsers: sorted)
+        model.settings.enabledBrowsers = sorted
+        syncBrowserIndex()
+    }
+
+    private func syncBrowserIndex() {
+        let browsers = Set(model.settings.enabledBrowsers.compactMap(BrowserKind.init(rawValue:)))
+        launcher.updateBrowserSettings(
+            bookmarks: model.settings.browserBookmarksEnabled,
+            openTabs: model.settings.browserOpenTabsEnabled,
+            browsers: browsers
+        )
+    }
+
     @discardableResult
     func setLauncherSyncDirectory(_ url: URL) -> String? {
         let resolved = AppSettings.folderURL(url.path)

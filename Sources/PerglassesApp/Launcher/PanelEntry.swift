@@ -108,6 +108,20 @@ struct PanelAction: Identifiable, Equatable, Sendable {
         case quitApp
         case openInDictionary
         case copyDefinition
+        case copyContactEmail
+        case copyContactPhone
+        case composeMail
+        case startFaceTime
+        case sendMessage
+        case openContact
+        case joinMeeting
+        case copyMeetingLink
+        case openInCalendar
+        case toggleReminder
+        case openInReminders
+        case switchToTab
+        case copyURL
+        case openURL
     }
 
     let kind: Kind
@@ -137,6 +151,12 @@ enum PanelEntry: Identifiable, Equatable {
     case command(SystemCommandKind)
     case webSearch(WebSearchMatch)
     case dictionary(DictionaryEntry)
+    case contact(ContactRecord)
+    case calendarEvent(CalendarEventRecord)
+    case reminder(ReminderRecord)
+    case createReminder(QuickReminderCommand)
+    case browserTab(BrowserTab)
+    case browserBookmark(BrowserBookmark)
     case path(PathEntry)
     case textTransform(TextTransformResult)
     case scriptResult(ScriptExecutionEntry)
@@ -159,6 +179,12 @@ enum PanelEntry: Identifiable, Equatable {
         case let .command(cmd): return "cmd:\(cmd.rawValue)"
         case let .webSearch(match): return "web:\(match.template.id):\(match.argument)"
         case let .dictionary(entry): return "dict:\(entry.word)"
+        case let .contact(person): return "contact:\(person.id)"
+        case let .calendarEvent(ev): return "cal:\(ev.id)"
+        case let .reminder(rem): return "rem:\(rem.id)"
+        case let .createReminder(cmd): return "rem-new:\(cmd.title)"
+        case let .browserTab(tab): return tab.id
+        case let .browserBookmark(bm): return "bm:\(bm.id)"
         case let .path(entry): return "path:\(entry.id)"
         case let .textTransform(res): return "xform:\(res.title):\(res.input)"
         case let .scriptResult(entry): return "script:\(entry.manifest.id):\(entry.argument)"
@@ -183,6 +209,11 @@ enum PanelEntry: Identifiable, Equatable {
         case .command: "Commands"
         case .webSearch: "Web Search"
         case .dictionary: "Dictionary"
+        case .contact: "Contacts"
+        case .calendarEvent: "Calendar"
+        case .reminder, .createReminder: "Reminders"
+        case .browserTab: "Open Tabs"
+        case .browserBookmark: "Bookmarks"
         case .path: "Path"
         case .textTransform: "Transform"
         case .scriptResult: "Scripts"
@@ -212,6 +243,12 @@ enum PanelEntry: Identifiable, Equatable {
                    ? "Ask \(match.template.name): “\(match.argument)”"
                    : "Search \(match.template.name) for “\(match.argument)”")
         case let .dictionary(entry): entry.headword
+        case let .contact(person): person.displayName
+        case let .calendarEvent(ev): ev.title
+        case let .reminder(rem): rem.title
+        case let .createReminder(cmd): "Add Reminder: “\(cmd.title)”"
+        case let .browserTab(tab): tab.title
+        case let .browserBookmark(bm): bm.title
         case let .path(entry): entry.name
         case let .textTransform(res): res.output
         case let .scriptResult(entry): entry.argument.isEmpty ? entry.manifest.title : "\(entry.manifest.title): \(entry.argument)"
@@ -276,6 +313,16 @@ enum PanelEntry: Identifiable, Equatable {
             }
             return host
         case let .dictionary(entry): return entry.summary
+        case let .contact(person): return person.primarySubtitle
+        case let .calendarEvent(ev): return ev.rowSubtitle()
+        case let .reminder(rem): return rem.rowSubtitle()
+        case let .createReminder(cmd):
+            if let due = cmd.dueDate {
+                return "Create reminder · Due \(due.formatted(date: .abbreviated, time: .shortened))"
+            }
+            return "Create reminder in default Reminders list"
+        case let .browserTab(tab): return tab.rowSubtitle
+        case let .browserBookmark(bm): return bm.rowSubtitle
         case let .path(entry):
             let parent = entry.url.deletingLastPathComponent().lastPathComponent
             return parent.isEmpty || parent == "/" ? "Macintosh HD" : parent
@@ -308,6 +355,12 @@ enum PanelEntry: Identifiable, Equatable {
         case let .webSearch(match):
             match.isDirectURL ? "safari" : (match.template.isGoogleAIMode ? "sparkles" : "globe")
         case .dictionary: "book.closed.fill"
+        case .contact: "person.crop.circle.fill"
+        case let .calendarEvent(ev): ev.meetingLink != nil ? "video.fill" : "calendar"
+        case let .reminder(rem): rem.isCompleted ? "checkmark.circle.fill" : "circle"
+        case .createReminder: "plus.circle.fill"
+        case let .browserTab(tab): tab.browser.symbolName
+        case let .browserBookmark(bm): bm.browser.symbolName
         case let .path(entry): entry.isDirectory ? "folder.fill" : "doc.fill"
         case .textTransform: "wand.and.stars"
         case .scriptResult: "terminal"
@@ -408,6 +461,81 @@ enum PanelEntry: Identifiable, Equatable {
                 PanelAction(kind: .copyDefinition, title: "Copy Definition",
                             subtitle: entry.summary,
                             symbol: "doc.on.doc", shortcutHint: "⌘C", requiresConfirm: false),
+            ]
+        case let .contact(person):
+            var actions: [PanelAction] = []
+            if let email = person.primaryEmail {
+                actions.append(PanelAction(kind: .copyContactEmail, title: "Copy Email",
+                                           subtitle: email, symbol: "doc.on.doc",
+                                           shortcutHint: "⌘C", requiresConfirm: false))
+                actions.append(PanelAction(kind: .composeMail, title: "Compose Mail",
+                                           subtitle: "mailto:\(email)", symbol: "envelope.fill",
+                                           shortcutHint: nil, requiresConfirm: false))
+            }
+            if let phone = person.primaryPhone {
+                actions.append(PanelAction(kind: .copyContactPhone, title: "Copy Phone",
+                                           subtitle: phone, symbol: "phone.fill",
+                                           shortcutHint: nil, requiresConfirm: false))
+            }
+            if person.faceTimeURL != nil {
+                actions.append(PanelAction(kind: .startFaceTime, title: "FaceTime",
+                                           subtitle: person.primaryPhone ?? person.primaryEmail ?? person.displayName,
+                                           symbol: "video.fill", shortcutHint: nil, requiresConfirm: false))
+            }
+            if person.messagesURL != nil {
+                actions.append(PanelAction(kind: .sendMessage, title: "Send Message",
+                                           subtitle: person.primaryPhone ?? person.primaryEmail ?? person.displayName,
+                                           symbol: "message.fill", shortcutHint: nil, requiresConfirm: false))
+            }
+            actions.append(PanelAction(kind: .openContact, title: "Open in Contacts",
+                                       subtitle: person.displayName, symbol: "person.crop.circle",
+                                       shortcutHint: "↩", requiresConfirm: false))
+            return actions
+        case let .calendarEvent(ev):
+            var actions: [PanelAction] = []
+            if let meeting = ev.meetingLink {
+                actions.append(PanelAction(kind: .joinMeeting, title: "Join \(meeting.providerName)",
+                                           subtitle: meeting.url.absoluteString, symbol: "video.fill",
+                                           shortcutHint: "↩", requiresConfirm: false))
+                actions.append(PanelAction(kind: .copyMeetingLink, title: "Copy Meeting Link",
+                                           subtitle: meeting.url.absoluteString, symbol: "link",
+                                           shortcutHint: "⌘C", requiresConfirm: false))
+            }
+            actions.append(PanelAction(kind: .openInCalendar, title: "Open in Calendar",
+                                       subtitle: ev.calendarTitle, symbol: "calendar",
+                                       shortcutHint: ev.meetingLink == nil ? "↩" : nil, requiresConfirm: false))
+            return actions
+        case let .reminder(rem):
+            return [
+                PanelAction(kind: .toggleReminder,
+                            title: rem.isCompleted ? "Mark Incomplete" : "Mark Complete",
+                            subtitle: rem.title,
+                            symbol: rem.isCompleted ? "circle" : "checkmark.circle.fill",
+                            shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .openInReminders, title: "Open in Reminders",
+                            subtitle: rem.listTitle, symbol: "checklist",
+                            shortcutHint: nil, requiresConfirm: false),
+            ]
+        case let .browserTab(tab):
+            return [
+                PanelAction(kind: .switchToTab, title: "Switch to Tab in \(tab.browser.displayName)",
+                            subtitle: tab.domain, symbol: tab.browser.symbolName,
+                            shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .copyURL, title: "Copy URL",
+                            subtitle: tab.url.absoluteString, symbol: "link",
+                            shortcutHint: "⌘C", requiresConfirm: false),
+                PanelAction(kind: .openURL, title: "Open in Default Browser",
+                            subtitle: tab.url.absoluteString, symbol: "arrow.up.forward.square",
+                            shortcutHint: nil, requiresConfirm: false),
+            ]
+        case let .browserBookmark(bm):
+            return [
+                PanelAction(kind: .openURL, title: "Open Bookmark",
+                            subtitle: bm.url.absoluteString, symbol: "arrow.up.forward.square",
+                            shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .copyURL, title: "Copy URL",
+                            subtitle: bm.url.absoluteString, symbol: "link",
+                            shortcutHint: "⌘C", requiresConfirm: false),
             ]
         default:
             return []

@@ -146,6 +146,9 @@ final class LauncherServices {
     let appCatalog: AppCatalog
     let menuBarCatalog: MenuBarCatalog
     private(set) var shortcutsCatalog: ShortcutsCatalog
+    let contactsIndex: ContactsIndex
+    let calendarRemindersIndex: CalendarRemindersIndex
+    let browserIndex: BrowserIndex
     let currencyRates: CurrencyRateStore
     let frecency: FrecencyStore?
     private(set) var defaultCurrency: String
@@ -178,6 +181,17 @@ final class LauncherServices {
         shortcutsCatalog = ShortcutsCatalog(
             cacheURL: supportRoot.appendingPathComponent("shortcuts-cache.json"),
             quickKeysURL: settings.launcherSyncDirectory.appendingPathComponent("shortcuts-quickkeys.json")
+        )
+        contactsIndex = ContactsIndex(enabled: settings.contactsSearchEnabled)
+        calendarRemindersIndex = CalendarRemindersIndex(
+            calendarEnabled: settings.calendarSearchEnabled,
+            remindersEnabled: settings.remindersSearchEnabled
+        )
+        let enabledBrowsers = Set(settings.enabledBrowsers.compactMap(BrowserKind.init(rawValue:)))
+        browserIndex = BrowserIndex(
+            bookmarksEnabled: settings.browserBookmarksEnabled,
+            openTabsEnabled: settings.browserOpenTabsEnabled,
+            enabledBrowsers: enabledBrowsers.isEmpty ? Set(BrowserKind.allCases) : enabledBrowsers
         )
         currencyRates = CurrencyRateStore(cacheURL: supportRoot.appendingPathComponent("fx-rates.json"))
         defaultCurrency = settings.defaultCurrency
@@ -229,6 +243,11 @@ final class LauncherServices {
         provenance.start()
         currencyRates.refreshIfNeeded(enabled: liveFXRatesEnabled)
         shortcutsCatalog.refreshInBackground()
+        // Strictly opt-in: every refresh checks its enabled flag first and never triggers unsolicited TCC prompts.
+        contactsIndex.refreshIfEnabled()
+        calendarRemindersIndex.refreshCalendarIfEnabled()
+        calendarRemindersIndex.refreshRemindersIfEnabled()
+        browserIndex.refreshBookmarksIfEnabled()
         if pluginStore.isPackEnabled(.clipboard) {
             clipboardMonitor?.start()
         }
@@ -308,6 +327,49 @@ final class LauncherServices {
 
     func setMenuBarSearchEnabled(_ enabled: Bool) {
         menuBarSearchEnabled = enabled
+    }
+
+    /// Non-blocking refresh triggered on Quick Search panel open ONLY for opt-in providers that are enabled.
+    /// Open Tabs snapshots ONLY currently running browsers with a strict `<150 ms` timeout.
+    func refreshLiveProvidersOnPanelOpen() {
+        if browserIndex.bookmarksEnabled {
+            browserIndex.refreshBookmarksIfEnabled()
+        }
+        if browserIndex.openTabsEnabled {
+            let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+            browserIndex.refreshOpenTabsIfEnabled(runningBundleIDs: running)
+        }
+        if contactsIndex.isEnabled {
+            contactsIndex.refreshIfEnabled()
+        }
+        if calendarRemindersIndex.isCalendarEnabled {
+            calendarRemindersIndex.refreshCalendarIfEnabled()
+        }
+        if calendarRemindersIndex.isRemindersEnabled {
+            calendarRemindersIndex.refreshRemindersIfEnabled()
+        }
+    }
+
+    func updatePersonalDataSettings(contacts: Bool, calendar: Bool, reminders: Bool) {
+        contactsIndex.isEnabled = contacts
+        calendarRemindersIndex.isCalendarEnabled = calendar
+        calendarRemindersIndex.isRemindersEnabled = reminders
+        if contacts { contactsIndex.refreshIfEnabled(force: true) }
+        if calendar { calendarRemindersIndex.refreshCalendarIfEnabled(force: true) }
+        if reminders { calendarRemindersIndex.refreshRemindersIfEnabled(force: true) }
+    }
+
+    func updateBrowserSettings(bookmarks: Bool, openTabs: Bool, browsers: Set<BrowserKind>) {
+        browserIndex.enabledBrowsers = browsers
+        browserIndex.bookmarksEnabled = bookmarks
+        browserIndex.openTabsEnabled = openTabs
+        if bookmarks {
+            browserIndex.refreshBookmarksIfEnabled()
+        }
+        if openTabs {
+            let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+            browserIndex.refreshOpenTabsIfEnabled(runningBundleIDs: running)
+        }
     }
 
     // MARK: - Synchronous <15 ms Instant Provider Bus
@@ -438,6 +500,12 @@ final class LauncherServices {
             entries.append(.textTransform(xform))
         }
 
+        // 2.2. Inline Reminder creation (`remind <task>`, `reminder <task>`, `提醒 <task>`) when Reminders is enabled
+        if calendarRemindersIndex.isRemindersEnabled,
+           let quickRem = CalendarRemindersIndex.parseQuickReminder(trimmed) {
+            entries.append(.createReminder(quickRem))
+        }
+
         // 2.5. Direct URL / bare domain open (`https://...` or `claviger.pro`)
         if pluginStore.isPackEnabled(.webSearch) {
             if let directURL = WebSearchTemplate.directURL(from: trimmed),
@@ -553,6 +621,33 @@ final class LauncherServices {
         // 9. Human-Only Script Manifest (`manifest.json`)
         for (manifest, arg) in dataStore.matchScripts(trimmed).prefix(3) {
             entries.append(.scriptResult(ScriptExecutionEntry(manifest: manifest, argument: arg)))
+        }
+
+        // 9.2. Opt-In Browser Open Tabs & Bookmarks (G9 — zero DB locks, <150ms cached tabs, open tabs dedupe bookmarks)
+        let matchedTabs = browserIndex.matchTabs(trimmed, frecency: frecency, limit: 4)
+        for tab in matchedTabs {
+            entries.append(.browserTab(tab))
+        }
+        let openTabURLs = Set(matchedTabs.map(\.normalizedURLKey))
+        let matchedBookmarks = browserIndex.matchBookmarks(
+            trimmed,
+            excludingNormalizedURLs: openTabURLs,
+            frecency: frecency,
+            limit: 5
+        )
+        for bm in matchedBookmarks {
+            entries.append(.browserBookmark(bm))
+        }
+
+        // 9.5. Opt-In Personal Apple Data: Calendar (1-Click Join), Contacts, Reminders (G8 — zero TCC when disabled)
+        for event in calendarRemindersIndex.matchEvents(trimmed, limit: 4) {
+            entries.append(.calendarEvent(event))
+        }
+        for person in contactsIndex.match(trimmed, frecency: frecency, limit: 4) {
+            entries.append(.contact(person))
+        }
+        for reminder in calendarRemindersIndex.matchReminders(trimmed, limit: 4) {
+            entries.append(.reminder(reminder))
         }
 
         // 10. Zero-Prefix Inline Dictionary (O(1) memory cache hit here; cache misses resolve async in SearchPanelController

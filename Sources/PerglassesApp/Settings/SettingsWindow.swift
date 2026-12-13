@@ -154,6 +154,15 @@ final class SettingsState {
     var defaultCurrency = "USD"
     var liveFXRatesEnabled = true
     var doubleTapCommandEnabled = false
+    var contactsSearchEnabled = false
+    var calendarSearchEnabled = false
+    var remindersSearchEnabled = false
+    var contactsAuthStatus: PersonalDataAuthorizationStatus = .notRequested
+    var calendarAuthStatus: PersonalDataAuthorizationStatus = .notRequested
+    var remindersAuthStatus: PersonalDataAuthorizationStatus = .notRequested
+    var browserBookmarksEnabled = false
+    var browserOpenTabsEnabled = false
+    var enabledBrowsers: Set<BrowserKind> = Set(BrowserKind.allCases)
     var fxRateAttribution = "Offline reference rate"
     var menuBarSearchEnabled = true
     var shortcuts: [ShortcutItem] = []
@@ -199,6 +208,16 @@ final class SettingsState {
         defaultCurrency = app.model.settings.defaultCurrency
         liveFXRatesEnabled = app.model.settings.liveFXRatesEnabled
         doubleTapCommandEnabled = app.model.settings.doubleTapCommandEnabled
+        contactsSearchEnabled = app.model.settings.contactsSearchEnabled
+        calendarSearchEnabled = app.model.settings.calendarSearchEnabled
+        remindersSearchEnabled = app.model.settings.remindersSearchEnabled
+        contactsAuthStatus = ContactsIndex.authorizationStatus()
+        calendarAuthStatus = CalendarRemindersIndex.calendarAuthorizationStatus()
+        remindersAuthStatus = CalendarRemindersIndex.remindersAuthorizationStatus()
+        browserBookmarksEnabled = app.model.settings.browserBookmarksEnabled
+        browserOpenTabsEnabled = app.model.settings.browserOpenTabsEnabled
+        let loadedBrowsers = Set(app.model.settings.enabledBrowsers.compactMap(BrowserKind.init(rawValue:)))
+        enabledBrowsers = loadedBrowsers.isEmpty ? Set(BrowserKind.allCases) : loadedBrowsers
         fxRateAttribution = app.launcher.currencyRates.snapshot.attributionText
         menuBarSearchEnabled = app.model.settings.menuBarSearchEnabled
         shortcuts = app.launcher.shortcutsCatalog.allShortcuts
@@ -282,6 +301,73 @@ final class SettingsState {
                 : "⌘Space is now active for Quick Search."
         }
         handoffStatus = SpotlightHandoff.status(currentHotkey: app.model.hotkey)
+    }
+
+    func toggleContactsSearch(_ enabled: Bool) {
+        contactsSearchEnabled = enabled
+        app.setContactsSearchEnabled(enabled)
+        guard enabled else {
+            contactsAuthStatus = ContactsIndex.authorizationStatus()
+            return
+        }
+        Task {
+            let status = await ContactsIndex.requestAuthorization()
+            contactsAuthStatus = status
+            if status == .authorized {
+                app.launcher.contactsIndex.refreshIfEnabled(force: true)
+            }
+        }
+    }
+
+    func toggleCalendarSearch(_ enabled: Bool) {
+        calendarSearchEnabled = enabled
+        app.setCalendarSearchEnabled(enabled)
+        guard enabled else {
+            calendarAuthStatus = CalendarRemindersIndex.calendarAuthorizationStatus()
+            return
+        }
+        Task {
+            let status = await CalendarRemindersIndex.requestCalendarAuthorization()
+            calendarAuthStatus = status
+            if status == .authorized {
+                app.launcher.calendarRemindersIndex.refreshCalendarIfEnabled(force: true)
+            }
+        }
+    }
+
+    func toggleRemindersSearch(_ enabled: Bool) {
+        remindersSearchEnabled = enabled
+        app.setRemindersSearchEnabled(enabled)
+        guard enabled else {
+            remindersAuthStatus = CalendarRemindersIndex.remindersAuthorizationStatus()
+            return
+        }
+        Task {
+            let status = await CalendarRemindersIndex.requestRemindersAuthorization()
+            remindersAuthStatus = status
+            if status == .authorized {
+                app.launcher.calendarRemindersIndex.refreshRemindersIfEnabled(force: true)
+            }
+        }
+    }
+
+    func toggleBrowserBookmarks(_ enabled: Bool) {
+        browserBookmarksEnabled = enabled
+        app.setBrowserBookmarksEnabled(enabled)
+    }
+
+    func toggleBrowserOpenTabs(_ enabled: Bool) {
+        browserOpenTabsEnabled = enabled
+        app.setBrowserOpenTabsEnabled(enabled)
+    }
+
+    func toggleBrowser(_ browser: BrowserKind, enabled: Bool) {
+        if enabled {
+            enabledBrowsers.insert(browser)
+        } else {
+            enabledBrowsers.remove(browser)
+        }
+        app.setBrowserEnabled(browser, enabled)
     }
 }
 

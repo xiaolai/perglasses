@@ -366,6 +366,7 @@ final class SearchPanelController {
         launcher.autoPaste.captureFrontmostApplication()
         launcher.menuBarCatalog.prepareForFrontmostApp(enabled: model.settings.menuBarSearchEnabled)
         launcher.shortcutsCatalog.refreshInBackground()
+        launcher.refreshLiveProvidersOnPanelOpen()
         capturedContext = ContextPacket.captureLive(provenance: launcher.provenance)
         // Phase 0 invariant: NEVER call engine.prewarm() here — keep hotkey open <15 ms and idle RSS <80 MB!
         let window = self.window ?? makeWindow()
@@ -1460,6 +1461,26 @@ final class SearchPanelController {
             hide()
         case let .dictionary(dict):
             openDictionaryApp(dict)
+        case let .contact(person):
+            launcher.frecency?.recordUse(of: "contact:\(person.id)", query: frecencyQuery)
+            openContact(person)
+        case let .calendarEvent(ev):
+            if let meeting = ev.meetingLink {
+                joinMeeting(meeting)
+            } else {
+                openCalendarApp(ev)
+            }
+        case let .reminder(rem):
+            toggleReminder(rem)
+        case let .createReminder(cmd):
+            createQuickReminder(cmd)
+        case let .browserTab(tab):
+            launcher.frecency?.recordUse(of: "tab:\(tab.normalizedURLKey)", query: frecencyQuery)
+            activateBrowserTab(tab)
+        case let .browserBookmark(bm):
+            launcher.frecency?.recordUse(of: "bm:\(bm.normalizedURLKey)", query: frecencyQuery)
+            NSWorkspace.shared.open(bm.url)
+            hide()
         case let .path(pathEntry):
             if pathEntry.isDirectory {
                 let next = tildePath(pathEntry.url.path)
@@ -1550,6 +1571,155 @@ final class SearchPanelController {
                 flash("Copied definition of “\(dict.headword)”")
                 mode = .unified
             }
+        case .copyContactEmail:
+            if case let .contact(person) = target, let email = person.primaryEmail {
+                copyText(email, label: "Copied \(email)")
+                mode = .unified
+            }
+        case .copyContactPhone:
+            if case let .contact(person) = target, let phone = person.primaryPhone {
+                copyText(phone, label: "Copied \(phone)")
+                mode = .unified
+            }
+        case .composeMail:
+            if case let .contact(person) = target, let url = person.mailtoURL {
+                openExternalURL(url)
+            }
+        case .startFaceTime:
+            if case let .contact(person) = target, let url = person.faceTimeURL {
+                openExternalURL(url)
+            }
+        case .sendMessage:
+            if case let .contact(person) = target, let url = person.messagesURL {
+                openExternalURL(url)
+            }
+        case .openContact:
+            if case let .contact(person) = target {
+                mode = .unified
+                openContact(person)
+            }
+        case .joinMeeting:
+            if case let .calendarEvent(ev) = target, let meeting = ev.meetingLink {
+                mode = .unified
+                joinMeeting(meeting)
+            }
+        case .copyMeetingLink:
+            if case let .calendarEvent(ev) = target, let meeting = ev.meetingLink {
+                copyText(meeting.url.absoluteString, label: "Copied \(meeting.providerName) link")
+                mode = .unified
+            }
+        case .openInCalendar:
+            if case let .calendarEvent(ev) = target {
+                mode = .unified
+                openCalendarApp(ev)
+            }
+        case .toggleReminder:
+            if case let .reminder(rem) = target {
+                mode = .unified
+                toggleReminder(rem)
+            }
+        case .openInReminders:
+            mode = .unified
+            openRemindersApp()
+        case .switchToTab:
+            if case let .browserTab(tab) = target {
+                mode = .unified
+                activateBrowserTab(tab)
+            }
+        case .copyURL:
+            if case let .browserTab(tab) = target {
+                copyText(tab.url.absoluteString, label: "Copied URL")
+                mode = .unified
+            } else if case let .browserBookmark(bm) = target {
+                copyText(bm.url.absoluteString, label: "Copied URL")
+                mode = .unified
+            }
+        case .openURL:
+            if case let .browserTab(tab) = target {
+                openExternalURL(tab.url)
+            } else if case let .browserBookmark(bm) = target {
+                openExternalURL(bm.url)
+            }
+        }
+    }
+
+    func copyText(_ text: String, label: String) {
+        writeTextToPasteboard(text)
+        flash(label)
+    }
+
+    func openExternalURL(_ url: URL) {
+        NSWorkspace.shared.open(url)
+        hide()
+    }
+
+    func openContact(_ person: ContactRecord) {
+        if let url = person.contactsAppURL {
+            NSWorkspace.shared.open(url)
+            hide()
+        } else if let primary = person.primaryPhone ?? person.primaryEmail {
+            writeTextToPasteboard(primary)
+            flash("Copied \(primary)")
+        } else if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.AddressBook") {
+            NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
+            hide()
+        }
+    }
+
+    func joinMeeting(_ meeting: MeetingJoinLink) {
+        NSWorkspace.shared.open(meeting.url)
+        flash("Joining \(meeting.providerName)…")
+        hide()
+    }
+
+    func openCalendarApp(_ ev: CalendarEventRecord) {
+        if let url = ev.eventURL {
+            NSWorkspace.shared.open(url)
+            hide()
+        } else if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
+            NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
+            hide()
+        }
+    }
+
+    func toggleReminder(_ rem: ReminderRecord) {
+        switch launcher.calendarRemindersIndex.toggleReminderCompleted(id: rem.id) {
+        case let .success(updated):
+            flash(updated.isCompleted ? "Completed “\(updated.title)”" : "Reopened “\(updated.title)”")
+            queryChanged()
+        case let .failure(err):
+            flash(err.localizedDescription)
+        }
+    }
+
+    func createQuickReminder(_ cmd: QuickReminderCommand) {
+        switch launcher.calendarRemindersIndex.createReminder(title: cmd.title, dueDate: cmd.dueDate) {
+        case let .success(created):
+            flash("Added reminder “\(created.title)”")
+            query = ""
+            hide()
+        case let .failure(err):
+            flash(err.localizedDescription)
+        }
+    }
+
+    func openRemindersApp() {
+        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.reminders") {
+            NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
+            hide()
+        }
+    }
+
+    func activateBrowserTab(_ tab: BrowserTab) {
+        let index = launcher.browserIndex
+        hide()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let switched = index.activateTab(tab)
+            if !switched {
+                DispatchQueue.main.async {
+                    NSWorkspace.shared.open(tab.url)
+                }
+            }
         }
     }
 
@@ -1596,6 +1766,24 @@ final class SearchPanelController {
         case let .dictionary(dict):
             writeTextToPasteboard(dict.definition)
             flash("Copied definition")
+        case let .contact(person):
+            if let primary = person.primaryEmail ?? person.primaryPhone {
+                writeTextToPasteboard(primary)
+                flash("Copied \(primary)")
+            }
+        case let .calendarEvent(ev):
+            let copyVal = ev.meetingLink?.url.absoluteString ?? "\(ev.title) · \(ev.timeSummary())"
+            writeTextToPasteboard(copyVal)
+            flash(ev.meetingLink != nil ? "Copied meeting link" : "Copied event")
+        case let .reminder(rem):
+            writeTextToPasteboard(rem.title)
+            flash("Copied reminder")
+        case let .browserTab(tab):
+            writeTextToPasteboard(tab.url.absoluteString)
+            flash("Copied URL")
+        case let .browserBookmark(bm):
+            writeTextToPasteboard(bm.url.absoluteString)
+            flash("Copied URL")
         case let .textTransform(res):
             writeTextToPasteboard(res.output)
             flash("Copied result")

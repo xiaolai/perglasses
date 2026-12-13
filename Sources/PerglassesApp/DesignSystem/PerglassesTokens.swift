@@ -627,6 +627,26 @@ nonisolated enum PerglassesTokens {
     static let synthesisAIBadgePaddingV: CGFloat = 2
     static let synthesisAIBadgeCornerRadius: CGFloat = 4
     static let synthesisAIBadgeOpacity: Double = 0.14
+
+    // MARK: Personal Data (Contacts, Calendar, Reminders) & Browser Index
+    static let personalContactInitialsFontSize: CGFloat = 14
+    static let personalPreviewAvatarSize: CGFloat = 56
+    static let personalPreviewInitialsFontSize: CGFloat = 22
+    static let personalDetailLabelWidth: CGFloat = 78
+    static let personalDetailSpacing: CGFloat = 6
+    static let personalRowPillSpacing: CGFloat = 4
+    static let personalRowPillPaddingH: CGFloat = 7
+    static let personalRowPillPaddingV: CGFloat = 3
+    static let personalRowPillCornerRadius: CGFloat = 6
+    static let personalRowPillFillOpacity: Double = 0.14
+    static let personalRowPillSelectedOpacity: Double = 0.24
+    static let settingsBrowserGridSpacing: CGFloat = 8
+    static let settingsBrowserChipPaddingH: CGFloat = 10
+    static let settingsBrowserChipPaddingV: CGFloat = 5
+    static let settingsBrowserChipCornerRadius: CGFloat = 7
+    static let settingsBrowserChipFillOpacity: Double = 0.12
+    static let settingsBrowserChipInactiveOpacity: Double = 0.05
+    static let settingsBrowserChipStrokeOpacity: Double = 0.24
 }
 
 typealias SearchTokens = PerglassesTokens

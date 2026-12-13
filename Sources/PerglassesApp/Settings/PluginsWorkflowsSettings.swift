@@ -953,6 +953,137 @@ struct PermissionsTrustSettings: View {
 
     var body: some View {
         Form {
+            Section {
+                personalDataToggleRow(
+                    symbol: "person.crop.circle.fill",
+                    tint: .blue,
+                    title: "Contacts",
+                    subtitle: "Match names, nicknames, emails, phone numbers, and companies with multilingual search.",
+                    status: state.contactsAuthStatus,
+                    settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts",
+                    isOn: Binding(
+                        get: { state.contactsSearchEnabled },
+                        set: { state.toggleContactsSearch($0) }
+                    )
+                )
+
+                personalDataToggleRow(
+                    symbol: "calendar",
+                    tint: .red,
+                    title: "Calendar & 1-Click Join",
+                    subtitle: "Search upcoming 14-day events and join Zoom, Meet, Teams, Feishu, or Tencent meetings in 1 click.",
+                    status: state.calendarAuthStatus,
+                    settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars",
+                    isOn: Binding(
+                        get: { state.calendarSearchEnabled },
+                        set: { state.toggleCalendarSearch($0) }
+                    )
+                )
+
+                personalDataToggleRow(
+                    symbol: "checklist",
+                    tint: .orange,
+                    title: "Reminders",
+                    subtitle: "Search open reminders, mark them complete, or type “remind <task>” in Quick Search.",
+                    status: state.remindersAuthStatus,
+                    settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders",
+                    isOn: Binding(
+                        get: { state.remindersSearchEnabled },
+                        set: { state.toggleRemindersSearch($0) }
+                    )
+                )
+            } header: {
+                Text("Personal Data (Opt-In)")
+            } footer: {
+                Text("Off by default. Perglasses never prompts macOS for Contacts, Calendar, or Reminders access until you turn a provider on.")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section {
+                browserToggleRow(
+                    symbol: "bookmark.fill",
+                    tint: .teal,
+                    title: "Browser Bookmarks",
+                    subtitle: "Read-only snapshot of Chrome, Arc, Brave, Edge, Vivaldi, Dia, and Safari bookmarks (zero database locks).",
+                    isOn: Binding(
+                        get: { state.browserBookmarksEnabled },
+                        set: { state.toggleBrowserBookmarks($0) }
+                    )
+                )
+
+                browserToggleRow(
+                    symbol: "macwindow.on.rectangle",
+                    tint: .indigo,
+                    title: "Open Browser Tabs",
+                    subtitle: "Switch directly to open tabs in currently running browsers (<150 ms non-blocking snapshot; never launches closed browsers).",
+                    isOn: Binding(
+                        get: { state.browserOpenTabsEnabled },
+                        set: { state.toggleBrowserOpenTabs($0) }
+                    )
+                )
+
+                if state.browserBookmarksEnabled || state.browserOpenTabsEnabled {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.settingsBrowserGridSpacing) {
+                        Text("Enabled Browsers")
+                            .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: PerglassesTokens.settingsBrowserGridSpacing) {
+                            ForEach(BrowserKind.primarySettingsBrowsers) { browser in
+                                let active = state.enabledBrowsers.contains(browser)
+                                Button {
+                                    state.toggleBrowser(browser, enabled: !active)
+                                } label: {
+                                    HStack(spacing: PerglassesTokens.personalRowPillSpacing) {
+                                        Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                                        Text(browser.shortDisplayName)
+                                            .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                                    .padding(.horizontal, PerglassesTokens.settingsBrowserChipPaddingH)
+                                    .padding(.vertical, PerglassesTokens.settingsBrowserChipPaddingV)
+                                    .background(
+                                        RoundedRectangle(
+                                            cornerRadius: PerglassesTokens.settingsBrowserChipCornerRadius,
+                                            style: .continuous
+                                        )
+                                        .fill(active
+                                              ? Color.accentColor.opacity(PerglassesTokens.settingsBrowserChipFillOpacity)
+                                              : Color.primary.opacity(PerglassesTokens.settingsBrowserChipInactiveOpacity))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(
+                                            cornerRadius: PerglassesTokens.settingsBrowserChipCornerRadius,
+                                            style: .continuous
+                                        )
+                                        .strokeBorder(
+                                            active
+                                                ? Color.accentColor.opacity(PerglassesTokens.settingsBrowserChipStrokeOpacity)
+                                                : Color.clear,
+                                            lineWidth: PerglassesTokens.hairlineWidth
+                                        )
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(browser.displayName) browser search")
+                                .accessibilityAddTraits(active ? .isSelected : [])
+                            }
+                        }
+                    }
+                    .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
+                }
+            } header: {
+                Text("Browser Bookmarks & Tabs (Opt-In)")
+            } footer: {
+                Text("Chromium bookmarks are plain local JSON files. Safari bookmarks require Full Disk Access and are skipped silently if unavailable. Never shared with AI agents.")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Section("System Permissions") {
                 permissionRow(
                     symbol: "figure.stand",
@@ -1039,6 +1170,78 @@ struct PermissionsTrustSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private func personalDataToggleRow(
+        symbol: String,
+        tint: Color,
+        title: String,
+        subtitle: String,
+        status: PersonalDataAuthorizationStatus,
+        settingsURL: String,
+        isOn: Binding<Bool>
+    ) -> some View {
+        HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+            SettingsIconBadge(symbol: symbol, tint: tint, style: .row, dimmed: !isOn.wrappedValue)
+            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                HStack(spacing: PerglassesTokens.settingsRowTitleSpacing) {
+                    Text(title)
+                        .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                    SettingsStatusIndicator(
+                        label: status.label,
+                        tint: status.isGranted ? .green : (status.isBlocked ? .red : .secondary)
+                    )
+                }
+                Text(subtitle)
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+            HStack(spacing: PerglassesTokens.settingsControlSpacing) {
+                if status.isBlocked {
+                    Button("Open Settings…") {
+                        if let url = URL(string: settingsURL) {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .controlSize(.small)
+                }
+                Toggle("", isOn: isOn)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .accessibilityLabel("Enable \(title) search")
+            }
+        }
+        .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
+    }
+
+    @ViewBuilder
+    private func browserToggleRow(
+        symbol: String,
+        tint: Color,
+        title: String,
+        subtitle: String,
+        isOn: Binding<Bool>
+    ) -> some View {
+        HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+            SettingsIconBadge(symbol: symbol, tint: tint, style: .row, dimmed: !isOn.wrappedValue)
+            VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                Text(title)
+                    .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                Text(subtitle)
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .accessibilityLabel("Enable \(title)")
+        }
+        .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
     }
 
     @ViewBuilder

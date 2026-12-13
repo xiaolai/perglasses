@@ -62,6 +62,18 @@ nonisolated struct AppSettings: Sendable {
     /// When true (the default), Quick Search snapshots the frontmost application's enabled menu bar commands via
     /// Accessibility (silently skipped if Accessibility isn't granted).
     var menuBarSearchEnabled: Bool
+    /// Opt-in Contacts search in Quick Search (default OFF — zero TCC prompt until enabled).
+    var contactsSearchEnabled: Bool
+    /// Opt-in Calendar upcoming events & 1-click meeting join in Quick Search (default OFF — zero TCC prompt until enabled).
+    var calendarSearchEnabled: Bool
+    /// Opt-in Reminders search, completion & `remind <task>` creation (default OFF — zero TCC prompt until enabled).
+    var remindersSearchEnabled: Bool
+    /// Opt-in read-only browser bookmark search (Chrome/Arc/Brave/Edge/Vivaldi/Dia JSON + Safari plist; default OFF).
+    var browserBookmarksEnabled: Bool
+    /// Opt-in running-browser open-tab search & switch (default OFF — zero Automation prompt until enabled).
+    var browserOpenTabsEnabled: Bool
+    /// Enabled browser identifiers (raw values of `BrowserKind`) when bookmarks or open tabs are enabled.
+    var enabledBrowsers: [String]
 
     static let defaultHotkey = "cmd+shift+space"
     static let defaultClipboardHotkey = "cmd+opt+v"
@@ -136,7 +148,14 @@ nonisolated struct AppSettings: Sendable {
             defaultCurrency: Converter.resolvedDefaultCurrency(defaults.string(forKey: "defaultCurrency")),
             liveFXRatesEnabled: defaults.object(forKey: "liveFXRatesEnabled") == nil || defaults.bool(forKey: "liveFXRatesEnabled"),
             doubleTapCommandEnabled: defaults.bool(forKey: "doubleTapCommandEnabled"),
-            menuBarSearchEnabled: defaults.object(forKey: "menuBarSearchEnabled") == nil || defaults.bool(forKey: "menuBarSearchEnabled"))
+            menuBarSearchEnabled: defaults.object(forKey: "menuBarSearchEnabled") == nil || defaults.bool(forKey: "menuBarSearchEnabled"),
+            contactsSearchEnabled: defaults.bool(forKey: "contactsSearchEnabled"),
+            calendarSearchEnabled: defaults.bool(forKey: "calendarSearchEnabled"),
+            remindersSearchEnabled: defaults.bool(forKey: "remindersSearchEnabled"),
+            browserBookmarksEnabled: defaults.bool(forKey: "browserBookmarksEnabled"),
+            browserOpenTabsEnabled: defaults.bool(forKey: "browserOpenTabsEnabled"),
+            enabledBrowsers: defaults.stringArray(forKey: "enabledBrowsers")
+                ?? BrowserKind.allCases.map(\.rawValue))
     }
 
     /// A list of folders: a plist array, or paths joined with ":" (the form launch arguments use).
@@ -222,6 +241,30 @@ nonisolated struct AppSettings: Sendable {
 
     static func save(menuBarSearchEnabled: Bool) {
         defaults.set(menuBarSearchEnabled, forKey: "menuBarSearchEnabled")
+    }
+
+    static func save(contactsSearchEnabled: Bool) {
+        defaults.set(contactsSearchEnabled, forKey: "contactsSearchEnabled")
+    }
+
+    static func save(calendarSearchEnabled: Bool) {
+        defaults.set(calendarSearchEnabled, forKey: "calendarSearchEnabled")
+    }
+
+    static func save(remindersSearchEnabled: Bool) {
+        defaults.set(remindersSearchEnabled, forKey: "remindersSearchEnabled")
+    }
+
+    static func save(browserBookmarksEnabled: Bool) {
+        defaults.set(browserBookmarksEnabled, forKey: "browserBookmarksEnabled")
+    }
+
+    static func save(browserOpenTabsEnabled: Bool) {
+        defaults.set(browserOpenTabsEnabled, forKey: "browserOpenTabsEnabled")
+    }
+
+    static func save(enabledBrowsers: [String]) {
+        defaults.set(enabledBrowsers, forKey: "enabledBrowsers")
     }
 
     /// Expands "~" and resolves symlinks, so crawled paths match the paths FSEvents reports.
