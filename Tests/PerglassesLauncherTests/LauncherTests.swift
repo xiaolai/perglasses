@@ -449,4 +449,30 @@ import PerglassesCore
         #expect(Set(store.actions.map(\.id)).count == 2)
         #expect(Set(store.actions.compactMap(\.hotkey)) == ["opt+cmd+7", "opt+cmd+6"])
     }
+
+    @Test func quickSearchPanelIsNonActivatingAndCmdQNeverQuitsApp() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let panelSrc = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PerglassesApp/Search/SearchPanel.swift"),
+            encoding: .utf8
+        )
+        #expect(panelSrc.contains(".nonactivatingPanel"))
+        #expect(!panelSrc.contains("bringAppToFront()"))
+
+        let appSrc = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PerglassesApp/App/App.swift"),
+            encoding: .utf8
+        )
+        #expect(appSrc.contains("applicationShouldTerminate"))
+        #expect(appSrc.contains("closeFrontmostWindowForCmdQ"))
+
+        let statusMenuSrc = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PerglassesApp/MenuBar/StatusMenu.swift"),
+            encoding: .utf8
+        )
+        #expect(!statusMenuSrc.contains(#"ActionMenuItem("Quit Perglasses", key: "q")"#))
+    }
 }

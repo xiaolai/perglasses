@@ -148,6 +148,7 @@ final class SearchPanelController {
     @ObservationIgnored private var keyMonitor: Any?
     @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var resignObserver: NSObjectProtocol?
+    @ObservationIgnored private var panelResignKeyObserver: NSObjectProtocol?
     @ObservationIgnored private var keyWindowObserver: NSObjectProtocol?
     @ObservationIgnored private var shownAt = Date.distantPast
     @ObservationIgnored private var fading = false
@@ -297,16 +298,14 @@ final class SearchPanelController {
         let window = self.window ?? makeWindow()
         placeWindow(window)
         if AppController.offscreen { return }
-        if NSApp.activationPolicy() == .regular, !NSApp.isActive {
-            NSApp.setActivationPolicy(.accessory)
-            withoutDockIcon = true
-        }
-        bringAppToFront()
+        // Non-activating floating panel: floats over the user's active app WITHOUT activating NSApp,
+        // so open SearchWindow / SettingsWindow never jump forward behind the quick search bar.
         fading = false
         window.ignoresMouseEvents = false
         window.canHide = true
         if !window.isVisible { window.alphaValue = 0 }
-        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        window.makeKey()
         let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Self.fadeIn
         if duration == 0 {
             window.alphaValue = 1
@@ -741,6 +740,18 @@ final class SearchPanelController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.hide() }
         }
+        if let window {
+            panelResignKeyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.isPreviewing else { return }
+                    if Date().timeIntervalSince(self.shownAt) >= 0.25 {
+                        self.hide()
+                    }
+                }
+            }
+        }
         keyWindowObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -760,10 +771,11 @@ final class SearchPanelController {
         for monitor in [keyMonitor, mouseMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         keyMonitor = nil
         mouseMonitor = nil
-        for observer in [resignObserver, keyWindowObserver].compactMap({ $0 }) {
+        for observer in [resignObserver, panelResignKeyObserver, keyWindowObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(observer)
         }
         resignObserver = nil
+        panelResignKeyObserver = nil
         keyWindowObserver = nil
     }
 
@@ -866,9 +878,24 @@ final class SearchPanelController {
         case 40 where modifiers == .command:  // ⌘K Action Palette
             toggleActionPalette()
             return true
-        case 12 where modifiers == .command:  // ⌘Q Quit selected running app
-            guard case let .app(item, true) = selectedEntry, let bundleID = item.bundleID else { return false }
-            quitApp(bundleID: bundleID, name: item.name)
+        case 12 where modifiers == .command:  // ⌘Q: quit selected running app if applicable, else hide panel (never quit Perglasses)
+            if case let .app(item, true) = selectedEntry, let bundleID = item.bundleID {
+                quitApp(bundleID: bundleID, name: item.name)
+            } else {
+                hide()
+            }
+            return true
+        case 0 where modifiers == .command:  // ⌘A Select All inside non-activating panel search field
+            field?.currentEditor()?.selectAll(nil)
+            return true
+        case 9 where modifiers == .command:  // ⌘V Paste inside non-activating panel search field
+            field?.currentEditor()?.paste(nil)
+            return true
+        case 7 where modifiers == .command:  // ⌘X Cut inside non-activating panel search field
+            field?.currentEditor()?.cut(nil)
+            return true
+        case 6 where modifiers == .command:  // ⌘Z Undo inside non-activating panel search field
+            field?.currentEditor()?.undoManager?.undo()
             return true
         case 46 where modifiers == .command && mode == .clipboard:  // ⌘M fastAppend merge
             mergeLatestClipboard()
@@ -916,7 +943,10 @@ final class SearchPanelController {
             return true
         case 8 where modifiers == .command:
             let textSelected = (field?.currentEditor()?.selectedRange.length ?? 0) > 0
-            if textSelected, !navigated { return false }
+            if textSelected, !navigated {
+                field?.currentEditor()?.copy(nil)
+                return true
+            }
             copySelected()
             return true
         default:
@@ -1297,12 +1327,7 @@ final class SearchPanelController {
     }
 
     private func dismiss() {
-        window?.canHide = false
-        let windows = NSApp.windows.filter { $0 !== window && $0.canHide && $0.isVisible }
-        windows.forEach { $0.canHide = false }
         hide()
-        NSApp.hide(nil)
-        windows.forEach { $0.canHide = true }
     }
 
     private func flash(_ text: String) {
@@ -1391,7 +1416,7 @@ final class SearchPanelWindow: NSPanel, QLPreviewPanelDataSource {
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: SearchPanelController.width,
                                        height: SearchPanelController.fieldHeight),
-                   styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: true)
+                   styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: true)
         isFloatingPanel = true
         level = .floating
         hidesOnDeactivate = false

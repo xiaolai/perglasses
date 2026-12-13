@@ -187,7 +187,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         if onCheckForUpdates != nil, model.updateAvailable == nil {
             menu.addItem(ActionMenuItem("Check for Updates…") { [weak self] in self?.onCheckForUpdates?() })
         }
-        menu.addItem(ActionMenuItem("Quit Perglasses", key: "q") { NSApp.terminate(nil) })
+        menu.addItem(ActionMenuItem("Quit Perglasses") { AppDelegate.requestExplicitQuit() })
     }
 
     /// The menu as text, for the -debugMenu launch argument (menus can't be clicked from a script).

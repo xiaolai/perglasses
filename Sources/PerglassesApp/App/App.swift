@@ -7,6 +7,12 @@ import PerglassesControl
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var app: AppController?
     private var viewMenuController: ViewMenuController?
+    static var allowExplicitTerminate = false
+
+    static func requestExplicitQuit() {
+        allowExplicitTerminate = true
+        NSApp.terminate(nil)
+    }
 
     static func main() {
         signal(SIGPIPE, SIG_IGN)   // a helper that just exited must surface as a write error, not kill the app
@@ -56,6 +62,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// `⌘Q` closes/hides the active Perglasses window instead of quitting the menu-bar launcher.
+    /// Explicit Menu Bar / App Menu "Quit Perglasses", AppleEvents, and macOS shutdown still terminate cleanly.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if Self.allowExplicitTerminate || DebugHooks.drivesUI {
+            return .terminateNow
+        }
+        if let event = NSApp.currentEvent,
+           event.type == .keyDown,
+           event.modifierFlags.contains(.command),
+           event.charactersIgnoringModifiers?.lowercased() == "q" {
+            app?.closeFrontmostWindowForCmdQ()
+            return .terminateCancel
+        }
+        return .terminateNow
+    }
+
     /// Another copy is running (a second copy of the app, launched from elsewhere). Dev and test runs, which keep their
     /// own settings, index and models (`-defaultsSuite`), run alongside an installed Perglasses that's in use.
     private func isAlreadyRunning() -> Bool {
@@ -92,7 +114,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)),
                         keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Perglasses", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(ActionMenuItem("Close Window", key: "q") { [weak app] in
+            app?.closeFrontmostWindowForCmdQ()
+        })
+        appMenu.addItem(ActionMenuItem("Quit Perglasses") {
+            AppDelegate.requestExplicitQuit()
+        })
 
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(ActionMenuItem("New Search", key: "n") { [weak app] in app?.showSearchWindow(query: "") })

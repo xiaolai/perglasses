@@ -450,6 +450,23 @@ final class AppController {
         settingsWindow.show(tab)
     }
 
+    /// Invoked on `⌘Q`: hides the quick search panel or closes the key window while keeping Perglasses alive in the menu bar.
+    func closeFrontmostWindowForCmdQ() {
+        if panel.isVisible {
+            panel.hide()
+            return
+        }
+        if let key = NSApp.keyWindow {
+            key.performClose(nil)
+            return
+        }
+        if settingsWindow.isVisible {
+            settingsWindow.liveWindow?.performClose(nil)
+        } else if searchWindow.isVisible {
+            searchWindow.close()
+        }
+    }
+
     func showOnboarding() {
         let onboarding = self.onboarding ?? OnboardingController(app: self)
         self.onboarding = onboarding
