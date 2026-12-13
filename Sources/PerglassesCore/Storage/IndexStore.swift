@@ -93,9 +93,9 @@ public final class IndexStore {
             throw Database.Failure(message: "this index was made by a newer \(AppPaths.productName) (schema \(version))")
         }
         guard version < Self.schemaVersion else { return }
-        // The app and its helper can open the index at the same moment: one migrates while the other waits for it (up
-        // to a minute, not the usual 5 s), then sees it done.
-        try db.execute("PRAGMA busy_timeout = 60000")
+        // The app and its helper can open the index at the same moment: one migrates while the other waits for it,
+        // then sees it done.
+        try db.execute("PRAGMA busy_timeout = 300000")
         defer { try? db.execute("PRAGMA busy_timeout = 5000") }
         try db.transaction {
             try db.query("PRAGMA user_version") { version = $0.int(0) }
@@ -203,33 +203,35 @@ public final class IndexStore {
     /// (`NLTokenizer` + CJK bigrams). Pure-ASCII rows are skipped; zero vectors or files are touched or re-embedded.
     private func migrateMultilingualFTS() throws {
         var lastRowID: Int64 = 0
-        let batchSize: Int64 = 4000
+        let batchSize: Int64 = 2000
         while true {
             var count = 0
-            var updates: [(rowid: Int64, name: String, body: String, original: String?)] = []
-            try db.query(
-                "SELECT rowid, name, body, original FROM fts WHERE rowid > ? ORDER BY rowid LIMIT ?",
-                [.int(lastRowID), .int(batchSize)]
-            ) { row in
-                count += 1
-                let rowid = row.int(0)
-                lastRowID = rowid
-                let name = row.text(1) ?? ""
-                let body = row.text(2) ?? ""
-                let original = row.text(3)
-                let rawBody = original ?? body
-                let newName = SearchText.indexable(name)
-                let newBody = SearchText.indexable(rawBody)
-                let newOriginal: String? = (newBody == rawBody) ? nil : rawBody
-                if newName != name || newBody != body || newOriginal != original {
-                    updates.append((rowid, newName, newBody, newOriginal))
+            try autoreleasepool {
+                var updates: [(rowid: Int64, name: String, body: String, original: String?)] = []
+                try db.query(
+                    "SELECT rowid, name, body, original FROM fts WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                    [.int(lastRowID), .int(batchSize)]
+                ) { row in
+                    count += 1
+                    let rowid = row.int(0)
+                    lastRowID = rowid
+                    let name = row.text(1) ?? ""
+                    let body = row.text(2) ?? ""
+                    let original = row.text(3)
+                    let rawBody = original ?? body
+                    let newName = SearchText.indexable(name)
+                    let newBody = SearchText.indexable(rawBody)
+                    let newOriginal: String? = (newBody == rawBody) ? nil : rawBody
+                    if newName != name || newBody != body || newOriginal != original {
+                        updates.append((rowid, newName, newBody, newOriginal))
+                    }
                 }
-            }
-            for u in updates {
-                try db.run(
-                    "UPDATE fts SET name = ?, body = ?, original = ? WHERE rowid = ?",
-                    [.text(u.name), .text(u.body), .optional(u.original), .int(u.rowid)]
-                )
+                for u in updates {
+                    try db.run(
+                        "UPDATE fts SET name = ?, body = ?, original = ? WHERE rowid = ?",
+                        [.text(u.name), .text(u.body), .optional(u.original), .int(u.rowid)]
+                    )
+                }
             }
             if count < Int(batchSize) { break }
         }
