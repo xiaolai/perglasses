@@ -16,11 +16,20 @@ struct EntryPreviewPane: View {
                 PreviewPane(row: row, imageSize: PerglassesTokens.panelPreviewImageSize,
                             open: { controller.openSelected() })
                 previewActionBar {
-                    Button(row.openTitle) { controller.openSelected() }
-                        .keyboardShortcut(.defaultAction)
-                        .controlSize(.small)
-                    Button(L10n.tr("Show in Finder")) { controller.revealSelected() }
-                        .controlSize(.small)
+                    PreviewIconButton(
+                        symbol: "arrow.up.forward.app",
+                        tooltip: row.openTitle,
+                        prominent: true,
+                        defaultAction: true
+                    ) { controller.openSelected() }
+                    PreviewIconButton(
+                        symbol: "folder",
+                        tooltip: L10n.tr("Show in Finder")
+                    ) { controller.revealSelected() }
+                    PreviewIconButton(
+                        symbol: "ellipsis.circle",
+                        tooltip: L10n.tr("Actions (⌘K)")
+                    ) { controller.toggleActionPalette() }
                 }
             }
         case let .app(item, isRunning):
@@ -85,15 +94,21 @@ struct EntryPreviewPane: View {
                 }
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Open")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "arrow.up.forward.app",
+                        tooltip: L10n.tr("Open"),
+                        prominent: true
+                    ) { controller.openSelected() }
                     if !item.isSystemSetting {
-                        Button(L10n.tr("Show in Finder")) { controller.revealSelected() }
-                            .controlSize(.small)
+                        PreviewIconButton(
+                            symbol: "folder",
+                            tooltip: L10n.tr("Show in Finder")
+                        ) { controller.revealSelected() }
                     }
-                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
-                        .controlSize(.small)
+                    PreviewIconButton(
+                        symbol: "ellipsis.circle",
+                        tooltip: L10n.tr("Actions (⌘K)")
+                    ) { controller.toggleActionPalette() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -151,9 +166,11 @@ struct EntryPreviewPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Run Menu Command (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "play.fill",
+                        tooltip: L10n.tr("Run Menu Command (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -218,9 +235,11 @@ struct EntryPreviewPane: View {
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Run Shortcut (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "play.fill",
+                        tooltip: L10n.tr("Run Shortcut (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -258,9 +277,11 @@ struct EntryPreviewPane: View {
                 }
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Copy Result (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "doc.on.doc",
+                        tooltip: L10n.tr("Copy Result (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -314,12 +335,16 @@ struct EntryPreviewPane: View {
                 }
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Copy Result (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "doc.on.doc",
+                        tooltip: L10n.tr("Copy Result (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                     if conv.rawValue != conv.formattedValue {
-                        Button(L10n.tr("Copy Raw (⇧↩)")) { controller.copyConversionRaw(conv) }
-                            .controlSize(.small)
+                        PreviewIconButton(
+                            symbol: "number",
+                            tooltip: L10n.tr("Copy Raw (⇧↩)")
+                        ) { controller.copyConversionRaw(conv) }
                     }
                 }
             }
@@ -376,11 +401,12 @@ struct EntryPreviewPane: View {
                 }
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(controller.launcher.autoPaste.isAccessibilityTrusted ? L10n.tr("Paste (↩)") : L10n.tr("Copy (↩)")) {
-                        controller.openSelected()
-                    }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    let willPaste = controller.launcher.autoPaste.isAccessibilityTrusted
+                    PreviewIconButton(
+                        symbol: willPaste ? "doc.on.clipboard" : "doc.on.doc",
+                        tooltip: willPaste ? L10n.tr("Paste (↩)") : L10n.tr("Copy (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                     Text(LocaleFormatters.byteCount(item.byteSize))
                         .font(.system(size: PerglassesTokens.fontCaption).monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -401,9 +427,11 @@ struct EntryPreviewPane: View {
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Browse Snippets (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "text.badge.plus",
+                        tooltip: L10n.tr("Browse Snippets (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -426,13 +454,12 @@ struct EntryPreviewPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(item.autoPaste && controller.launcher.autoPaste.isAccessibilityTrusted
-                           ? L10n.tr("Paste Snippet (↩)")
-                           : L10n.tr("Copy Snippet (↩)")) {
-                        controller.openSelected()
-                    }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    let willPaste = item.autoPaste && controller.launcher.autoPaste.isAccessibilityTrusted
+                    PreviewIconButton(
+                        symbol: willPaste ? "doc.on.clipboard" : "doc.on.doc",
+                        tooltip: willPaste ? L10n.tr("Paste Snippet (↩)") : L10n.tr("Copy Snippet (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -489,9 +516,11 @@ struct EntryPreviewPane: View {
                 }
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Run Reflex (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "bolt.fill",
+                        tooltip: L10n.tr("Run Reflex (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -519,9 +548,11 @@ struct EntryPreviewPane: View {
                 }
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Run Action (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "play.fill",
+                        tooltip: L10n.tr("Run Action (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -541,9 +572,11 @@ struct EntryPreviewPane: View {
                 }
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Apply Layout (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "macwindow.on.rectangle",
+                        tooltip: L10n.tr("Apply Layout (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -564,9 +597,11 @@ struct EntryPreviewPane: View {
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Copy Glyph (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "doc.on.doc",
+                        tooltip: L10n.tr("Copy Glyph (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -611,13 +646,19 @@ struct EntryPreviewPane: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 previewActionBar {
-                    Button(L10n.tr("Open in Dictionary (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
-                    Button(L10n.tr("Copy (⌘C)")) { controller.copySelected() }
-                        .controlSize(.small)
-                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
-                        .controlSize(.small)
+                    PreviewIconButton(
+                        symbol: "book.closed",
+                        tooltip: L10n.tr("Open in Dictionary (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
+                    PreviewIconButton(
+                        symbol: "doc.on.doc",
+                        tooltip: L10n.tr("Copy (⌘C)")
+                    ) { controller.copySelected() }
+                    PreviewIconButton(
+                        symbol: "ellipsis.circle",
+                        tooltip: L10n.tr("Actions (⌘K)")
+                    ) { controller.toggleActionPalette() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -700,28 +741,40 @@ struct EntryPreviewPane: View {
                 Spacer(minLength: 0)
                 previewActionBar {
                     if let email = person.primaryEmail {
-                        Button(L10n.tr("Copy Email")) { controller.copyText(email, label: L10n.fmt("Copied %@", email)) }
-                            .controlSize(.small)
-                            .buttonStyle(.borderedProminent)
+                        PreviewIconButton(
+                            symbol: "envelope",
+                            tooltip: L10n.tr("Copy Email"),
+                            prominent: true
+                        ) { controller.copyText(email, label: L10n.fmt("Copied %@", email)) }
                     } else if let phone = person.primaryPhone {
-                        Button(L10n.tr("Copy Phone")) { controller.copyText(phone, label: L10n.fmt("Copied %@", phone)) }
-                            .controlSize(.small)
-                            .buttonStyle(.borderedProminent)
+                        PreviewIconButton(
+                            symbol: "phone",
+                            tooltip: L10n.tr("Copy Phone"),
+                            prominent: true
+                        ) { controller.copyText(phone, label: L10n.fmt("Copied %@", phone)) }
                     }
                     if let phone = person.primaryPhone, person.primaryEmail != nil {
-                        Button(L10n.tr("Copy Phone")) { controller.copyText(phone, label: L10n.fmt("Copied %@", phone)) }
-                            .controlSize(.small)
+                        PreviewIconButton(
+                            symbol: "phone",
+                            tooltip: L10n.tr("Copy Phone")
+                        ) { controller.copyText(phone, label: L10n.fmt("Copied %@", phone)) }
                     }
                     if let mailto = person.mailtoURL {
-                        Button(L10n.tr("Mail")) { controller.openExternalURL(mailto) }
-                            .controlSize(.small)
+                        PreviewIconButton(
+                            symbol: "paperplane",
+                            tooltip: L10n.tr("Mail")
+                        ) { controller.openExternalURL(mailto) }
                     }
                     if let ft = person.faceTimeURL {
-                        Button(L10n.tr("FaceTime")) { controller.openExternalURL(ft) }
-                            .controlSize(.small)
+                        PreviewIconButton(
+                            symbol: "video",
+                            tooltip: L10n.tr("FaceTime")
+                        ) { controller.openExternalURL(ft) }
                     }
-                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
-                        .controlSize(.small)
+                    PreviewIconButton(
+                        symbol: "ellipsis.circle",
+                        tooltip: L10n.tr("Actions (⌘K)")
+                    ) { controller.toggleActionPalette() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -801,21 +854,29 @@ struct EntryPreviewPane: View {
                 Spacer(minLength: 0)
                 previewActionBar {
                     if let meeting = ev.meetingLink {
-                        Button(L10n.fmt("Join %@ (↩)", meeting.providerName)) { controller.joinMeeting(meeting) }
-                            .controlSize(.small)
-                            .buttonStyle(.borderedProminent)
-                            .tint(.green)
-                        Button(L10n.tr("Copy Link")) {
+                        PreviewIconButton(
+                            symbol: "video.fill",
+                            tooltip: L10n.fmt("Join %@ (↩)", meeting.providerName),
+                            prominent: true,
+                            tint: .green
+                        ) { controller.joinMeeting(meeting) }
+                        PreviewIconButton(
+                            symbol: "link",
+                            tooltip: L10n.tr("Copy Link")
+                        ) {
                             controller.copyText(meeting.url.absoluteString, label: L10n.fmt("Copied %@ link", meeting.providerName))
                         }
-                        .controlSize(.small)
                     } else {
-                        Button(L10n.tr("Open in Calendar (↩)")) { controller.openCalendarApp(ev) }
-                            .controlSize(.small)
-                            .buttonStyle(.borderedProminent)
+                        PreviewIconButton(
+                            symbol: "calendar",
+                            tooltip: L10n.tr("Open in Calendar (↩)"),
+                            prominent: true
+                        ) { controller.openCalendarApp(ev) }
                     }
-                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
-                        .controlSize(.small)
+                    PreviewIconButton(
+                        symbol: "ellipsis.circle",
+                        tooltip: L10n.tr("Actions (⌘K)")
+                    ) { controller.toggleActionPalette() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -851,13 +912,15 @@ struct EntryPreviewPane: View {
                 }
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(rem.isCompleted ? L10n.tr("Mark Incomplete (↩)") : L10n.tr("Mark Complete (↩)")) {
-                        controller.toggleReminder(rem)
-                    }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
-                    Button(L10n.tr("Open in Reminders")) { controller.openRemindersApp() }
-                        .controlSize(.small)
+                    PreviewIconButton(
+                        symbol: rem.isCompleted ? "arrow.uturn.backward" : "checkmark",
+                        tooltip: rem.isCompleted ? L10n.tr("Mark Incomplete (↩)") : L10n.tr("Mark Complete (↩)"),
+                        prominent: true
+                    ) { controller.toggleReminder(rem) }
+                    PreviewIconButton(
+                        symbol: "checklist",
+                        tooltip: L10n.tr("Open in Reminders")
+                    ) { controller.openRemindersApp() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -882,9 +945,11 @@ struct EntryPreviewPane: View {
                 }
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Add Reminder (↩)")) { controller.createQuickReminder(cmd) }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "plus",
+                        tooltip: L10n.tr("Add Reminder (↩)"),
+                        prominent: true
+                    ) { controller.createQuickReminder(cmd) }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -933,13 +998,19 @@ struct EntryPreviewPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Switch to Tab (↩)")) { controller.activateBrowserTab(tab) }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
-                    Button(L10n.tr("Copy URL (⌘C)")) { controller.copyText(tab.url.absoluteString, label: L10n.tr("Copied URL")) }
-                        .controlSize(.small)
-                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
-                        .controlSize(.small)
+                    PreviewIconButton(
+                        symbol: "safari",
+                        tooltip: L10n.tr("Switch to Tab (↩)"),
+                        prominent: true
+                    ) { controller.activateBrowserTab(tab) }
+                    PreviewIconButton(
+                        symbol: "link",
+                        tooltip: L10n.tr("Copy URL (⌘C)")
+                    ) { controller.copyText(tab.url.absoluteString, label: L10n.tr("Copied URL")) }
+                    PreviewIconButton(
+                        symbol: "ellipsis.circle",
+                        tooltip: L10n.tr("Actions (⌘K)")
+                    ) { controller.toggleActionPalette() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -990,13 +1061,19 @@ struct EntryPreviewPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Open Bookmark (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
-                    Button(L10n.tr("Copy URL (⌘C)")) { controller.copyText(bm.url.absoluteString, label: L10n.tr("Copied URL")) }
-                        .controlSize(.small)
-                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
-                        .controlSize(.small)
+                    PreviewIconButton(
+                        symbol: "safari",
+                        tooltip: L10n.tr("Open Bookmark (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
+                    PreviewIconButton(
+                        symbol: "link",
+                        tooltip: L10n.tr("Copy URL (⌘C)")
+                    ) { controller.copyText(bm.url.absoluteString, label: L10n.tr("Copied URL")) }
+                    PreviewIconButton(
+                        symbol: "ellipsis.circle",
+                        tooltip: L10n.tr("Actions (⌘K)")
+                    ) { controller.toggleActionPalette() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1016,9 +1093,11 @@ struct EntryPreviewPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Copy Output (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "doc.on.doc",
+                        tooltip: L10n.tr("Copy Output (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1068,11 +1147,15 @@ struct EntryPreviewPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Focus Window (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
-                    Button(L10n.tr("Actions (Tab)")) { controller.toggleActionPalette() }
-                        .controlSize(.small)
+                    PreviewIconButton(
+                        symbol: "macwindow",
+                        tooltip: L10n.tr("Focus Window (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
+                    PreviewIconButton(
+                        symbol: "ellipsis.circle",
+                        tooltip: L10n.tr("Actions (Tab)")
+                    ) { controller.toggleActionPalette() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1110,11 +1193,15 @@ struct EntryPreviewPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(dev.isDefault ? L10n.tr("Active Output ✓") : L10n.tr("Switch Output (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
-                    Button(L10n.tr("Copy Name (⌘C)")) { controller.copySelected() }
-                        .controlSize(.small)
+                    PreviewIconButton(
+                        symbol: "speaker.wave.2.fill",
+                        tooltip: dev.isDefault ? L10n.tr("Active Output ✓") : L10n.tr("Switch Output (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
+                    PreviewIconButton(
+                        symbol: "doc.on.doc",
+                        tooltip: L10n.tr("Copy Name (⌘C)")
+                    ) { controller.copySelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1159,13 +1246,12 @@ struct EntryPreviewPane: View {
                 }
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(controller.pendingConfirmCommand == cmd.kind
-                           ? L10n.fmt("Confirm %@", cmd.title)
-                           : L10n.fmt("Run %@", cmd.title)) {
-                        controller.openSelected()
-                    }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                    let confirming = controller.pendingConfirmCommand == cmd.kind
+                    PreviewIconButton(
+                        symbol: confirming ? "checkmark" : "play.fill",
+                        tooltip: confirming ? L10n.fmt("Confirm %@", cmd.title) : L10n.fmt("Run %@", cmd.title),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1183,9 +1269,11 @@ struct EntryPreviewPane: View {
                     .ltrPinned()
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Open in Browser (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "globe",
+                        tooltip: L10n.tr("Open in Browser (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1203,11 +1291,15 @@ struct EntryPreviewPane: View {
                     .ltrPinned()
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(p.isDirectory ? L10n.tr("Browse (→)") : L10n.tr("Open (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
-                    Button(L10n.tr("Actions (⌘K)")) { controller.toggleActionPalette() }
-                        .controlSize(.small)
+                    PreviewIconButton(
+                        symbol: p.isDirectory ? "folder" : "arrow.up.forward.app",
+                        tooltip: p.isDirectory ? L10n.tr("Browse (→)") : L10n.tr("Open (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
+                    PreviewIconButton(
+                        symbol: "ellipsis.circle",
+                        tooltip: L10n.tr("Actions (⌘K)")
+                    ) { controller.toggleActionPalette() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1227,9 +1319,11 @@ struct EntryPreviewPane: View {
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 0)
                 previewActionBar {
-                    Button(L10n.tr("Run Script (↩)")) { controller.openSelected() }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
+                    PreviewIconButton(
+                        symbol: "play.fill",
+                        tooltip: L10n.tr("Run Script (↩)"),
+                        prominent: true
+                    ) { controller.openSelected() }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1245,6 +1339,77 @@ struct EntryPreviewPane: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+/// Circular SF Symbol action button with localized tooltip and VoiceOver label for the preview pane.
+private struct PreviewIconButton: View {
+    let symbol: String
+    let tooltip: String
+    var prominent: Bool = false
+    var tint: Color = .accentColor
+    var defaultAction: Bool = false
+    let action: () -> Void
+    @State private var isHovering = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let secondaryForeground = isDark
+            ? Color.white.opacity(PerglassesTokens.previewIconButtonSymbolOpacityDark)
+            : Color.black.opacity(PerglassesTokens.previewIconButtonSymbolOpacityLight)
+        let secondaryFill = isDark
+            ? Color.white.opacity(
+                isHovering
+                    ? PerglassesTokens.previewIconButtonHoverFillOpacityDark
+                    : PerglassesTokens.previewIconButtonFillOpacityDark
+            )
+            : Color.black.opacity(
+                isHovering
+                    ? PerglassesTokens.previewIconButtonHoverFillOpacityLight
+                    : PerglassesTokens.previewIconButtonFillOpacityLight
+            )
+        let secondaryStroke = isDark
+            ? Color.white.opacity(PerglassesTokens.previewIconButtonStrokeOpacityDark)
+            : Color.black.opacity(PerglassesTokens.previewIconButtonStrokeOpacityLight)
+
+        let base = Button(action: action) {
+            Image(systemName: symbol)
+                .symbolRenderingMode(.monochrome)
+                .font(.system(
+                    size: PerglassesTokens.previewIconButtonSymbolSize,
+                    weight: prominent ? .semibold : .medium
+                ))
+                .foregroundStyle(prominent ? Color.white : secondaryForeground)
+                .frame(
+                    width: PerglassesTokens.previewIconButtonSize,
+                    height: PerglassesTokens.previewIconButtonSize
+                )
+                .background(
+                    Circle().fill(
+                        prominent
+                            ? tint.opacity(isHovering ? PerglassesTokens.panelSelectionDetailOpacity : 1)
+                            : secondaryFill
+                    )
+                )
+                .overlay(
+                    Circle().strokeBorder(
+                        prominent ? Color.clear : secondaryStroke,
+                        lineWidth: PerglassesTokens.hairlineWidth
+                    )
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
+
+        if defaultAction {
+            base.keyboardShortcut(.defaultAction)
+        } else {
+            base
+        }
     }
 }
 

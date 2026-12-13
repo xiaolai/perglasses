@@ -262,7 +262,8 @@ struct SearchPanelView: View {
                         WeakerExplainer(count: controller.results.weaker.count, expanded: controller.showWeaker)
                     }
                 }
-                .padding(PerglassesTokens.panelPreviewPadding)
+                .padding(.top, PerglassesTokens.panelPreviewPadding)
+                .padding(.horizontal, PerglassesTokens.panelPreviewPadding)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
