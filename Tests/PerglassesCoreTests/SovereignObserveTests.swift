@@ -324,4 +324,151 @@ struct SovereignObserveTests {
         #expect(emptyCaller.scopeEmpty == true)
         #expect(emptyCaller.hits.isEmpty)
     }
+
+    @Test("Forge P0-2: Caller root narrowing CANNOT reopen excluded directories or their subfolders")
+    func callerRootNarrowingCannotReopenExcludedDirectories() throws {
+        let root = try makeFixtureDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let indexDir = root.appendingPathComponent("index", isDirectory: true)
+        let approvedDir = root.appendingPathComponent("approved", isDirectory: true)
+        let excludedDir = approvedDir.appendingPathComponent("private", isDirectory: true)
+        let excludedSub = excludedDir.appendingPathComponent("vault", isDirectory: true)
+        let store = try IndexStore(directory: indexDir)
+
+        _ = try writeIndexedDoc(store: store, at: approvedDir.appendingPathComponent("public.txt"), inode: 1, text: "exclusion bypass marker")
+        _ = try writeIndexedDoc(store: store, at: excludedDir.appendingPathComponent("secret1.txt"), inode: 2, text: "exclusion bypass marker")
+        _ = try writeIndexedDoc(store: store, at: excludedSub.appendingPathComponent("secret2.txt"), inode: 3, text: "exclusion bypass marker")
+
+        let observe = ObserveService(
+            indexDirectory: indexDir,
+            approvedRoots: [approvedDir.path],
+            excludedFolders: [excludedDir.path]
+        )
+
+        // Baseline search sees only public.txt
+        let base = try observe.search(ObserveRequest(query: "exclusion bypass marker"))
+        #expect(base.hits.count == 1)
+        #expect(base.hits[0].hit.path.hasSuffix("public.txt"))
+
+        // Narrowing directly to excludedDir or excludedDir/vault MUST fail closed with 0 hits!
+        let directExcluded = try observe.search(ObserveRequest(query: "exclusion bypass marker", callerRoots: [excludedDir.path]))
+        #expect(directExcluded.scopeEmpty == true)
+        #expect(directExcluded.hits.isEmpty)
+
+        let nestedExcluded = try observe.search(ObserveRequest(query: "exclusion bypass marker", callerRoots: [excludedSub.path]))
+        #expect(nestedExcluded.scopeEmpty == true)
+        #expect(nestedExcluded.hits.isEmpty)
+    }
+
+    @Test("Forge P0-3: Segment text fetch re-verifies scope and ranked path ownership against rowid reuse")
+    func segmentTextFetchRejectsOutOfScopeAndReusedPaths() throws {
+        let root = try makeFixtureDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let indexDir = root.appendingPathComponent("index", isDirectory: true)
+        let approvedDir = root.appendingPathComponent("approved", isDirectory: true)
+        let outsideDir = root.appendingPathComponent("outside", isDirectory: true)
+        let store = try IndexStore(directory: indexDir)
+
+        let approvedFile = approvedDir.appendingPathComponent("ok.txt")
+        let outsideFile = outsideDir.appendingPathComponent("secret.txt")
+        let okID = try writeIndexedDoc(store: store, at: approvedFile, inode: 1, text: "authorized document body")
+        let secretID = try writeIndexedDoc(store: store, at: outsideFile, inode: 2, text: "confidential out of scope body")
+
+        var okSeg: Int64 = 0
+        var secretSeg: Int64 = 0
+        try store.db.query("SELECT id FROM segments WHERE file = ? AND kind = 'chunk' LIMIT 1", [.int(okID)]) { okSeg = $0.int(0) }
+        try store.db.query("SELECT id FROM segments WHERE file = ? AND kind = 'chunk' LIMIT 1", [.int(secretID)]) { secretSeg = $0.int(0) }
+
+        let searcher = try Searcher(store: store, loadVectors: false)
+        let scope = SearchScopePolicy(roots: [approvedDir.path])
+
+        // Out-of-scope segment MUST be dropped even when passed directly to `texts(ofSegments:scope:)`
+        let scopedTexts = try searcher.texts(
+            ofSegments: [okSeg, secretSeg],
+            scope: scope,
+            expectedPathsBySegment: [okSeg: approvedFile.path, secretSeg: approvedFile.path]
+        )
+        #expect(scopedTexts[okSeg]?.contains("authorized document body") == true)
+        #expect(scopedTexts[secretSeg] == nil)
+
+        // Mismatched expected path (simulating concurrent delete + rowid reuse to another file) MUST also be dropped!
+        let mismatchedTexts = try searcher.texts(
+            ofSegments: [okSeg],
+            scope: scope,
+            expectedPathsBySegment: [okSeg: approvedDir.appendingPathComponent("different.txt").path]
+        )
+        #expect(mismatchedTexts[okSeg] == nil)
+    }
+
+    @Test("Forge P1-5: Scoped keyword ranking with >500 authorized files still pushes kind filter before BM25 LIMIT")
+    func scopedKeywordSearchOver500FilesNeverStarvesAuthorizedKind() throws {
+        let root = try makeFixtureDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let indexDir = root.appendingPathComponent("index", isDirectory: true)
+        let docsDir = root.appendingPathComponent("docs", isDirectory: true)
+        let store = try IndexStore(directory: indexDir)
+
+        // Insert 550 high-frequency `.photo` files + 1 `.doc` file inside the same approved root.
+        // Because authorized count > 500, Searcher uses the `files` SQL join path instead of `IN (...)`.
+        try store.db.transaction {
+            for i in 1...550 {
+                let p = docsDir.appendingPathComponent("img-\(i).jpg").path
+                let fid = try store.insert(Candidate(path: p, kind: .image, size: 100, mtime: 1_800_000_000, inode: UInt64(i), device: 1))
+                try store.addSegment(
+                    file: fid,
+                    kind: .ocr,
+                    modality: .none,
+                    loc: nil,
+                    text: "starvationtoken starvationtoken starvationtoken starvationtoken",
+                    vector: nil
+                )
+                try store.finish(fid, state: "done")
+            }
+            let targetPath = docsDir.appendingPathComponent("needle.txt").path
+            let docID = try store.insert(Candidate(path: targetPath, kind: .doc, size: 100, mtime: 1_800_000_000, inode: 9_999, device: 1))
+            try store.addSegment(
+                file: docID,
+                kind: .chunk,
+                modality: .none,
+                loc: 0,
+                text: "single mention of starvationtoken in authorized document",
+                vector: nil
+            )
+            try store.finish(docID, state: "done")
+        }
+
+        let searcher = try Searcher(store: store, loadVectors: false)
+        let scope = SearchScopePolicy(roots: [docsDir.path], requireExistingFile: false)
+        let hits = try searcher.search("starvationtoken", queryVector: nil, kinds: [.doc], limit: 5, scope: scope)
+        #expect(hits.count == 1)
+        #expect(hits[0].path.hasSuffix("needle.txt"))
+        #expect(hits[0].kind == .doc)
+    }
+
+    @Test("Forge P1-4: ObserveService checks code index generation independently from main index")
+    func codeAndMainIndexFreshnessAreIndependent() throws {
+        let root = try makeFixtureDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let indexDir = root.appendingPathComponent("index", isDirectory: true)
+        let docsDir = root.appendingPathComponent("docs", isDirectory: true)
+        let codeDir = root.appendingPathComponent("code", isDirectory: true)
+
+        let mainStore = try IndexStore(directory: indexDir, file: IndexStore.mainFile)
+        let codeStore = try IndexStore(directory: indexDir, file: IndexStore.codeFile)
+        _ = try writeIndexedDoc(store: mainStore, at: docsDir.appendingPathComponent("note.txt"), inode: 1, text: "main note")
+        _ = try writeIndexedDoc(store: codeStore, at: codeDir.appendingPathComponent("main.swift"), inode: 2, text: "func alpha() {}")
+        let codeGen1 = try codeStore.indexGenID()
+        let mainGen1 = try mainStore.indexGenID()
+
+        let observe = ObserveService(indexDirectory: indexDir, approvedRoots: [docsDir.path], approvedCodeRoots: [codeDir.path])
+        #expect(try observe.checkFreshness(expectedIndexGenID: mainGen1, code: false).matches == true)
+        #expect(try observe.checkFreshness(expectedIndexGenID: codeGen1, code: true).matches == true)
+
+        // Mutate ONLY codeStore -> code freshness fails while main freshness stays valid
+        _ = try writeIndexedDoc(store: codeStore, at: codeDir.appendingPathComponent("beta.swift"), inode: 3, text: "func beta() {}")
+        #expect(try observe.checkFreshness(expectedIndexGenID: mainGen1, code: false).matches == true)
+        let codeFresh = try observe.checkFreshness(expectedIndexGenID: codeGen1, code: true)
+        #expect(codeFresh.matches == false)
+        #expect(codeFresh.currentIndexGenID > codeGen1)
+    }
 }

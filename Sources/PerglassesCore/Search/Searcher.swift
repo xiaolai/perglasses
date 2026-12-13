@@ -2,45 +2,110 @@ import Foundation
 
 /// Fail-closed pre-ranking scope policy for authorized root folders & exclusions.
 ///
-/// When `roots` is empty, `isEmpty == true` and `Searcher` returns `[]` immediately — NEVER falling back to all indexed files.
+/// When `roots` is empty (or `narrowedRoots` narrows away all authorized roots), `isEmpty == true`
+/// and `Searcher` returns `[]` immediately — NEVER falling back to all indexed files.
+/// Base `excludedFolders` remain enforced even when `narrowedRoots` specifies a path inside an excluded subtree.
 public struct SearchScopePolicy: Equatable, Sendable {
     public let selection: FolderSelection
     public let rawRoots: [String]
     public let rawExcludedFolders: [String]
+    public let narrowedRoots: [String]?
+    public let rawNarrowedRoots: [String]?
     public let requireExistingFile: Bool
 
-    public var isEmpty: Bool { selection.folders.isEmpty }
+    /// Effective roots to scan in SQL/shard queries: narrowed subset when caller narrowed scope, else base roots.
+    /// Base `selection` (and all `excludedFolders`) ALWAYS remain enforced on top of these roots.
+    public var effectiveQueryRoots: [String] {
+        narrowedRoots ?? selection.folders
+    }
 
-    public init(roots: [String], excludedFolders: [String] = [], requireExistingFile: Bool = true) {
+    /// Raw spellings corresponding to `effectiveQueryRoots`.
+    public var effectiveRawQueryRoots: [String] {
+        rawNarrowedRoots ?? rawRoots
+    }
+
+    public var isEmpty: Bool {
+        if selection.folders.isEmpty { return true }
+        if let narrowedRoots, narrowedRoots.isEmpty { return true }
+        return false
+    }
+
+    public init(
+        roots: [String],
+        excludedFolders: [String] = [],
+        narrowedRoots: [String]? = nil,
+        requireExistingFile: Bool = true
+    ) {
         let nonEmptyRoots = roots.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         let nonEmptyExcluded = excludedFolders.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let baseSelection = FolderSelection.searchScope(folders: nonEmptyRoots, skipped: nonEmptyExcluded)
         self.rawRoots = nonEmptyRoots
         self.rawExcludedFolders = nonEmptyExcluded
-        self.selection = FolderSelection.searchScope(folders: nonEmptyRoots, skipped: nonEmptyExcluded)
+        self.selection = baseSelection
         self.requireExistingFile = requireExistingFile
+
+        if let narrowedRoots {
+            let cleaned = narrowedRoots.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            let realBase = baseSelection.folders
+            var acceptedRaw: [String] = []
+            var acceptedReal: [String] = []
+            var seen = Set<String>()
+            for candidate in cleaned {
+                let realCandidate = FolderSelection.realPath(candidate)
+                let insideBase = realBase.contains { base in
+                    realCandidate == base || FolderSelection.isInside(realCandidate, base)
+                }
+                // Reject narrowed paths that are outside base roots OR already excluded by base policy.
+                guard insideBase, baseSelection.isSearched(realCandidate) else { continue }
+                acceptedRaw.append(candidate)
+                if seen.insert(realCandidate).inserted {
+                    acceptedReal.append(realCandidate)
+                }
+            }
+            self.rawNarrowedRoots = acceptedRaw
+            self.narrowedRoots = acceptedReal
+        } else {
+            self.rawNarrowedRoots = nil
+            self.narrowedRoots = nil
+        }
     }
 
     public init(selection: FolderSelection, requireExistingFile: Bool = true) {
         self.selection = selection
         self.rawRoots = selection.folders
         self.rawExcludedFolders = selection.effectiveSkips
+        self.narrowedRoots = nil
+        self.rawNarrowedRoots = nil
         self.requireExistingFile = requireExistingFile
     }
 
     public func includes(_ path: String) -> Bool {
         guard !isEmpty else { return false }
+        let resolved: String
         if requireExistingFile {
-            return selection.includesExistingFile(path)
+            guard selection.includesExistingFile(path) else { return false }
+            resolved = FolderSelection.realPath(path)
+        } else {
+            let real = FolderSelection.realPath(path)
+            if selection.isSearched(real) {
+                resolved = real
+            } else {
+                // When `requireExistingFile == false`, Darwin `realpath` returns the raw path for virtual files;
+                // resolve the parent directory so `/var/...` matches `/private/var/...`.
+                let parent = (path as NSString).deletingLastPathComponent
+                let name = (path as NSString).lastPathComponent
+                let realParent = FolderSelection.realPath(parent)
+                let resolvedViaParent = (realParent as NSString).appendingPathComponent(name)
+                guard selection.isSearched(resolvedViaParent) else { return false }
+                resolved = resolvedViaParent
+            }
         }
-        let real = FolderSelection.realPath(path)
-        if selection.isSearched(real) { return true }
-        // When `requireExistingFile == false`, Darwin `realpath` returns the raw path for virtual files;
-        // resolve the parent directory so `/var/...` matches `/private/var/...`.
-        let parent = (path as NSString).deletingLastPathComponent
-        let name = (path as NSString).lastPathComponent
-        let realParent = FolderSelection.realPath(parent)
-        let resolvedViaParent = (realParent as NSString).appendingPathComponent(name)
-        return selection.isSearched(resolvedViaParent)
+        if let narrowedRoots {
+            return narrowedRoots.contains { root in
+                resolved == root || FolderSelection.isInside(resolved, root)
+            }
+        }
+        return true
     }
 }
 
@@ -120,6 +185,12 @@ public final class Searcher {
     /// The current monotonic `indexGenID` from the backing `IndexStore`.
     public func currentIndexGenID() throws -> UInt64 {
         try store.indexGenID()
+    }
+
+    /// Runs `body` inside a consistent SQLite WAL read snapshot so `indexGenID`, search, and excerpt reads
+    /// observe the exact same committed state even under concurrent indexing.
+    public func withConsistentReadSnapshot<T>(_ body: () throws -> T) throws -> T {
+        try store.db.readTransaction(body)
     }
 
     /// This is the code index's searcher (`IndexStore.codeFile`): names are looked up as names (`CodeLookup`).
@@ -287,7 +358,12 @@ public final class Searcher {
         }
         if !patterns.isEmpty {
             var seen = Set<Int64>()
-            let (scopeJoin, scopeWhere, scopeParams) = Self.sqlScopeClause(scope: scope, authorizedIDs: prefilteredIDs)
+            let (scopeJoin, scopeWhere, scopeParams) = Self.sqlScopeClause(
+                scope: scope,
+                authorizedIDs: prefilteredIDs,
+                filters: parsed.filters,
+                scopeKinds: kinds
+            )
             let ftsLimit = max(1000, limit * 8)
             try store.db.query("""
                 SELECT s.file, s.id, snippet(fts, 1, '«', '»', '…', 12), fts.original FROM fts
@@ -526,8 +602,9 @@ public final class Searcher {
     /// Includes both raw and canonical (`realPath`) spellings so `/var/...` and `/private/var/...` rows always match.
     private static func sqlFilesPathScopeClause(scope: SearchScopePolicy?, tableAlias: String?) -> (String, [SQLValue]) {
         guard let scope else { return ("", []) }
+        if scope.isEmpty { return (" AND 0", []) }
         let col = tableAlias.map { "\($0).path" } ?? "path"
-        let allRootSpellings = scope.rawRoots + scope.selection.folders
+        let allRootSpellings = scope.effectiveRawQueryRoots + scope.effectiveQueryRoots
         var seenFrom = Set<String>()
         var rootRanges: [(from: String, to: String)] = []
         for root in allRootSpellings {
@@ -548,6 +625,8 @@ public final class Searcher {
         }
 
         // Only push exclusions that don't have a more-specific re-included subfolder inside them.
+        // Because `scope.selection.folders` holds the BASE roots (never narrowed caller roots),
+        // base exclusions are ALWAYS preserved even if a caller attempts to narrow inside an excluded directory.
         let simpleSkips = (scope.rawExcludedFolders + scope.selection.effectiveSkips).filter { skip in
             let realSkip = FolderSelection.realPath(skip)
             return !scope.selection.folders.contains { FolderSelection.isInside($0, realSkip) }
@@ -564,16 +643,33 @@ public final class Searcher {
         return (" AND " + clauses.joined(separator: " AND "), params)
     }
 
-    /// Builds an FTS5 pre-ranking scope join/where clause so out-of-scope rows NEVER consume SQLite's BM25 `LIMIT`.
-    private static func sqlScopeClause(scope: SearchScopePolicy?, authorizedIDs: Set<Int64>?) -> (join: String, whereSQL: String, params: [SQLValue]) {
+    /// Builds an FTS5 pre-ranking scope join/where clause so out-of-scope rows NEVER consume SQLite's BM25 `LIMIT`,
+    /// even when more than 500 files are authorized in scope (also pushes kind/mtime/size predicates into SQLite).
+    private static func sqlScopeClause(
+        scope: SearchScopePolicy?,
+        authorizedIDs: Set<Int64>?,
+        filters: QueryFilters = QueryFilters(),
+        scopeKinds: Set<FileKind>? = nil
+    ) -> (join: String, whereSQL: String, params: [SQLValue]) {
         if let authorizedIDs, authorizedIDs.count <= 500 {
             if authorizedIDs.isEmpty { return ("", " AND 0", []) }
             let list = authorizedIDs.sorted().map(String.init).joined(separator: ",")
             return ("", " AND s.file IN (\(list))", [])
         }
         if let scope {
+            if scope.isEmpty { return ("", " AND 0", []) }
             let (pathWhere, pathParams) = sqlFilesPathScopeClause(scope: scope, tableAlias: "f")
-            return (" JOIN files f ON f.id = s.file", pathWhere, pathParams)
+            let (metaWhere, metaParams) = sqlMetadataFilter(filters: filters, scopeKinds: scopeKinds, tableAlias: "f")
+            guard let metaWhere else { return ("", " AND 0", []) }
+            let extraMeta = (metaWhere == "1=1") ? "" : " AND (\(metaWhere))"
+            return (" JOIN files f ON f.id = s.file", pathWhere + extraMeta, pathParams + metaParams)
+        }
+        if scopeKinds != nil || filters.hasMetadataFilters {
+            let (metaWhere, metaParams) = sqlMetadataFilter(filters: filters, scopeKinds: scopeKinds, tableAlias: "f")
+            guard let metaWhere else { return ("", " AND 0", []) }
+            if metaWhere != "1=1" {
+                return (" JOIN files f ON f.id = s.file", " AND (\(metaWhere))", metaParams)
+            }
         }
         return ("", "", [])
     }
@@ -605,7 +701,12 @@ public final class Searcher {
 
     /// Builds a SQLite `WHERE` clause pushing `kind`, `mtime`, and `size` bounds directly into SQLite.
     /// Returns `(nil, [])` when the requested `kind:` filter cannot match any local SQLite `FileKind`.
-    private static func sqlMetadataFilter(filters: QueryFilters, scopeKinds: Set<FileKind>?) -> (String?, [SQLValue]) {
+    private static func sqlMetadataFilter(
+        filters: QueryFilters,
+        scopeKinds: Set<FileKind>?,
+        tableAlias: String? = nil
+    ) -> (String?, [SQLValue]) {
+        let prefix = tableAlias.map { "\($0)." } ?? ""
         var clauses: [String] = ["1=1"]
         var params: [SQLValue] = []
 
@@ -621,30 +722,31 @@ public final class Searcher {
             if allowedKinds?.isEmpty == true { return (nil, []) }
         }
         if let allowedKinds {
+            if allowedKinds.isEmpty { return (nil, []) }
             let sorted = allowedKinds.map(\.rawValue).sorted()
             let placeholders = sorted.map { _ in "?" }.joined(separator: ",")
-            clauses.append("kind IN (\(placeholders))")
+            clauses.append("\(prefix)kind IN (\(placeholders))")
             params.append(contentsOf: sorted.map { .text($0) })
         }
 
         for range in filters.modified {
             if let start = range.start {
-                clauses.append(range.startInclusive ? "mtime >= ?" : "mtime > ?")
+                clauses.append(range.startInclusive ? "\(prefix)mtime >= ?" : "\(prefix)mtime > ?")
                 params.append(.double(start))
             }
             if let end = range.end {
-                clauses.append(range.endInclusive ? "mtime <= ?" : "mtime < ?")
+                clauses.append(range.endInclusive ? "\(prefix)mtime <= ?" : "\(prefix)mtime < ?")
                 params.append(.double(end))
             }
         }
 
         for range in filters.sizes {
             if let minBytes = range.minBytes {
-                clauses.append(range.minInclusive ? "size >= ?" : "size > ?")
+                clauses.append(range.minInclusive ? "\(prefix)size >= ?" : "\(prefix)size > ?")
                 params.append(.int(minBytes))
             }
             if let maxBytes = range.maxBytes {
-                clauses.append(range.maxInclusive ? "size <= ?" : "size < ?")
+                clauses.append(range.maxInclusive ? "\(prefix)size <= ?" : "\(prefix)size < ?")
                 params.append(.int(maxBytes))
             }
         }
@@ -751,7 +853,12 @@ public final class Searcher {
         let maxWords = max(100, clampedLimit * 4)
         if !patterns.isEmpty {
             var seen = Set<Int64>()
-            let (scopeJoin, scopeWhere, scopeParams) = Self.sqlScopeClause(scope: scope, authorizedIDs: prefilteredIDs)
+            let (scopeJoin, scopeWhere, scopeParams) = Self.sqlScopeClause(
+                scope: scope,
+                authorizedIDs: prefilteredIDs,
+                filters: parsed.filters,
+                scopeKinds: kinds
+            )
             let ftsLimit = max(1000, maxWords * 4)
             try store.db.query("""
                 SELECT s.file, s.id, snippet(fts, 1, '«', '»', '…', 12), fts.original FROM fts
@@ -974,10 +1081,12 @@ public final class Searcher {
         return text
     }
 
-    /// Batch text lookup for multiple segment IDs in a single SQLite round-trip (respecting secret-path filtering).
-    public func texts(ofSegments ids: [Int64]) throws -> [Int64: String] {
+    /// Batch text lookup for multiple segment IDs in a single SQLite round-trip (respecting secret-path filtering,
+    /// optional `scope` re-verification, and optional segment->path ownership verification against concurrent rowid reuse).
+    public func texts(ofSegments ids: [Int64], scope: SearchScopePolicy? = nil, expectedPathsBySegment: [Int64: String]? = nil) throws -> [Int64: String] {
         let unique = Array(Set(ids))
         guard !unique.isEmpty else { return [:] }
+        if let scope, scope.isEmpty { return [:] }
         var out: [Int64: String] = [:]
         // Chunk by 500 to stay comfortably below SQLite's bind parameter limit.
         var start = 0
@@ -989,8 +1098,12 @@ public final class Searcher {
                 JOIN segments s ON s.id = fts.rowid JOIN files f ON f.id = s.file
                 WHERE fts.rowid IN (\(placeholders))
                 """, chunk.map { .int($0) }) { row in
-                if Self.visiblePath(row.text(1)) != nil, let body = row.text(2) {
-                    out[row.int(0)] = body
+                let segID = row.int(0)
+                guard let visible = Self.visiblePath(row.text(1)) else { return }
+                if let scope, !scope.includes(visible) { return }
+                if let expected = expectedPathsBySegment?[segID], expected != visible { return }
+                if let body = row.text(2) {
+                    out[segID] = body
                 }
             }
             start += 500

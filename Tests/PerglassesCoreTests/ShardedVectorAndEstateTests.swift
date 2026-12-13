@@ -225,4 +225,40 @@ struct ShardedVectorAndEstateTests {
         #expect(report.findings.contains { $0.category == .duplicateMedia && $0.path.hasSuffix("Screen Recording Copy.mov") && $0.keptReferencePath?.hasSuffix("Screen Recording Master.mov") == true })
         #expect(!report.findings.contains { $0.path.hasSuffix("private-backup.mov") })
     }
+
+    @Test("Forge P1-6: ShardedVectorStore NEVER exceeds maxResidentBytes even across multi-root queries or oversized shards")
+    func shardedVectorStoreEnforcesHardResidentByteCap() throws {
+        let root = try makeFixtureDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let indexDir = root.appendingPathComponent("index", isDirectory: true)
+        let shardA = root.appendingPathComponent("shardA", isDirectory: true)
+        let shardB = root.appendingPathComponent("shardB", isDirectory: true)
+        let store = try IndexStore(directory: indexDir)
+
+        let query = normalizedVector(seed: 13)
+        // Populate 2 roots with 40 vectors each (each VectorStorage has ~3.14MB block + rows, so 2 shards > 6MB)
+        for i in 1...40 {
+            let vA = (i == 7) ? query : normalizedVector(seed: 100 + i)
+            let vB = (i == 9) ? query : normalizedVector(seed: 500 + i)
+            _ = try writeIndexedDoc(store: store, at: shardA.appendingPathComponent("a-\(i).txt"), inode: UInt64(i), text: "a doc \(i)", vector: vA)
+            _ = try writeIndexedDoc(store: store, at: shardB.appendingPathComponent("b-\(i).txt"), inode: UInt64(1000 + i), text: "b doc \(i)", vector: vB)
+        }
+
+        let searcher = try Searcher(store: store, loadVectors: false)
+        // Cap resident budget at 4 MB — holds at most 1 shard at a time (never 2 simultaneously!)
+        searcher.shardedVectors.maxResidentBytes = 4 * 1024 * 1024
+
+        let multiScope = SearchScopePolicy(roots: [shardA.path, shardB.path], requireExistingFile: false)
+        let multiHits = try searcher.search("query", queryVector: query, limit: 5, scope: multiScope)
+        #expect(searcher.residentShardBytes <= searcher.shardedVectors.maxResidentBytes)
+        #expect(multiHits.contains { $0.path.hasSuffix("a-7.txt") })
+        #expect(multiHits.contains { $0.path.hasSuffix("b-9.txt") })
+
+        // Now set cap below a SINGLE shard's footprint -> triggers bounded streaming fallback with 0 resident cache bloat
+        searcher.shardedVectors.releaseAll()
+        searcher.shardedVectors.maxResidentBytes = 1 * 1024 * 1024
+        let streamHits = try searcher.search("query", queryVector: query, limit: 5, scope: SearchScopePolicy(roots: [shardA.path], requireExistingFile: false))
+        #expect(searcher.residentShardBytes == 0)
+        #expect(streamHits.first?.path.hasSuffix("a-7.txt") == true)
+    }
 }

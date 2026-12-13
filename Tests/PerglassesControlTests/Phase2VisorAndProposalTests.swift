@@ -137,4 +137,37 @@ struct Phase2VisorAndProposalTests {
         #expect(lease.currentHolder == nil)
         #expect(elapsedMs < 50.0, "Kill-switch revocation of 20 principals exceeded 50ms SLA: \(elapsedMs)ms")
     }
+
+    @Test("Forge P0-6: Concurrent multi-instance ProposalStore writes serialize via flock without losing records")
+    func concurrentMultiInstanceProposalStoreWritesNeverLoseRecords() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("perglasses-proposal-flock-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let fileURL = tmpDir.appendingPathComponent("staged-proposals.json")
+
+        let count = 20
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for i in 1...count {
+                group.addTask {
+                    // Separate ProposalStore instance per task simulates distinct OS processes racing the same file.
+                    let store = ProposalStore(fileURL: fileURL)
+                    let proposal = StagedProposal(
+                        id: "prop-\(i)",
+                        principalID: "agent:worker-\(i)@legiod",
+                        title: "Concurrent Workflow \(i)",
+                        steps: [ProposedStepPayload(kind: "window_action", windowAction: "leftHalf")]
+                    )
+                    _ = try store.stage(proposal)
+                }
+            }
+            try await group.waitForAll()
+        }
+
+        let reader = ProposalStore(fileURL: fileURL)
+        let saved = reader.all()
+        #expect(saved.count == count)
+        for i in 1...count {
+            #expect(saved.contains { $0.id == "prop-\(i)" })
+        }
+    }
 }

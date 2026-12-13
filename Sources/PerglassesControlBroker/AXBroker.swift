@@ -73,11 +73,36 @@ final class AXBroker: @unchecked Sendable {
         audit.append(ControlAuditEntry(operation: "revoke_all", outcome: "revoked", errorCode: reason))
     }
 
-    func reconcileReceipt(idempotencyKey: String, principalID: String) -> String {
+    func reconcileReceipt(
+        idempotencyKey: String,
+        principalID: String,
+        runID: String = ControlGrant.defaultRunID,
+        grantID: String = "",
+        authenticatedPeerPID: Int32 = 0
+    ) -> String {
         let normalizedPrincipal = principalID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? ControlGrant.defaultPrincipalID
-            : principalID
-        let rec = idempotency.reconcile(principalID: normalizedPrincipal, idempotencyKey: idempotencyKey)
+            : principalID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedRun = runID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? ControlGrant.defaultRunID
+            : runID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedGrant = grantID.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Non-human principals MUST supply their capability `grantID` to reconcile receipts.
+        if normalizedPrincipal != ControlGrant.defaultPrincipalID && normalizedGrant.isEmpty {
+            return encodeCodable(ControlReceiptReconciliation(
+                ok: true,
+                status: "not_found",
+                principal_id: normalizedPrincipal,
+                idempotency_key: idempotencyKey
+            ))
+        }
+        let rec = idempotency.reconcile(
+            principalID: normalizedPrincipal,
+            runID: normalizedRun,
+            grantID: normalizedGrant,
+            peerPID: authenticatedPeerPID,
+            idempotencyKey: idempotencyKey
+        )
         return encodeCodable(rec)
     }
 
@@ -219,7 +244,7 @@ final class AXBroker: @unchecked Sendable {
         return encodeJSON(payload)
     }
 
-    func execute(_ request: ControlRPCRequest) -> String {
+    func execute(_ request: ControlRPCRequest, authenticatedPeerPID: Int32 = 0) -> String {
         let tcc = AXIsProcessTrusted()
         let secure = IsSecureEventInputEnabled()
         let locked = lock.withLock { isScreenLocked }
@@ -250,136 +275,234 @@ final class AXBroker: @unchecked Sendable {
             return encodeJSON(["ok": false, "error": "Unknown control tool '\(request.tool)'"])
         }
 
-        let resolvedPrincipal = (request.principal_id?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            ?? ControlGrant.defaultPrincipalID
         let idempotencyKey = (request.idempotency_key?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
 
-        // Idempotency deduplication for mutating operations BEFORE acquiring foreground lease or re-executing side effects.
-        var beganIdempotent = false
-        if operation.isMutating, let idempotencyKey {
-            switch idempotency.begin(principalID: resolvedPrincipal, idempotencyKey: idempotencyKey) {
-            case let .alreadyCompleted(replyJSON, _):
-                return replyJSON
-            case .inFlight:
-                return encodeError(.inFlight)
-            case .proceed:
-                beganIdempotent = true
-            }
-        }
-
+        // Resolve candidate grant strictly by capability `grant_id` or `.humanLocal` fallback.
         let candidateGrant: ControlGrant?
-        if let pid = request.principal_id, !pid.isEmpty {
-            candidateGrant = sessions.grant(forPrincipalID: pid, runID: request.run_id ?? ControlGrant.defaultRunID)
-        } else if let gid = request.grant_id, !gid.isEmpty {
+        if let gid = request.grant_id?.trimmingCharacters(in: .whitespacesAndNewlines), !gid.isEmpty {
             candidateGrant = sessions.grant(forGrantID: gid)
+        } else if request.principal_id == nil || request.principal_id?.trimmingCharacters(in: .whitespacesAndNewlines) == ControlGrant.defaultPrincipalID {
+            candidateGrant = sessions.grant(forPrincipalID: ControlGrant.defaultPrincipalID, runID: request.run_id ?? ControlGrant.defaultRunID)
         } else {
-            candidateGrant = sessions.currentGrant
+            candidateGrant = nil
         }
 
-        let targetBundleID = request.bundle_id ?? candidateGrant?.bundleID
-        let targetApp = targetBundleID.flatMap { bid in
+        let explicitBundle = (request.bundle_id?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+        let initialTargetBundleID = explicitBundle ?? candidateGrant?.bundleID
+        let initialTargetApp = initialTargetBundleID.flatMap { bid in
             NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier?.caseInsensitiveCompare(bid) == .orderedSame }
         }
-        if let targetPID = targetApp?.processIdentifier, targetPID == getpid() {
-            if beganIdempotent, let idempotencyKey {
-                idempotency.abandonIfInFlight(principalID: resolvedPrincipal, idempotencyKey: idempotencyKey)
-            }
+        if let targetPID = initialTargetApp?.processIdentifier, targetPID == getpid() {
             return encodeError(.selfTargetForbidden)
         }
 
+        var beganIdempotent = false
+        var ledgerPrincipal = ControlGrant.defaultPrincipalID
+        var ledgerRun = ControlGrant.defaultRunID
+        var ledgerGrantID = ""
+        var ledgerFingerprint = ""
+
         do {
-            let grant = try sessions.validate(
+            // 1. Validate caller authority BEFORE inspecting or writing the IdempotencyLedger or acquiring the foreground lease.
+            // Mutating operations defer rate-budget consumption until re-validated inside the exclusive ForegroundControlLease.
+            let initialGrant = try sessions.validate(
                 grantID: request.grant_id,
                 principalID: request.principal_id,
                 runID: request.run_id,
                 operation: operation,
-                targetBundleID: targetBundleID,
-                targetAppName: targetApp?.localizedName,
-                targetPID: targetApp?.processIdentifier,
+                targetBundleID: initialTargetBundleID,
+                targetAppName: initialTargetApp?.localizedName,
+                targetPID: initialTargetApp?.processIdentifier,
                 perglassesPID: perglassesPID,
                 frontmostBundleID: front?.bundleIdentifier,
                 isLocked: locked,
                 isSecureInput: secure,
                 tccTrusted: tcc,
-                sheetOpen: sessions.isSheetOpen
+                sheetOpen: sessions.isSheetOpen,
+                consumeRateBudget: !operation.requiresForegroundLease
             )
 
-            // Browser origin-change guard for snapshot & interactive actions
-            if operation != .osOverview && operation != .appControl,
-               ControlConfirmationPolicy.isBrowser(bundleID: grant.bundleID),
-               let targetApp,
-               let host = currentBrowserHost(for: targetApp),
-               sessions.observeBrowserHost(host, grantID: grant.grantID) {
-                if beganIdempotent, let idempotencyKey {
-                    idempotency.abandonIfInFlight(principalID: resolvedPrincipal, idempotencyKey: idempotencyKey)
-                }
-                audit.append(ControlAuditEntry(
-                    operation: operation.rawValue,
-                    bundleID: grant.bundleID,
-                    grantID: grant.grantID,
-                    principalID: grant.principalID,
-                    runID: grant.runID,
+            let effectiveBundleID = explicitBundle ?? initialGrant.bundleID
+            ledgerPrincipal = initialGrant.principalID
+            ledgerRun = initialGrant.runID
+            ledgerGrantID = initialGrant.grantID
+            ledgerFingerprint = request.canonicalRequestFingerprint(resolvedBundleID: effectiveBundleID)
+
+            // 2. Idempotency deduplication bound to verified `(principalID, runID, grantID, peerPID, idempotencyKey)` + request fingerprint.
+            if operation.isMutating, let idempotencyKey {
+                switch idempotency.begin(
+                    principalID: ledgerPrincipal,
+                    runID: ledgerRun,
+                    grantID: ledgerGrantID,
+                    peerPID: authenticatedPeerPID,
                     idempotencyKey: idempotencyKey,
-                    outcome: "paused",
-                    errorCode: ControlErrorCode.browserOriginChanged.rawValue
-                ))
-                return encodeError(.browserOriginChanged)
+                    requestFingerprint: ledgerFingerprint
+                ) {
+                case let .alreadyCompleted(replyJSON, _):
+                    return replyJSON
+                case .inFlight:
+                    return encodeError(.inFlight)
+                case .conflict:
+                    return encodeError(.idempotencyConflict)
+                case .proceed:
+                    beganIdempotent = true
+                }
             }
 
-            let executeOperation: () -> String = {
-                switch operation {
-                case .osOverview:
-                    return self.buildOSOverview(grant: grant, locked: locked, secure: secure, tcc: tcc, front: front)
-                case .appControl:
-                    return self.performAppControl(action: request.action ?? "activate", bundleID: targetBundleID ?? grant.bundleID, app: targetApp)
-                case .windowManage:
-                    return self.performWindowManage(request: request, grant: grant, app: targetApp)
-                case .uiSnapshot:
-                    return self.buildUISnapshot(bundleID: targetBundleID ?? grant.bundleID, grantID: grant.grantID, app: targetApp)
-                case .uiActFocus, .uiActScroll:
-                    return self.performSafeUIAct(request: request, grant: grant, operation: operation)
-                case .uiActPress, .uiActSetValue, .uiActMenuInvoke:
-                    return self.performInteractiveUIAct(request: request, grant: grant, operation: operation, app: targetApp)
+            let runBrowserOriginGuard: (ControlGrant, String, NSRunningApplication?) -> String? = { grant, bundleID, app in
+                if operation != .osOverview && operation != .appControl,
+                   ControlConfirmationPolicy.isBrowser(bundleID: bundleID),
+                   let app,
+                   let host = self.currentBrowserHost(for: app),
+                   self.sessions.observeBrowserHost(host, grantID: grant.grantID, bundleID: bundleID) {
+                    if beganIdempotent, let idempotencyKey {
+                        self.idempotency.abandonIfInFlight(
+                            principalID: ledgerPrincipal,
+                            runID: ledgerRun,
+                            grantID: ledgerGrantID,
+                            peerPID: authenticatedPeerPID,
+                            idempotencyKey: idempotencyKey
+                        )
+                        beganIdempotent = false
+                    }
+                    self.audit.append(ControlAuditEntry(
+                        operation: operation.rawValue,
+                        bundleID: bundleID,
+                        grantID: grant.grantID,
+                        principalID: grant.principalID,
+                        runID: grant.runID,
+                        idempotencyKey: idempotencyKey,
+                        outcome: "paused",
+                        errorCode: ControlErrorCode.browserOriginChanged.rawValue
+                    ))
+                    return self.encodeError(.browserOriginChanged)
                 }
+                return nil
             }
 
             let result: String
+            var finalGrant = initialGrant
             if operation.requiresForegroundLease {
                 result = try foregroundLease.withExclusiveLease(
-                    principalID: grant.principalID,
-                    runID: grant.runID,
+                    principalID: initialGrant.principalID,
+                    runID: initialGrant.runID,
                     operation: operation,
                     timeoutSeconds: 2.0
                 ) {
-                    executeOperation()
+                    // Re-read live system state and RE-VALIDATE the grant inside the exclusive lease so a queued
+                    // mutation can NEVER run after revoke, pause, lock, or frontmost-app change!
+                    let liveTCC = AXIsProcessTrusted()
+                    let liveSecure = IsSecureEventInputEnabled()
+                    let liveLocked = self.lock.withLock { self.isScreenLocked }
+                    let liveFront = NSWorkspace.shared.frontmostApplication
+                    let liveApp = NSWorkspace.shared.runningApplications.first {
+                        $0.bundleIdentifier?.caseInsensitiveCompare(effectiveBundleID) == .orderedSame
+                    }
+                    if let livePID = liveApp?.processIdentifier, livePID == getpid() {
+                        throw ControlErrorCode.selfTargetForbidden
+                    }
+                    let liveGrant = try self.sessions.validate(
+                        grantID: initialGrant.grantID,
+                        principalID: initialGrant.principalID,
+                        runID: initialGrant.runID,
+                        operation: operation,
+                        targetBundleID: effectiveBundleID,
+                        targetAppName: liveApp?.localizedName,
+                        targetPID: liveApp?.processIdentifier,
+                        perglassesPID: perglassesPID,
+                        frontmostBundleID: liveFront?.bundleIdentifier,
+                        isLocked: liveLocked,
+                        isSecureInput: liveSecure,
+                        tccTrusted: liveTCC,
+                        sheetOpen: self.sessions.isSheetOpen,
+                        consumeRateBudget: true
+                    )
+                    finalGrant = liveGrant
+                    if let originErr = runBrowserOriginGuard(liveGrant, effectiveBundleID, liveApp) {
+                        return originErr
+                    }
+                    let effectiveAppName = liveApp?.localizedName ?? liveGrant.appName
+                    switch operation {
+                    case .appControl:
+                        return self.performAppControl(
+                            action: request.action ?? "activate",
+                            grant: liveGrant,
+                            bundleID: effectiveBundleID,
+                            app: liveApp
+                        )
+                    case .windowManage:
+                        return self.performWindowManage(request: request, grant: liveGrant, app: liveApp)
+                    case .uiActFocus, .uiActScroll:
+                        return self.performSafeUIAct(
+                            request: request,
+                            grant: liveGrant,
+                            effectiveBundleID: effectiveBundleID,
+                            operation: operation
+                        )
+                    case .uiActPress, .uiActSetValue, .uiActMenuInvoke:
+                        return self.performInteractiveUIAct(
+                            request: request,
+                            grant: liveGrant,
+                            effectiveBundleID: effectiveBundleID,
+                            effectiveAppName: effectiveAppName,
+                            operation: operation,
+                            app: liveApp
+                        )
+                    default:
+                        return self.encodeError(.modeInsufficient)
+                    }
                 }
             } else {
                 // Read-only Observe (`os_overview`, `ui_snapshot`) runs concurrently without foreground lock contention.
-                result = executeOperation()
+                if let originErr = runBrowserOriginGuard(initialGrant, effectiveBundleID, initialTargetApp) {
+                    return originErr
+                }
+                switch operation {
+                case .osOverview:
+                    result = buildOSOverview(grant: initialGrant, locked: locked, secure: secure, tcc: tcc, front: front)
+                case .uiSnapshot:
+                    result = buildUISnapshot(bundleID: effectiveBundleID, grantID: initialGrant.grantID, app: initialTargetApp)
+                default:
+                    result = encodeError(.modeInsufficient)
+                }
             }
 
             if beganIdempotent, let idempotencyKey {
-                idempotency.commit(principalID: resolvedPrincipal, idempotencyKey: idempotencyKey, replyJSON: result)
+                idempotency.commit(
+                    principalID: ledgerPrincipal,
+                    runID: ledgerRun,
+                    grantID: ledgerGrantID,
+                    peerPID: authenticatedPeerPID,
+                    idempotencyKey: idempotencyKey,
+                    requestFingerprint: ledgerFingerprint,
+                    replyJSON: result
+                )
             }
 
             let succeeded = !result.contains("\"ok\":false")
             audit.append(ControlAuditEntry(
                 operation: operation.rawValue,
-                bundleID: targetBundleID ?? grant.bundleID,
-                grantID: grant.grantID,
-                principalID: grant.principalID,
-                runID: grant.runID,
+                bundleID: effectiveBundleID,
+                grantID: finalGrant.grantID,
+                principalID: finalGrant.principalID,
+                runID: finalGrant.runID,
                 idempotencyKey: idempotencyKey,
                 outcome: succeeded ? "ok" : "failed"
             ))
             return result
         } catch let err as ControlErrorCode {
             if beganIdempotent, let idempotencyKey {
-                idempotency.abandonIfInFlight(principalID: resolvedPrincipal, idempotencyKey: idempotencyKey)
+                idempotency.abandonIfInFlight(
+                    principalID: ledgerPrincipal,
+                    runID: ledgerRun,
+                    grantID: ledgerGrantID,
+                    peerPID: authenticatedPeerPID,
+                    idempotencyKey: idempotencyKey
+                )
             }
             audit.append(ControlAuditEntry(
                 operation: operation.rawValue,
-                bundleID: targetBundleID,
+                bundleID: initialTargetBundleID,
                 grantID: request.grant_id,
                 principalID: request.principal_id,
                 runID: request.run_id,
@@ -390,7 +513,13 @@ final class AXBroker: @unchecked Sendable {
             return encodeError(err)
         } catch {
             if beganIdempotent, let idempotencyKey {
-                idempotency.abandonIfInFlight(principalID: resolvedPrincipal, idempotencyKey: idempotencyKey)
+                idempotency.abandonIfInFlight(
+                    principalID: ledgerPrincipal,
+                    runID: ledgerRun,
+                    grantID: ledgerGrantID,
+                    peerPID: authenticatedPeerPID,
+                    idempotencyKey: idempotencyKey
+                )
             }
             return encodeJSON(["ok": false, "error": error.localizedDescription])
         }
@@ -467,7 +596,10 @@ final class AXBroker: @unchecked Sendable {
 
     // MARK: - 2. app_control
 
-    private func performAppControl(action: String, bundleID: String, app: NSRunningApplication?) -> String {
+    private func performAppControl(action: String, grant: ControlGrant, bundleID: String, app: NSRunningApplication?) -> String {
+        guard canMutate(grantID: grant.grantID, allowAppSwitched: true) else {
+            return encodeError(.noActiveGrant)
+        }
         switch action {
         case "activate":
             guard let app else { return encodeJSON(["ok": false, "error": "App \(bundleID) is not running"]) }
@@ -679,7 +811,12 @@ final class AXBroker: @unchecked Sendable {
 
     // MARK: - 5. ui_act (Safe Control: focus | scroll_to_visible)
 
-    private func performSafeUIAct(request: ControlRPCRequest, grant: ControlGrant, operation: ControlOperation) -> String {
+    private func performSafeUIAct(
+        request: ControlRPCRequest,
+        grant: ControlGrant,
+        effectiveBundleID: String,
+        operation: ControlOperation
+    ) -> String {
         guard let snapID = request.snapshot_id, let reqGen = request.generation, let nodeID = request.node_id else {
             return encodeJSON(["ok": false, "error": "ui_act requires snapshot_id, generation, and node_id"])
         }
@@ -687,7 +824,7 @@ final class AXBroker: @unchecked Sendable {
             guard lastSnapshotID == snapID,
                   lastSnapshotGrantID == grant.grantID,
                   snapshotGeneration == reqGen,
-                  lastSnapshotBundleID == grant.bundleID else {
+                  lastSnapshotBundleID?.caseInsensitiveCompare(effectiveBundleID) == .orderedSame else {
                 return nil
             }
             return lastSnapshotElements[nodeID]
@@ -721,6 +858,8 @@ final class AXBroker: @unchecked Sendable {
     private func performInteractiveUIAct(
         request: ControlRPCRequest,
         grant: ControlGrant,
+        effectiveBundleID: String,
+        effectiveAppName: String,
         operation: ControlOperation,
         app: NSRunningApplication?
     ) -> String {
@@ -730,21 +869,21 @@ final class AXBroker: @unchecked Sendable {
 
         switch operation {
         case .uiActPress:
-            guard let element = resolveSnapshotElement(request: request, grant: grant) else {
+            guard let element = resolveSnapshotElement(request: request, grant: grant, effectiveBundleID: effectiveBundleID) else {
                 return encodeError(.staleSnapshot)
             }
             guard !isSecureElement(element) else { return encodeError(.secureFieldForbidden) }
             let title = axString(element, kAXTitleAttribute as CFString)
             let label = axString(element, kAXDescriptionAttribute as CFString)
-            if let reason = ControlConfirmationPolicy.requiresConfirmation(bundleID: grant.bundleID, title: title, label: label) {
-                let fp = "press:\(grant.bundleID):\(request.snapshot_id ?? ""):\(request.node_id ?? "")"
+            if let reason = ControlConfirmationPolicy.requiresConfirmation(bundleID: effectiveBundleID, title: title, label: label) {
+                let fp = "press:\(effectiveBundleID.lowercased()):\(request.snapshot_id ?? ""):\(request.node_id ?? "")"
                 if !sessions.consumeSingleUseApproval(token: request.confirmation_token, grantID: grant.grantID, fingerprint: fp) {
                     let targetLabel = title ?? label ?? request.node_id ?? "control"
-                    let summary = "Press \"\(targetLabel)\" in \(grant.appName)"
+                    let summary = "Press \"\(targetLabel)\" in \(effectiveAppName)"
                     notifyConfirmationRequired(ControlConfirmationRequest(
                         grantID: grant.grantID,
-                        appName: grant.appName,
-                        bundleID: grant.bundleID,
+                        appName: effectiveAppName,
+                        bundleID: effectiveBundleID,
                         actionSummary: summary,
                         reason: reason,
                         fingerprint: fp
@@ -772,7 +911,7 @@ final class AXBroker: @unchecked Sendable {
             guard let newValue = request.value else {
                 return encodeJSON(["ok": false, "error": "set_value requires value"])
             }
-            guard let element = resolveSnapshotElement(request: request, grant: grant) else {
+            guard let element = resolveSnapshotElement(request: request, grant: grant, effectiveBundleID: effectiveBundleID) else {
                 return encodeError(.staleSnapshot)
             }
             // Fail closed on AXSecureTextField & Secure Input BEFORE touching the element.
@@ -800,15 +939,15 @@ final class AXBroker: @unchecked Sendable {
             }
             let title = axString(menuItem, kAXTitleAttribute as CFString)
             let label = axString(menuItem, kAXDescriptionAttribute as CFString)
-            if let reason = ControlConfirmationPolicy.requiresConfirmation(bundleID: grant.bundleID, title: title, label: label, menuPath: menuPath) {
-                let fp = "menu:\(grant.bundleID):\(menuPath.joined(separator: ">"))"
+            if let reason = ControlConfirmationPolicy.requiresConfirmation(bundleID: effectiveBundleID, title: title, label: label, menuPath: menuPath) {
+                let fp = "menu:\(effectiveBundleID.lowercased()):\(menuPath.joined(separator: ">"))"
                 if !sessions.consumeSingleUseApproval(token: request.confirmation_token, grantID: grant.grantID, fingerprint: fp) {
                     let resolvedLabel = title ?? menuPath.last ?? "Menu Item"
-                    let summary = "Invoke menu \"\(resolvedLabel)\" (\(menuPath.joined(separator: " → "))) in \(grant.appName)"
+                    let summary = "Invoke menu \"\(resolvedLabel)\" (\(menuPath.joined(separator: " → "))) in \(effectiveAppName)"
                     notifyConfirmationRequired(ControlConfirmationRequest(
                         grantID: grant.grantID,
-                        appName: grant.appName,
-                        bundleID: grant.bundleID,
+                        appName: effectiveAppName,
+                        bundleID: effectiveBundleID,
                         actionSummary: summary,
                         reason: reason,
                         fingerprint: fp
@@ -837,7 +976,7 @@ final class AXBroker: @unchecked Sendable {
         }
     }
 
-    private func resolveSnapshotElement(request: ControlRPCRequest, grant: ControlGrant) -> AXUIElement? {
+    private func resolveSnapshotElement(request: ControlRPCRequest, grant: ControlGrant, effectiveBundleID: String) -> AXUIElement? {
         guard let snapID = request.snapshot_id, let reqGen = request.generation, let nodeID = request.node_id else {
             return nil
         }
@@ -845,7 +984,7 @@ final class AXBroker: @unchecked Sendable {
             guard lastSnapshotID == snapID,
                   lastSnapshotGrantID == grant.grantID,
                   snapshotGeneration == reqGen,
-                  lastSnapshotBundleID == grant.bundleID else {
+                  lastSnapshotBundleID?.caseInsensitiveCompare(effectiveBundleID) == .orderedSame else {
                 return nil
             }
             return lastSnapshotElements[nodeID]
@@ -877,11 +1016,18 @@ final class AXBroker: @unchecked Sendable {
 
     /// Atomic pre-mutation check: verifies active grant, unpaused (no physical takeover / origin change),
     /// no open confirmation sheet, and (when provided) non-superseded snapshot_id + generation.
-    private func canMutate(grantID: String, snapshotID: String? = nil, generation: Int? = nil) -> Bool {
+    private func canMutate(
+        grantID: String,
+        snapshotID: String? = nil,
+        generation: Int? = nil,
+        allowAppSwitched: Bool = false
+    ) -> Bool {
         guard let current = sessions.grant(forGrantID: grantID),
-              current.pausedReason == nil,
               !sessions.isSheetOpen else {
             return false
+        }
+        if let paused = current.pausedReason {
+            guard allowAppSwitched && paused == "app_switched" else { return false }
         }
         if let snapshotID, let generation {
             return lock.withLock {

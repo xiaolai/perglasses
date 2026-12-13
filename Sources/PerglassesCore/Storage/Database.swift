@@ -86,6 +86,25 @@ public final class Database {
         }
     }
 
+    /// Executes `body` inside a consistent SQLite WAL read snapshot (`BEGIN DEFERRED`).
+    /// Prevents concurrent indexers from mutating visible rows between `indexGenID`, search, and excerpt reads.
+    public func readTransaction<T>(_ body: () throws -> T) throws -> T {
+        if transactionDepth > 0 {
+            return try body()
+        }
+        transactionDepth += 1
+        defer { transactionDepth -= 1 }
+        try execute("BEGIN DEFERRED")
+        do {
+            let result = try body()
+            try execute("COMMIT")
+            return result
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
     public var lastInsertID: Int64 { sqlite3_last_insert_rowid(handle) }
     var errorMessage: String { String(cString: sqlite3_errmsg(handle)) }
 }

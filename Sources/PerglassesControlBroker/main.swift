@@ -8,10 +8,12 @@ import Security
 final class ControlXPCPeer: NSObject, PerglassesControlXPCProtocol, @unchecked Sendable {
     let broker: AXBroker
     let isHumanUI: Bool
+    let peerPID: Int32
 
-    init(broker: AXBroker, isHumanUI: Bool) {
+    init(broker: AXBroker, isHumanUI: Bool, peerPID: Int32) {
         self.broker = broker
         self.isHumanUI = isHumanUI
+        self.peerPID = peerPID
     }
 
     func executeControlJSON(_ requestJSON: String, reply: @escaping (String) -> Void) {
@@ -20,7 +22,7 @@ final class ControlXPCPeer: NSObject, PerglassesControlXPCProtocol, @unchecked S
             reply("{\"ok\":false,\"error\":\"invalid_request_json\"}")
             return
         }
-        reply(broker.execute(req))
+        reply(broker.execute(req, authenticatedPeerPID: peerPID))
     }
 
     func mintGrantJSON(_ requestJSON: String, reply: @escaping (String) -> Void) {
@@ -89,8 +91,14 @@ final class ControlXPCPeer: NSObject, PerglassesControlXPCProtocol, @unchecked S
         reply(broker.approveActionOnce(grantID: grantID, fingerprint: fingerprint))
     }
 
-    func reconcileReceiptJSON(_ idempotencyKey: String, principalID: String, reply: @escaping (String) -> Void) {
-        reply(broker.reconcileReceipt(idempotencyKey: idempotencyKey, principalID: principalID))
+    func reconcileReceiptJSON(_ idempotencyKey: String, principalID: String, runID: String, grantID: String, reply: @escaping (String) -> Void) {
+        reply(broker.reconcileReceipt(
+            idempotencyKey: idempotencyKey,
+            principalID: principalID,
+            runID: runID,
+            grantID: grantID,
+            authenticatedPeerPID: peerPID
+        ))
     }
 }
 
@@ -101,8 +109,9 @@ final class ControlXPCDelegate: NSObject, NSXPCListenerDelegate, @unchecked Send
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection newConnection: NSXPCConnection) -> Bool {
         // Kernel-enforced bidirectional Team ID pin — rejects unsigned or foreign-signed callers automatically.
         newConnection.setCodeSigningRequirement(ControlXPCConstants.codeSigningRequirement)
-        let isHumanUI = Self.signingIdentifier(for: newConnection.processIdentifier) == "com.perglasses.app.macOS"
-        let peer = ControlXPCPeer(broker: broker, isHumanUI: isHumanUI)
+        let peerPID = newConnection.processIdentifier
+        let isHumanUI = Self.signingIdentifier(for: peerPID) == "com.perglasses.app.macOS"
+        let peer = ControlXPCPeer(broker: broker, isHumanUI: isHumanUI, peerPID: peerPID)
         newConnection.exportedInterface = NSXPCInterface(with: PerglassesControlXPCProtocol.self)
         newConnection.exportedObject = peer
         if isHumanUI {

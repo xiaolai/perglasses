@@ -2,6 +2,10 @@ import CryptoKit
 import Darwin
 import Foundation
 
+// Bind BSD `flock(2)` directly because Swift's `Darwin.flock` resolves to `struct flock`.
+@_silgen_name("flock")
+private func bsdFlock(_ fd: Int32, _ operation: Int32) -> Int32
+
 /// Lifecycle state of an agent-staged workflow/recovery proposal.
 /// External principals may ONLY stage `.pending` proposals; transitions to `.approved`, `.promoted`,
 /// or `.rejected` are performed exclusively by native human actions inside `Perglasses.app`.
@@ -245,46 +249,81 @@ public final class ProposalStore: @unchecked Sendable {
         )
 
         try lock.withLock {
-            var list = loadLocked()
-            list.removeAll { $0.id == sanitized.id }
-            list.insert(sanitized, at: 0)
-            if list.count > maxProposals {
-                list = Array(list.prefix(maxProposals))
+            try withFileLock(exclusive: true) {
+                var list = loadLocked()
+                list.removeAll { $0.id == sanitized.id }
+                list.insert(sanitized, at: 0)
+                if list.count > maxProposals {
+                    list = Array(list.prefix(maxProposals))
+                }
+                try persistLocked(list)
             }
-            try persistLocked(list)
         }
         return sanitized
     }
 
     public func all() -> [StagedProposal] {
-        lock.withLock { loadLocked() }
+        lock.withLock {
+            (try? withFileLock(exclusive: false) { loadLocked() }) ?? loadLocked()
+        }
     }
 
     public func pending() -> [StagedProposal] {
-        lock.withLock { loadLocked().filter { $0.status == .pending } }
+        all().filter { $0.status == .pending }
     }
 
     /// Updates a proposal's status (invoked exclusively by native human actions in `Perglasses.app`).
     @discardableResult
     public func updateStatus(id: String, to newStatus: ProposalStatus) throws -> StagedProposal {
         try lock.withLock {
-            var list = loadLocked()
-            guard let idx = list.firstIndex(where: { $0.id == id }) else {
-                throw ProposalValidationError.proposalNotFound(id)
+            try withFileLock(exclusive: true) {
+                var list = loadLocked()
+                guard let idx = list.firstIndex(where: { $0.id == id }) else {
+                    throw ProposalValidationError.proposalNotFound(id)
+                }
+                list[idx].status = newStatus
+                let updated = list[idx]
+                try persistLocked(list)
+                return updated
             }
-            list[idx].status = newStatus
-            let updated = list[idx]
-            try persistLocked(list)
-            return updated
         }
     }
 
     public func remove(id: String) throws {
         try lock.withLock {
-            var list = loadLocked()
-            list.removeAll { $0.id == id }
-            try persistLocked(list)
+            try withFileLock(exclusive: true) {
+                var list = loadLocked()
+                list.removeAll { $0.id == id }
+                try persistLocked(list)
+            }
         }
+    }
+
+    /// Cross-process advisory POSIX file lock (`flock`) on sibling `*.lock` (`0600`) serializing
+    /// concurrent reads/writes between `Perglasses.app`, `Helpers/perglasses mcp`, and CLI invocations.
+    private func withFileLock<T>(exclusive: Bool, _ body: () throws -> T) throws -> T {
+        let dir = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let lockURL = dir.appendingPathComponent(fileURL.lastPathComponent + ".lock")
+        let fd = Darwin.open(lockURL.path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else {
+            return try body()
+        }
+        defer {
+            _ = bsdFlock(fd, LOCK_UN)
+            Darwin.close(fd)
+        }
+        _ = Darwin.fchmod(fd, 0o600)
+        let op = exclusive ? LOCK_EX : LOCK_SH
+        while bsdFlock(fd, op) != 0 {
+            if errno == EINTR { continue }
+            break
+        }
+        return try body()
     }
 
     private func loadLocked() -> [StagedProposal] {

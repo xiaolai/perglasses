@@ -170,71 +170,82 @@ public final class ObserveService: @unchecked Sendable {
 
         return try lock.withLock {
             let active = try activeSearcherLocked(code: request.code)
-            let liveGen = try active.currentIndexGenID()
+            return try active.withConsistentReadSnapshot {
+                let liveGen = try active.currentIndexGenID()
 
-            if let expected = request.expectedIndexGenID, expected != liveGen {
-                return ObserveResponse(
-                    ok: false,
-                    errorCode: "stale",
-                    errorMessage: "Index generation mismatch: expected \(expected), current \(liveGen)",
-                    query: trimmedQuery,
-                    indexGenID: liveGen,
-                    expectedIndexGenID: expected,
-                    meaningUsed: false,
-                    scopeEmpty: false,
-                    hits: []
+                if let expected = request.expectedIndexGenID, expected != liveGen {
+                    return ObserveResponse(
+                        ok: false,
+                        errorCode: "stale",
+                        errorMessage: "Index generation mismatch: expected \(expected), current \(liveGen)",
+                        query: trimmedQuery,
+                        indexGenID: liveGen,
+                        expectedIndexGenID: expected,
+                        meaningUsed: false,
+                        scopeEmpty: false,
+                        hits: []
+                    )
+                }
+
+                let baseRoots = request.code ? approvedCodeRoots : approvedRoots
+                let activeExclusions = request.code ? [] : excludedFolders
+                let scopePolicy = SearchScopePolicy(
+                    roots: baseRoots,
+                    excludedFolders: activeExclusions,
+                    narrowedRoots: request.callerRoots,
+                    requireExistingFile: requireExistingFile
                 )
-            }
+                if scopePolicy.isEmpty {
+                    // Fail closed: empty approved/caller scope (or narrowing strictly into excluded subtrees) returns 0 hits.
+                    return ObserveResponse(
+                        ok: true,
+                        query: trimmedQuery,
+                        indexGenID: liveGen,
+                        expectedIndexGenID: request.expectedIndexGenID,
+                        meaningUsed: false,
+                        scopeEmpty: true,
+                        hits: []
+                    )
+                }
 
-            let baseRoots = request.code ? approvedCodeRoots : approvedRoots
-            let effectiveRoots = Self.narrowRoots(baseRoots: baseRoots, callerRoots: request.callerRoots)
-            if effectiveRoots.isEmpty {
-                // Fail closed: empty approved/caller scope ALWAYS returns 0 hits.
+                let hits = try active.search(
+                    trimmedQuery,
+                    queryVector: queryVector,
+                    kinds: request.kinds,
+                    limit: request.limit,
+                    prefixLast: false,
+                    perSegment: request.perSegment,
+                    scope: scopePolicy
+                )
+                let expectedPathsBySegment = Dictionary(
+                    hits.map { ($0.segmentID, $0.path) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                let rawTexts = request.includeText
+                    ? (try active.texts(
+                        ofSegments: hits.map(\.segmentID),
+                        scope: scopePolicy,
+                        expectedPathsBySegment: expectedPathsBySegment
+                    ))
+                    : [:]
+                let observeHits: [ObserveHit] = hits.map { hit in
+                    guard request.includeText, let full = rawTexts[hit.segmentID] else {
+                        return ObserveHit(hit: hit, text: nil, textTruncated: false)
+                    }
+                    let (bounded, truncated) = Self.capExcerpt(full, maxChars: request.maxExcerptChars)
+                    return ObserveHit(hit: hit, text: bounded, textTruncated: truncated)
+                }
+                let finalGen = try active.currentIndexGenID()
                 return ObserveResponse(
                     ok: true,
                     query: trimmedQuery,
-                    indexGenID: liveGen,
+                    indexGenID: finalGen,
                     expectedIndexGenID: request.expectedIndexGenID,
-                    meaningUsed: false,
-                    scopeEmpty: true,
-                    hits: []
+                    meaningUsed: queryVector != nil,
+                    scopeEmpty: false,
+                    hits: observeHits
                 )
             }
-
-            let scopePolicy = SearchScopePolicy(
-                roots: effectiveRoots,
-                excludedFolders: request.code ? [] : excludedFolders,
-                requireExistingFile: requireExistingFile
-            )
-            let hits = try active.search(
-                trimmedQuery,
-                queryVector: queryVector,
-                kinds: request.kinds,
-                limit: request.limit,
-                prefixLast: false,
-                perSegment: request.perSegment,
-                scope: scopePolicy
-            )
-            let rawTexts = request.includeText
-                ? (try active.texts(ofSegments: hits.map(\.segmentID)))
-                : [:]
-            let observeHits: [ObserveHit] = hits.map { hit in
-                guard request.includeText, let full = rawTexts[hit.segmentID] else {
-                    return ObserveHit(hit: hit, text: nil, textTruncated: false)
-                }
-                let (bounded, truncated) = Self.capExcerpt(full, maxChars: request.maxExcerptChars)
-                return ObserveHit(hit: hit, text: bounded, textTruncated: truncated)
-            }
-            let finalGen = try active.currentIndexGenID()
-            return ObserveResponse(
-                ok: true,
-                query: trimmedQuery,
-                indexGenID: finalGen,
-                expectedIndexGenID: request.expectedIndexGenID,
-                meaningUsed: queryVector != nil,
-                scopeEmpty: false,
-                hits: observeHits
-            )
         }
     }
 
@@ -246,18 +257,25 @@ public final class ObserveService: @unchecked Sendable {
         return (prefix + "…", true)
     }
 
-    /// Narrows `baseRoots` by `callerRoots` (a caller may narrow scope, never widen beyond `baseRoots`).
-    public static func narrowRoots(baseRoots: [String], callerRoots: [String]?) -> [String] {
+    /// Narrows `baseRoots` by `callerRoots` (a caller may narrow scope, never widen beyond `baseRoots`
+    /// and never reopen directories excluded by `excludedFolders`).
+    public static func narrowRoots(
+        baseRoots: [String],
+        callerRoots: [String]?,
+        excludedFolders: [String] = []
+    ) -> [String] {
         guard !baseRoots.isEmpty else { return [] }
         guard let callerRoots else { return baseRoots }
         let cleanedCaller = callerRoots.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !cleanedCaller.isEmpty else { return [] }
-        let realBase = baseRoots.map(FolderSelection.realPath)
+        let baseSelection = FolderSelection.searchScope(folders: baseRoots, skipped: excludedFolders)
+        let realBase = baseSelection.folders
         return cleanedCaller.filter { candidate in
             let realCandidate = FolderSelection.realPath(candidate)
-            return realBase.contains { base in
+            let insideBase = realBase.contains { base in
                 realCandidate == base || FolderSelection.isInside(realCandidate, base)
             }
+            return insideBase && baseSelection.isSearched(realCandidate)
         }
     }
 

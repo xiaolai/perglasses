@@ -80,9 +80,9 @@ final class XPCControlTransport: ControlTransportProtocol, @unchecked Sendable {
         }
     }
 
-    func reconcileReceiptJSON(idempotencyKey: String, principalID: String) async throws -> String {
+    func reconcileReceiptJSON(idempotencyKey: String, principalID: String, runID: String, grantID: String) async throws -> String {
         try await invokeXPC { proxy, finish in
-            proxy.reconcileReceiptJSON(idempotencyKey, principalID: principalID) { replyJSON in
+            proxy.reconcileReceiptJSON(idempotencyKey, principalID: principalID, runID: runID, grantID: grantID) { replyJSON in
                 finish(.success(replyJSON))
             }
         }
@@ -458,15 +458,25 @@ final class PerglassesMCPServer: @unchecked Sendable {
                 "evidence": [Any](),
             ]), false)
         }
-        if let expectedGen = (args["expected_index_gen_id"] as? NSNumber)?.uint64Value,
-           let freshness = try? observeService.checkFreshness(expectedIndexGenID: expectedGen, code: codeOnly),
-           !freshness.matches {
-            return (encodeJSON([
-                "ok": false,
-                "error_code": ControlErrorCode.staleSnapshot.rawValue,
-                "expected_index_gen_id": expectedGen,
-                "index_gen_id": freshness.currentIndexGenID,
-            ]), true)
+        if let expectedGen = (args["expected_index_gen_id"] as? NSNumber)?.uint64Value {
+            do {
+                let freshness = try observeService.checkFreshness(expectedIndexGenID: expectedGen, code: codeOnly)
+                if !freshness.matches {
+                    return (encodeJSON([
+                        "ok": false,
+                        "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                        "expected_index_gen_id": expectedGen,
+                        "index_gen_id": freshness.currentIndexGenID,
+                    ]), true)
+                }
+            } catch {
+                return (encodeJSON([
+                    "ok": false,
+                    "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                    "expected_index_gen_id": expectedGen,
+                    "error": "Unable to verify index_gen_id: \(error)",
+                ]), true)
+            }
         }
 
         let reranker: String
@@ -545,14 +555,24 @@ final class PerglassesMCPServer: @unchecked Sendable {
 
         // Enforce index freshness guard when an agent supplies `expected_index_gen_id` on an act/follow-up call.
         let expectedGen = (arguments["expected_index_gen_id"] as? NSNumber)?.uint64Value
+        let expectedScopeRaw = (arguments["expected_index_scope"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let checkCodeIndex = (expectedScopeRaw == "code")
         if let expectedGen {
+            if let scope = expectedScopeRaw, !scope.isEmpty, scope != "main" && scope != "code" {
+                return (encodeJSON([
+                    "ok": false,
+                    "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                    "error": "Unsupported expected_index_scope '\(scope)'; expected 'main' or 'code'",
+                ]), true)
+            }
             do {
-                let freshness = try observeService.checkFreshness(expectedIndexGenID: expectedGen, code: false)
+                let freshness = try observeService.checkFreshness(expectedIndexGenID: expectedGen, code: checkCodeIndex)
                 if !freshness.matches {
                     return (encodeJSON([
                         "ok": false,
                         "error_code": ControlErrorCode.staleSnapshot.rawValue,
                         "expected_index_gen_id": expectedGen,
+                        "expected_index_scope": checkCodeIndex ? "code" : "main",
                         "index_gen_id": freshness.currentIndexGenID,
                         "error": "Index generation changed since last Observe call",
                     ]), true)
@@ -573,6 +593,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
             run_id: arguments["run_id"] as? String,
             idempotency_key: arguments["idempotency_key"] as? String,
             expected_index_gen_id: expectedGen,
+            expected_index_scope: expectedScopeRaw,
             bundle_id: arguments["bundle_id"] as? String,
             action: arguments["action"] as? String,
             snapshot_id: arguments["snapshot_id"] as? String,
@@ -631,6 +652,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
                     "reranker": ["type": "string", "enum": ["none", "minilm", "m3"]],
                     "first_only": ["type": "boolean"],
                     "expected_index_gen_id": ["type": "integer"],
+                    "expected_index_scope": ["type": "string", "enum": ["main", "code"]],
                 ],
                 "required": ["question"],
             ],
@@ -645,6 +667,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
                     "principal_id": ["type": "string"],
                     "run_id": ["type": "string"],
                     "expected_index_gen_id": ["type": "integer"],
+                    "expected_index_scope": ["type": "string", "enum": ["main", "code"]],
                 ],
             ],
         ],
@@ -659,6 +682,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
                     "run_id": ["type": "string"],
                     "idempotency_key": ["type": "string"],
                     "expected_index_gen_id": ["type": "integer"],
+                    "expected_index_scope": ["type": "string", "enum": ["main", "code"]],
                     "bundle_id": ["type": "string"],
                     "action": ["type": "string", "enum": ["activate", "hide", "launch", "quit"]],
                 ],
@@ -676,6 +700,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
                     "run_id": ["type": "string"],
                     "idempotency_key": ["type": "string"],
                     "expected_index_gen_id": ["type": "integer"],
+                    "expected_index_scope": ["type": "string", "enum": ["main", "code"]],
                     "bundle_id": ["type": "string"],
                     "action": ["type": "string", "enum": ["move", "resize", "tile", "minimize", "raise"]],
                     "x": ["type": "number"], "y": ["type": "number"],
@@ -695,6 +720,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
                     "principal_id": ["type": "string"],
                     "run_id": ["type": "string"],
                     "expected_index_gen_id": ["type": "integer"],
+                    "expected_index_scope": ["type": "string", "enum": ["main", "code"]],
                     "bundle_id": ["type": "string"],
                 ],
             ],
@@ -710,6 +736,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
                     "run_id": ["type": "string"],
                     "idempotency_key": ["type": "string", "description": "Client-assigned key deduplicating retried mutations via broker receipt reconciliation."],
                     "expected_index_gen_id": ["type": "integer"],
+                    "expected_index_scope": ["type": "string", "enum": ["main", "code"]],
                     "bundle_id": ["type": "string"],
                     "snapshot_id": ["type": "string"],
                     "generation": ["type": "integer"],

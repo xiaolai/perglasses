@@ -413,7 +413,8 @@ public final class ControlSessionManager: @unchecked Sendable {
     public var browserOriginHost: String? {
         lock.withLock {
             guard let grant = currentGrantLocked() else { return nil }
-            return pinnedBrowserHostByGrantID[grant.grantID]
+            let scopedKey = "\(grant.grantID)::\(grant.bundleID.lowercased())"
+            return pinnedBrowserHostByGrantID[scopedKey] ?? pinnedBrowserHostByGrantID[grant.grantID]
         }
     }
 
@@ -469,7 +470,8 @@ public final class ControlSessionManager: @unchecked Sendable {
         lock.withLock {
             if let existing = grantsByKey[key] {
                 keyByGrantID.removeValue(forKey: existing.grantID)
-                pinnedBrowserHostByGrantID.removeValue(forKey: existing.grantID)
+                let prefix = "\(existing.grantID)::"
+                pinnedBrowserHostByGrantID = pinnedBrowserHostByGrantID.filter { $0.key != existing.grantID && !$0.key.hasPrefix(prefix) }
                 singleUseApprovals = singleUseApprovals.filter { $0.value.grantID != existing.grantID }
             }
             if let conflictingKey = keyByGrantID[grant.grantID], conflictingKey != key {
@@ -509,7 +511,8 @@ public final class ControlSessionManager: @unchecked Sendable {
             for key in matchingKeys {
                 if let removed = grantsByKey.removeValue(forKey: key) {
                     keyByGrantID.removeValue(forKey: removed.grantID)
-                    pinnedBrowserHostByGrantID.removeValue(forKey: removed.grantID)
+                    let prefix = "\(removed.grantID)::"
+                    pinnedBrowserHostByGrantID = pinnedBrowserHostByGrantID.filter { $0.key != removed.grantID && !$0.key.hasPrefix(prefix) }
                     singleUseApprovals = singleUseApprovals.filter { $0.value.grantID != removed.grantID }
                 }
                 rateWindowByKey.removeValue(forKey: key)
@@ -546,9 +549,9 @@ public final class ControlSessionManager: @unchecked Sendable {
         }
     }
 
-    /// Pins the first observed browser host for a grant; if host changes later, pauses that grant and returns `true`.
+    /// Pins the first observed browser host for a `(grant, browserBundleID)`; if host changes later, pauses that grant and returns `true`.
     @discardableResult
-    public func observeBrowserHost(_ host: String?, grantID: String? = nil) -> Bool {
+    public func observeBrowserHost(_ host: String?, grantID: String? = nil, bundleID: String? = nil) -> Bool {
         guard let host = host?.lowercased(), !host.isEmpty else { return false }
         return lock.withLock {
             let key: PrincipalRunKey?
@@ -557,20 +560,25 @@ public final class ControlSessionManager: @unchecked Sendable {
             } else {
                 key = currentGrantLocked()?.principalRunKey
             }
-            guard let key, var grant = grantsByKey[key],
-                  ControlConfirmationPolicy.isBrowser(bundleID: grant.bundleID) else {
+            guard let key, var grant = grantsByKey[key] else {
                 return false
             }
-            if let pinned = pinnedBrowserHostByGrantID[grant.grantID] {
+            let effectiveBundle = (bundleID?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? grant.bundleID
+            guard grant.allowsBundle(effectiveBundle),
+                  ControlConfirmationPolicy.isBrowser(bundleID: effectiveBundle) else {
+                return false
+            }
+            let pinKey = "\(grant.grantID)::\(effectiveBundle.lowercased())"
+            if let pinned = pinnedBrowserHostByGrantID[pinKey] {
                 if pinned != host {
                     grant.pausedReason = "browser_origin_changed"
                     grantsByKey[key] = grant
-                    pinnedBrowserHostByGrantID[grant.grantID] = host
+                    pinnedBrowserHostByGrantID[pinKey] = host
                     return true
                 }
                 return false
             } else {
-                pinnedBrowserHostByGrantID[grant.grantID] = host
+                pinnedBrowserHostByGrantID[pinKey] = host
                 return false
             }
         }
@@ -625,6 +633,11 @@ public final class ControlSessionManager: @unchecked Sendable {
 
     /// Validates every hard security invariant (including multi-principal isolation, tier ceiling, and per-principal rate budget)
     /// before executing any OS-control operation.
+    ///
+    /// Security contract:
+    /// - Non-`"human:local"` grants MUST present their minted capability `grantID` (never selectable by caller-supplied
+    ///   `principalID`/`runID` alone, preventing cross-principal authority impersonation).
+    /// - Implicit fallback without `grantID` is strictly limited to `.humanLocal` for human-initiated local flows.
     @discardableResult
     public func validate(
         grantID: String?,
@@ -640,6 +653,7 @@ public final class ControlSessionManager: @unchecked Sendable {
         isSecureInput: Bool,
         tccTrusted: Bool,
         sheetOpen: Bool,
+        consumeRateBudget: Bool = true,
         now: Double = Date().timeIntervalSince1970
     ) throws -> ControlGrant {
         let effectiveSheetOpen = sheetOpen || isSheetOpen
@@ -670,30 +684,39 @@ public final class ControlSessionManager: @unchecked Sendable {
         }
 
         return try lock.withLock {
+            let trimmedGrantID = grantID?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasGrantID = (trimmedGrantID?.isEmpty == false)
+            let trimmedPrincipal = principalID?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasPrincipal = (trimmedPrincipal?.isEmpty == false)
+            let trimmedRunID = runID?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasRunID = (trimmedRunID?.isEmpty == false)
+
             let resolvedKey: PrincipalRunKey
-            if let principalID = principalID?.trimmingCharacters(in: .whitespacesAndNewlines), !principalID.isEmpty {
-                let candidateKey = PrincipalRunKey(principalID: principalID, runID: runID)
-                guard let candidateGrant = grantsByKey[candidateKey] else {
+            if hasGrantID, let gid = trimmedGrantID {
+                guard let mappedKey = keyByGrantID[gid] else {
                     throw ControlErrorCode.noActiveGrant
                 }
-                if let grantID, !grantID.isEmpty, candidateGrant.grantID != grantID {
+                if hasPrincipal, let pid = trimmedPrincipal, mappedKey.principalID != pid {
                     throw ControlErrorCode.noActiveGrant
                 }
-                resolvedKey = candidateKey
-            } else if let grantID, !grantID.isEmpty {
-                guard let mappedKey = keyByGrantID[grantID] else {
-                    throw ControlErrorCode.noActiveGrant
-                }
-                if let runID = runID?.trimmingCharacters(in: .whitespacesAndNewlines), !runID.isEmpty, mappedKey.runID != runID {
+                if hasRunID, let rid = trimmedRunID, mappedKey.runID != rid {
                     throw ControlErrorCode.noActiveGrant
                 }
                 resolvedKey = mappedKey
-            } else if grantsByKey.count == 1, let onlyKey = grantsByKey.keys.first {
-                resolvedKey = onlyKey
-            } else if grantsByKey[.humanLocal] != nil {
+            } else if hasPrincipal, let pid = trimmedPrincipal {
+                // Non-human principals MUST present their unguessable minted `grant_id` capability token.
+                guard pid == ControlGrant.defaultPrincipalID else {
+                    throw ControlErrorCode.noActiveGrant
+                }
+                let candidateKey = PrincipalRunKey(principalID: pid, runID: trimmedRunID)
+                guard grantsByKey[candidateKey] != nil else {
+                    throw ControlErrorCode.noActiveGrant
+                }
+                resolvedKey = candidateKey
+            } else if !hasRunID, grantsByKey[.humanLocal] != nil {
+                // Human-initiated local fallback ONLY (never selects an arbitrary agent grant!).
                 resolvedKey = .humanLocal
             } else {
-                // Ambiguous multi-principal request with neither principal_id nor grant_id -> fail closed.
                 throw ControlErrorCode.noActiveGrant
             }
 
@@ -704,7 +727,8 @@ public final class ControlSessionManager: @unchecked Sendable {
                 grantsByKey.removeValue(forKey: resolvedKey)
                 keyByGrantID.removeValue(forKey: grant.grantID)
                 rateWindowByKey.removeValue(forKey: resolvedKey)
-                pinnedBrowserHostByGrantID.removeValue(forKey: grant.grantID)
+                let prefix = "\(grant.grantID)::"
+                pinnedBrowserHostByGrantID = pinnedBrowserHostByGrantID.filter { $0.key != grant.grantID && !$0.key.hasPrefix(prefix) }
                 throw ControlErrorCode.grantExpired
             }
             if let paused = grant.pausedReason, operation != .osOverview {
@@ -749,11 +773,12 @@ public final class ControlSessionManager: @unchecked Sendable {
                 rateWindowByKey[resolvedKey] = timestamps
                 throw ControlErrorCode.rateLimitExceeded
             }
-            timestamps.append(now)
-            rateWindowByKey[resolvedKey] = timestamps
-
-            grant.lastActivityAt = now
-            grantsByKey[resolvedKey] = grant
+            if consumeRateBudget {
+                timestamps.append(now)
+                rateWindowByKey[resolvedKey] = timestamps
+                grant.lastActivityAt = now
+                grantsByKey[resolvedKey] = grant
+            }
             return grant
         }
     }
@@ -867,22 +892,34 @@ public final class ForegroundControlLease: @unchecked Sendable {
     }
 }
 
-/// Thread-safe bounded receipt ledger deduplicating retried mutations by `(principalID, idempotencyKey)`
-/// and powering post-timeout receipt reconciliation so timed-out XPC mutations NEVER double-execute.
+/// Thread-safe bounded receipt ledger deduplicating retried mutations by
+/// `(principalID, runID, grantID, peerPID, idempotencyKey)` plus canonical `requestFingerprint` verification,
+/// powering post-timeout receipt reconciliation so timed-out XPC mutations NEVER double-execute and NEVER alias
+/// across different runs, grants, peer processes, or actions.
 public final class IdempotencyLedger: @unchecked Sendable {
     public enum BeginOutcome: Equatable, Sendable {
         case proceed
         case alreadyCompleted(replyJSON: String, committedAt: Double)
         case inFlight(startedAt: Double)
+        case conflict
     }
 
     private enum EntryState {
-        case inFlight(startedAt: Double)
-        case completed(replyJSON: String, committedAt: Double)
+        case inFlight(startedAt: Double, fingerprint: String)
+        case completed(replyJSON: String, committedAt: Double, fingerprint: String)
+
+        var fingerprint: String {
+            switch self {
+            case let .inFlight(_, fp), let .completed(_, _, fp): return fp
+            }
+        }
     }
 
     private struct LedgerKey: Hashable {
         let principalID: String
+        let runID: String
+        let grantID: String
+        let peerPID: Int32
         let idempotencyKey: String
     }
 
@@ -899,21 +936,34 @@ public final class IdempotencyLedger: @unchecked Sendable {
 
     public func begin(
         principalID: String,
+        runID: String = ControlGrant.defaultRunID,
+        grantID: String = "",
+        peerPID: Int32 = 0,
         idempotencyKey: String,
+        requestFingerprint: String = "",
         now: Double = Date().timeIntervalSince1970
     ) -> BeginOutcome {
-        let key = LedgerKey(principalID: principalID, idempotencyKey: idempotencyKey)
+        let key = LedgerKey(
+            principalID: principalID,
+            runID: runID.isEmpty ? ControlGrant.defaultRunID : runID,
+            grantID: grantID,
+            peerPID: peerPID,
+            idempotencyKey: idempotencyKey
+        )
         return lock.withLock {
             pruneLocked(now: now)
             if let existing = entries[key] {
+                if !existing.fingerprint.isEmpty && !requestFingerprint.isEmpty && existing.fingerprint != requestFingerprint {
+                    return .conflict
+                }
                 switch existing {
-                case let .completed(replyJSON, committedAt):
+                case let .completed(replyJSON, committedAt, _):
                     return .alreadyCompleted(replyJSON: replyJSON, committedAt: committedAt)
-                case let .inFlight(startedAt):
+                case let .inFlight(startedAt, _):
                     return .inFlight(startedAt: startedAt)
                 }
             }
-            entries[key] = .inFlight(startedAt: now)
+            entries[key] = .inFlight(startedAt: now, fingerprint: requestFingerprint)
             insertionOrder.append(key)
             trimCapacityLocked()
             return .proceed
@@ -922,13 +972,24 @@ public final class IdempotencyLedger: @unchecked Sendable {
 
     public func commit(
         principalID: String,
+        runID: String = ControlGrant.defaultRunID,
+        grantID: String = "",
+        peerPID: Int32 = 0,
         idempotencyKey: String,
+        requestFingerprint: String = "",
         replyJSON: String,
         now: Double = Date().timeIntervalSince1970
     ) {
-        let key = LedgerKey(principalID: principalID, idempotencyKey: idempotencyKey)
+        let key = LedgerKey(
+            principalID: principalID,
+            runID: runID.isEmpty ? ControlGrant.defaultRunID : runID,
+            grantID: grantID,
+            peerPID: peerPID,
+            idempotencyKey: idempotencyKey
+        )
         lock.withLock {
-            entries[key] = .completed(replyJSON: replyJSON, committedAt: now)
+            let fp = requestFingerprint.isEmpty ? (entries[key]?.fingerprint ?? "") : requestFingerprint
+            entries[key] = .completed(replyJSON: replyJSON, committedAt: now, fingerprint: fp)
             if !insertionOrder.contains(key) {
                 insertionOrder.append(key)
                 trimCapacityLocked()
@@ -937,8 +998,20 @@ public final class IdempotencyLedger: @unchecked Sendable {
     }
 
     /// Removes an `.inFlight` entry ONLY when a call failed before producing side effects (never overwrites `.completed`).
-    public func abandonIfInFlight(principalID: String, idempotencyKey: String) {
-        let key = LedgerKey(principalID: principalID, idempotencyKey: idempotencyKey)
+    public func abandonIfInFlight(
+        principalID: String,
+        runID: String = ControlGrant.defaultRunID,
+        grantID: String = "",
+        peerPID: Int32 = 0,
+        idempotencyKey: String
+    ) {
+        let key = LedgerKey(
+            principalID: principalID,
+            runID: runID.isEmpty ? ControlGrant.defaultRunID : runID,
+            grantID: grantID,
+            peerPID: peerPID,
+            idempotencyKey: idempotencyKey
+        )
         lock.withLock {
             if case .inFlight = entries[key] {
                 entries.removeValue(forKey: key)
@@ -948,14 +1021,23 @@ public final class IdempotencyLedger: @unchecked Sendable {
 
     public func reconcile(
         principalID: String,
+        runID: String = ControlGrant.defaultRunID,
+        grantID: String = "",
+        peerPID: Int32 = 0,
         idempotencyKey: String,
         now: Double = Date().timeIntervalSince1970
     ) -> ControlReceiptReconciliation {
-        let key = LedgerKey(principalID: principalID, idempotencyKey: idempotencyKey)
+        let key = LedgerKey(
+            principalID: principalID,
+            runID: runID.isEmpty ? ControlGrant.defaultRunID : runID,
+            grantID: grantID,
+            peerPID: peerPID,
+            idempotencyKey: idempotencyKey
+        )
         return lock.withLock {
             pruneLocked(now: now)
             switch entries[key] {
-            case let .completed(replyJSON, committedAt):
+            case let .completed(replyJSON, committedAt, _):
                 return ControlReceiptReconciliation(
                     ok: true,
                     status: "completed",
@@ -994,9 +1076,9 @@ public final class IdempotencyLedger: @unchecked Sendable {
         var expired: [LedgerKey] = []
         for (k, state) in entries {
             switch state {
-            case let .completed(_, committedAt) where committedAt < cutoff:
+            case let .completed(_, committedAt, _) where committedAt < cutoff:
                 expired.append(k)
-            case let .inFlight(startedAt) where startedAt < cutoff:
+            case let .inFlight(startedAt, _) where startedAt < cutoff:
                 expired.append(k)
             default:
                 break

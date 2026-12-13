@@ -21,7 +21,7 @@ public protocol PerglassesControlXPCProtocol {
     func pauseGrant(_ reason: String, reply: @escaping (String) -> Void)
     func resumeGrant(_ reply: @escaping (String) -> Void)
     func approveActionOnce(_ grantID: String, fingerprint: String, reply: @escaping (String) -> Void)
-    func reconcileReceiptJSON(_ idempotencyKey: String, principalID: String, reply: @escaping (String) -> Void)
+    func reconcileReceiptJSON(_ idempotencyKey: String, principalID: String, runID: String, grantID: String, reply: @escaping (String) -> Void)
 }
 #endif
 
@@ -166,6 +166,7 @@ public struct ControlRPCRequest: Codable, Sendable {
     public let run_id: String?
     public let idempotency_key: String?
     public let expected_index_gen_id: UInt64?
+    public let expected_index_scope: String?
     public let bundle_id: String?
     public let action: String?
     public let snapshot_id: String?
@@ -188,6 +189,7 @@ public struct ControlRPCRequest: Codable, Sendable {
         run_id: String? = nil,
         idempotency_key: String? = nil,
         expected_index_gen_id: UInt64? = nil,
+        expected_index_scope: String? = nil,
         bundle_id: String? = nil,
         action: String? = nil,
         snapshot_id: String? = nil,
@@ -209,6 +211,7 @@ public struct ControlRPCRequest: Codable, Sendable {
         self.run_id = run_id
         self.idempotency_key = idempotency_key
         self.expected_index_gen_id = expected_index_gen_id
+        self.expected_index_scope = expected_index_scope
         self.bundle_id = bundle_id
         self.action = action
         self.snapshot_id = snapshot_id
@@ -223,6 +226,29 @@ public struct ControlRPCRequest: Codable, Sendable {
         self.height = height
         self.tile = tile
         self.perglasses_pid = perglasses_pid
+    }
+
+    /// Canonical SHA-256 fingerprint of this request's action parameters (hashes `value` without storing plaintext).
+    /// Used by `IdempotencyLedger` to reject reuse of an `idempotency_key` for a different action/payload.
+    public func canonicalRequestFingerprint(resolvedBundleID: String) -> String {
+        let valueDigest = value.map { ConstitutionEpoch.sha256Hex($0) } ?? ""
+        let menuJoined = (menu_path ?? []).joined(separator: "\u{1F}")
+        let canonical = [
+            tool,
+            action ?? "",
+            resolvedBundleID.lowercased(),
+            snapshot_id ?? "",
+            generation.map(String.init) ?? "",
+            node_id ?? "",
+            menuJoined,
+            x.map { String(format: "%.3f", $0) } ?? "",
+            y.map { String(format: "%.3f", $0) } ?? "",
+            width.map { String(format: "%.3f", $0) } ?? "",
+            height.map { String(format: "%.3f", $0) } ?? "",
+            tile ?? "",
+            valueDigest,
+        ].joined(separator: "|")
+        return ConstitutionEpoch.sha256Hex(canonical)
     }
 }
 

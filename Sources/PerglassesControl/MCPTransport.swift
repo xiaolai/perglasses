@@ -4,7 +4,7 @@ import Foundation
 /// Production uses code-signed `NSXPCConnection`; adversarial tests inject controlled timeout/delay mocks.
 public protocol ControlTransportProtocol: Sendable {
     func executeControlJSON(_ requestJSON: String) async throws -> String
-    func reconcileReceiptJSON(idempotencyKey: String, principalID: String) async throws -> String
+    func reconcileReceiptJSON(idempotencyKey: String, principalID: String, runID: String, grantID: String) async throws -> String
 }
 
 /// Errors thrown by `ControlTransportProtocol` implementations.
@@ -22,6 +22,8 @@ public final class ReconcilingControlClient: @unchecked Sendable {
     public let timeoutSeconds: Double
     public let reconcileAttempts: Int
     public let reconcileDelaySeconds: Double
+    public let reconcileAttemptTimeoutSeconds: Double
+    public let reconcileTotalDeadlineSeconds: Double
 
     private let lock = NSLock()
     /// Tracks mutating idempotency keys that previously timed out locally so retries reconcile first.
@@ -31,18 +33,27 @@ public final class ReconcilingControlClient: @unchecked Sendable {
         transport: ControlTransportProtocol,
         timeoutSeconds: Double = 5.0,
         reconcileAttempts: Int = 3,
-        reconcileDelaySeconds: Double = 0.05
+        reconcileDelaySeconds: Double = 0.05,
+        reconcileAttemptTimeoutSeconds: Double? = nil,
+        reconcileTotalDeadlineSeconds: Double? = nil
     ) {
         self.transport = transport
         self.timeoutSeconds = max(0.05, timeoutSeconds)
         self.reconcileAttempts = max(1, reconcileAttempts)
         self.reconcileDelaySeconds = max(0.005, reconcileDelaySeconds)
+        let perAttempt = max(0.05, reconcileAttemptTimeoutSeconds ?? min(self.timeoutSeconds, 1.0))
+        self.reconcileAttemptTimeoutSeconds = perAttempt
+        let defaultTotal = max(perAttempt, Double(self.reconcileAttempts) * (perAttempt + self.reconcileDelaySeconds))
+        self.reconcileTotalDeadlineSeconds = max(0.05, reconcileTotalDeadlineSeconds ?? defaultTotal)
     }
 
     /// Dispatches a `ControlRPCRequest` with cancellation, timeout, and post-timeout receipt reconciliation.
     public func execute(_ request: ControlRPCRequest) async -> (replyJSON: String, isError: Bool) {
         let principalID = (request.principal_id?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
             ?? ControlGrant.defaultPrincipalID
+        let runID = (request.run_id?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? ControlGrant.defaultRunID
+        let grantID = request.grant_id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let isMutating = request.tool != "os_overview" && request.tool != "ui_snapshot"
         let idempotencyKey: String?
         if let provided = request.idempotency_key?.trimmingCharacters(in: .whitespacesAndNewlines), !provided.isEmpty {
@@ -57,9 +68,10 @@ public final class ReconcilingControlClient: @unchecked Sendable {
             tool: request.tool,
             grant_id: request.grant_id,
             principal_id: principalID,
-            run_id: request.run_id,
+            run_id: runID,
             idempotency_key: idempotencyKey,
             expected_index_gen_id: request.expected_index_gen_id,
+            expected_index_scope: request.expected_index_scope,
             bundle_id: request.bundle_id,
             action: request.action,
             snapshot_id: request.snapshot_id,
@@ -78,9 +90,15 @@ public final class ReconcilingControlClient: @unchecked Sendable {
 
         // If this idempotency key previously timed out locally, reconcile BEFORE re-dispatching.
         if let key = idempotencyKey {
-            let composite = "\(principalID)::\(key)"
+            let composite = "\(principalID)::\(runID)::\(grantID)::\(key)"
             let wasUncertain = lock.withLock { uncertainKeys.contains(composite) }
-            if wasUncertain, let reconciled = await reconcileOnce(idempotencyKey: key, principalID: principalID) {
+            if wasUncertain, let reconciled = await reconcileOnce(
+                idempotencyKey: key,
+                principalID: principalID,
+                runID: runID,
+                grantID: grantID,
+                timeout: reconcileAttemptTimeoutSeconds
+            ) {
                 if reconciled.status == "completed", let reply = reconciled.reply_json {
                     _ = lock.withLock { uncertainKeys.remove(composite) }
                     return (reply, Self.isErrorJSON(reply))
@@ -103,9 +121,11 @@ public final class ReconcilingControlClient: @unchecked Sendable {
         }
 
         do {
-            let reply = try await executeWithTimeout(reqJSON)
+            let reply = try await withHardTimeout(seconds: timeoutSeconds) { [transport] in
+                try await transport.executeControlJSON(reqJSON)
+            }
             if let key = idempotencyKey {
-                _ = lock.withLock { uncertainKeys.remove("\(principalID)::\(key)") }
+                _ = lock.withLock { uncertainKeys.remove("\(principalID)::\(runID)::\(grantID)::\(key)") }
             }
             return (reply, Self.isErrorJSON(reply))
         } catch is CancellationError {
@@ -114,8 +134,13 @@ public final class ReconcilingControlClient: @unchecked Sendable {
             return (Self.encodeJSON(["ok": false, "error_code": "cancelled"]), true)
         } catch ControlTransportError.timeout {
             if let key = idempotencyKey {
-                _ = lock.withLock { uncertainKeys.insert("\(principalID)::\(key)") }
-                return await reconcileAfterTimeout(idempotencyKey: key, principalID: principalID)
+                _ = lock.withLock { uncertainKeys.insert("\(principalID)::\(runID)::\(grantID)::\(key)") }
+                return await reconcileAfterTimeout(
+                    idempotencyKey: key,
+                    principalID: principalID,
+                    runID: runID,
+                    grantID: grantID
+                )
             }
             return (Self.encodeJSON(["ok": false, "error_code": ControlErrorCode.timeout.rawValue]), true)
         } catch let ControlTransportError.xpcFailure(detail) {
@@ -125,11 +150,14 @@ public final class ReconcilingControlClient: @unchecked Sendable {
         }
     }
 
-    /// Races `transport.executeControlJSON` against a hard timeout WITHOUT waiting for a hung XPC callback
+    /// Races `operation` against a hard timeout WITHOUT waiting for a hung XPC callback
     /// to finish (unlike structured `TaskGroup`, which blocks until every child task terminates).
-    private func executeWithTimeout(_ reqJSON: String) async throws -> String {
-        let transport = self.transport
-        let timeoutNs = UInt64(timeoutSeconds * 1_000_000_000)
+    private func withHardTimeout(
+        seconds: Double,
+        operation: @escaping @Sendable () async throws -> String
+    ) async throws -> String {
+        let clamped = max(0.01, seconds)
+        let timeoutNs = UInt64(clamped * 1_000_000_000)
 
         final class RaceState: @unchecked Sendable {
             private let lock = NSLock()
@@ -172,7 +200,7 @@ public final class ReconcilingControlClient: @unchecked Sendable {
         let state = RaceState()
         let workTask = Task.detached(priority: .userInitiated) {
             do {
-                let reply = try await transport.executeControlJSON(reqJSON)
+                let reply = try await operation()
                 state.finish(.success(reply))
             } catch {
                 state.finish(.failure(error))
@@ -199,15 +227,30 @@ public final class ReconcilingControlClient: @unchecked Sendable {
         }
     }
 
-    private func reconcileAfterTimeout(idempotencyKey: String, principalID: String) async -> (String, Bool) {
-        let composite = "\(principalID)::\(idempotencyKey)"
+    private func reconcileAfterTimeout(
+        idempotencyKey: String,
+        principalID: String,
+        runID: String,
+        grantID: String
+    ) async -> (String, Bool) {
+        let composite = "\(principalID)::\(runID)::\(grantID)::\(idempotencyKey)"
+        let deadline = Date().addingTimeInterval(reconcileTotalDeadlineSeconds)
         var lastStatus = "not_found"
 
         for attempt in 0..<reconcileAttempts {
             if Task.isCancelled {
                 return (Self.encodeJSON(["ok": false, "error_code": "cancelled", "idempotency_key": idempotencyKey]), true)
             }
-            if let rec = await reconcileOnce(idempotencyKey: idempotencyKey, principalID: principalID) {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { break }
+            let attemptTimeout = min(reconcileAttemptTimeoutSeconds, remaining)
+            if let rec = await reconcileOnce(
+                idempotencyKey: idempotencyKey,
+                principalID: principalID,
+                runID: runID,
+                grantID: grantID,
+                timeout: attemptTimeout
+            ) {
                 lastStatus = rec.status
                 if rec.status == "completed", let reply = rec.reply_json {
                     _ = lock.withLock { uncertainKeys.remove(composite) }
@@ -215,7 +258,10 @@ public final class ReconcilingControlClient: @unchecked Sendable {
                 }
             }
             if attempt + 1 < reconcileAttempts {
-                try? await Task.sleep(nanoseconds: UInt64(reconcileDelaySeconds * 1_000_000_000))
+                let sleepRemaining = deadline.timeIntervalSinceNow
+                if sleepRemaining <= 0 { break }
+                let delay = min(reconcileDelaySeconds, sleepRemaining)
+                try? await Task.sleep(nanoseconds: UInt64(max(0.001, delay) * 1_000_000_000))
             }
         }
 
@@ -237,8 +283,21 @@ public final class ReconcilingControlClient: @unchecked Sendable {
         return (payload, true)
     }
 
-    private func reconcileOnce(idempotencyKey: String, principalID: String) async -> ControlReceiptReconciliation? {
-        guard let raw = try? await transport.reconcileReceiptJSON(idempotencyKey: idempotencyKey, principalID: principalID),
+    private func reconcileOnce(
+        idempotencyKey: String,
+        principalID: String,
+        runID: String,
+        grantID: String,
+        timeout: Double
+    ) async -> ControlReceiptReconciliation? {
+        guard let raw = try? await withHardTimeout(seconds: timeout, operation: { [transport] in
+            try await transport.reconcileReceiptJSON(
+                idempotencyKey: idempotencyKey,
+                principalID: principalID,
+                runID: runID,
+                grantID: grantID
+            )
+        }),
               let data = raw.data(using: .utf8),
               let decoded = try? JSONDecoder().decode(ControlReceiptReconciliation.self, from: data) else {
             return nil
@@ -288,6 +347,7 @@ public final class MultiplexedJSONRPCServer: @unchecked Sendable {
     private let writeLock = NSLock()
     private let taskLock = NSLock()
     private var inFlightTasks: [String: Task<Void, Never>] = [:]
+    private var activeTokens: [String: UUID] = [:]
     private var cancelledIDs: Set<String> = []
     private var activeCount: Int = 0
     private var drainContinuations: [CheckedContinuation<Void, Never>] = []
@@ -338,25 +398,39 @@ public final class MultiplexedJSONRPCServer: @unchecked Sendable {
         }
 
         let req = Request(idJSON: idJSON, method: method, paramsJSON: paramsJSON)
+        let invocationToken = UUID()
+        // Reserve bookkeeping slot BEFORE spawning Task so fast completion can NEVER race `activeCount`
+        // and `waitForAll()` can NEVER return before the final reply has been written.
+        let preCancelled: Bool = taskLock.withLock {
+            activeCount += 1
+            activeTokens[idJSON] = invocationToken
+            return cancelledIDs.remove(idJSON) != nil
+        }
+
         let task = Task { [weak self] in
             guard let self else { return }
+            if preCancelled || Task.isCancelled {
+                self.writeRaw("{\"jsonrpc\":\"2.0\",\"id\":\(idJSON),\"error\":{\"code\":-32800,\"message\":\"Request cancelled\"}}")
+                self.finishTask(idJSON: idJSON, token: invocationToken)
+                return
+            }
             let replyJSON = await self.handler(req)
-            let wasCancelled = self.finishTask(idJSON: idJSON)
+            let wasCancelled = self.consumeCancelledFlag(idJSON: idJSON)
             if wasCancelled || Task.isCancelled {
                 self.writeRaw("{\"jsonrpc\":\"2.0\",\"id\":\(idJSON),\"error\":{\"code\":-32800,\"message\":\"Request cancelled\"}}")
             } else {
                 self.writeRaw(replyJSON)
             }
+            // Release drain waiters strictly AFTER writing the final reply line.
+            self.finishTask(idJSON: idJSON, token: invocationToken)
         }
 
         taskLock.withLock {
-            if cancelledIDs.remove(idJSON) != nil {
-                activeCount += 1
+            if activeTokens[idJSON] == invocationToken {
                 inFlightTasks[idJSON] = task
-                task.cancel()
-            } else {
-                activeCount += 1
-                inFlightTasks[idJSON] = task
+                if preCancelled || cancelledIDs.contains(idJSON) {
+                    task.cancel()
+                }
             }
         }
     }
@@ -439,20 +513,27 @@ public final class MultiplexedJSONRPCServer: @unchecked Sendable {
         return "{\"jsonrpc\":\"2.0\",\"id\":\(idJSON),\"error\":\(errStr)}"
     }
 
-    private func finishTask(idJSON: String) -> Bool {
+    private func consumeCancelledFlag(idJSON: String) -> Bool {
+        taskLock.withLock {
+            cancelledIDs.remove(idJSON) != nil
+        }
+    }
+
+    private func finishTask(idJSON: String, token: UUID) {
         var continuationsToResume: [CheckedContinuation<Void, Never>] = []
-        let wasCancelled: Bool = taskLock.withLock {
-            inFlightTasks.removeValue(forKey: idJSON)
-            let cancelled = cancelledIDs.remove(idJSON) != nil
+        taskLock.withLock {
+            if activeTokens[idJSON] == token {
+                activeTokens.removeValue(forKey: idJSON)
+                inFlightTasks.removeValue(forKey: idJSON)
+            }
+            cancelledIDs.remove(idJSON)
             activeCount = max(0, activeCount - 1)
             if activeCount == 0 && !drainContinuations.isEmpty {
                 continuationsToResume = drainContinuations
                 drainContinuations.removeAll()
             }
-            return cancelled
         }
         for c in continuationsToResume { c.resume() }
-        return wasCancelled
     }
 
     private func writeRaw(_ line: String) {
