@@ -451,7 +451,13 @@ public final class ControlSessionManager: @unchecked Sendable {
                 throw ControlErrorCode.denylistedApp
             }
         }
-        let resolvedGrantID = (grantID?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+        let trimmedProvided = grantID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedGrantID: String
+        if let provided = trimmedProvided, !provided.isEmpty, !provided.hasPrefix("grant:") {
+            resolvedGrantID = provided
+        } else {
+            resolvedGrantID = UUID().uuidString
+        }
         let grant = ControlGrant(
             grantID: resolvedGrantID,
             principalID: principalID,
@@ -1050,7 +1056,7 @@ public final class IdempotencyLedger: @unchecked Sendable {
                     idempotency_key: idempotencyKey
                 )
             }
-            if !existing.fingerprint.isEmpty && !requestFingerprint.isEmpty && existing.fingerprint != requestFingerprint {
+            if !existing.fingerprint.isEmpty && existing.fingerprint != requestFingerprint {
                 return ControlReceiptReconciliation(
                     ok: false,
                     status: "conflict",
@@ -1090,13 +1096,9 @@ public final class IdempotencyLedger: @unchecked Sendable {
         let cutoff = now - ttlSeconds
         var expired: [LedgerKey] = []
         for (k, state) in entries {
-            switch state {
-            case let .completed(_, committedAt, _) where committedAt < cutoff:
+            // Never TTL-prune `.inFlight` entries while an operation is still executing.
+            if case let .completed(_, committedAt, _) = state, committedAt < cutoff {
                 expired.append(k)
-            case let .inFlight(startedAt, _) where startedAt < cutoff:
-                expired.append(k)
-            default:
-                break
             }
         }
         for k in expired { entries.removeValue(forKey: k) }

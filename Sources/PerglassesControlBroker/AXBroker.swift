@@ -335,7 +335,8 @@ final class AXBroker: @unchecked Sendable {
             ledgerPrincipal = initialGrant.principalID
             ledgerRun = initialGrant.runID
             ledgerGrantID = initialGrant.grantID
-            ledgerFingerprint = request.canonicalRequestFingerprint(resolvedBundleID: effectiveBundleID)
+            // Hash wire request parameters identically to `ReconcilingControlClient` (never diverges when `bundle_id` is omitted).
+            ledgerFingerprint = request.canonicalRequestFingerprint()
 
             // 2. Idempotency deduplication bound to verified `(principalID, runID, grantID, peerPID, idempotencyKey)` + request fingerprint.
             if operation.isMutating, let idempotencyKey {

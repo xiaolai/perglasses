@@ -228,15 +228,17 @@ public struct ControlRPCRequest: Codable, Sendable {
         self.perglasses_pid = perglasses_pid
     }
 
-    /// Canonical SHA-256 fingerprint of this request's action parameters (hashes `value` without storing plaintext).
-    /// Used by `IdempotencyLedger` to reject reuse of an `idempotency_key` for a different action/payload.
-    public func canonicalRequestFingerprint(resolvedBundleID: String) -> String {
+    /// Canonical SHA-256 fingerprint of this request's wire parameters (hashes `value` without storing plaintext).
+    /// Computed identically by both client (`ReconcilingControlClient`) and broker (`AXBroker`) so retries
+    /// omitting `bundle_id` reconcile cleanly while altered payloads trigger `idempotency_conflict`.
+    public func canonicalRequestFingerprint(resolvedBundleID: String? = nil) -> String {
         let valueDigest = value.map { ConstitutionEpoch.sha256Hex($0) } ?? ""
         let menuJoined = (menu_path ?? []).joined(separator: "\u{1F}")
+        let bundleComponent = (resolvedBundleID ?? bundle_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let canonical = [
             tool,
             action ?? "",
-            resolvedBundleID.lowercased(),
+            bundleComponent,
             snapshot_id ?? "",
             generation.map(String.init) ?? "",
             node_id ?? "",

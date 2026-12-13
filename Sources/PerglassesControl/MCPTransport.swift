@@ -94,7 +94,7 @@ public final class ReconcilingControlClient: @unchecked Sendable {
             perglasses_pid: request.perglasses_pid
         )
 
-        let requestFingerprint = normalizedReq.canonicalRequestFingerprint(resolvedBundleID: request.bundle_id ?? "")
+        let requestFingerprint = normalizedReq.canonicalRequestFingerprint()
 
         // If this idempotency key previously timed out locally, reconcile BEFORE re-dispatching.
         if let key = idempotencyKey {

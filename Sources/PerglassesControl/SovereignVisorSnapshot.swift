@@ -36,7 +36,7 @@ public struct VisorGrantLease: Codable, Equatable, Sendable, Identifiable {
         expiresInSeconds: Int,
         pausedReason: String? = nil
     ) {
-        self.grantID = grantID
+        self.grantID = Self.redactedGrantID(grantID)
         self.principalID = principalID
         self.runID = runID
         self.bundleID = bundleID
@@ -49,11 +49,18 @@ public struct VisorGrantLease: Codable, Equatable, Sendable, Identifiable {
 
     /// Converts a secret bearer `grant_id` into a non-secret display fingerprint (`"grant:<12-hex>"`).
     /// Prevents read-only Visor snapshots and XPC status calls from disclosing usable bearer capabilities.
+    /// (Minting rejects caller-supplied IDs starting with `"grant:"`, so `"grant:<12-hex>"` is unambiguously a fingerprint.)
     public static func redactedGrantID(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        if trimmed.hasPrefix("grant:") { return trimmed }
+        if Self.isFingerprintFormat(trimmed) { return trimmed }
         return "grant:\(ConstitutionEpoch.sha256Hex(trimmed).prefix(12))"
+    }
+
+    private static func isFingerprintFormat(_ value: String) -> Bool {
+        guard value.hasPrefix("grant:") else { return false }
+        let hex = value.dropFirst(6)
+        return hex.count == 12 && hex.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
     }
 
     public init(grant: ControlGrant, now: Double = Date().timeIntervalSince1970) {

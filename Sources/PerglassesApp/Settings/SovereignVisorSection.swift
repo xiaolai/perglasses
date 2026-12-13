@@ -194,11 +194,11 @@ struct SovereignVisorSections: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .fixedSize()
-                .disabled(previewPlans[proposal.id] == nil)
+                .disabled(previewPlans[proposal.proposalDigest] == nil)
                 .keyboardShortcut("p", modifiers: .command)
             }
 
-            if isExpanded, let plan = previewPlans[proposal.id] {
+            if isExpanded, let plan = previewPlans[proposal.proposalDigest] {
                 VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
                     HStack(spacing: PerglassesTokens.previewActionsSpacing) {
                         SettingsStatusIndicator(
@@ -240,20 +240,22 @@ struct SovereignVisorSections: View {
             proposalFeedback = L10n.tr("Proposal failed safety validation and cannot be previewed.")
             return
         }
-        compiledRecipes[proposal.id] = compiled
+        let digestKey = proposal.proposalDigest
+        compiledRecipes[digestKey] = compiled
         Task {
             let plan = await state.app.launcher.recipeExecutor.dryRun(
                 recipe: compiled,
                 context: ContextPacket()
             )
             await MainActor.run {
-                previewPlans[proposal.id] = plan
+                previewPlans[digestKey] = plan
             }
         }
     }
 
     private func approveAndPromote(_ proposal: StagedProposal) {
-        guard previewPlans[proposal.id] != nil, let compiled = compiledRecipes[proposal.id] else {
+        let digestKey = proposal.proposalDigest
+        guard previewPlans[digestKey] != nil, let compiled = compiledRecipes[digestKey] else {
             togglePreview(for: proposal)
             return
         }

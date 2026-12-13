@@ -107,15 +107,44 @@ public struct RecipeIR: Identifiable, Codable, Equatable, Sendable {
         self.hotkey = (hk?.isEmpty == false) ? hk : nil
         self.requiredContext = requiredContext.sorted { $0.rawValue < $1.rawValue }
         self.steps = steps
-        let computed = steps.map(\.capabilityTier).max() ?? .t0ReadOnly
+        let computed = Self.computeTier(steps: steps, requiredContext: self.requiredContext)
         self.declaredTier = declaredTier ?? computed
         self.approvedDigest = approvedDigest
         self.lastRunAt = lastRunAt
     }
 
-    /// Computes the true minimum capability tier required by `steps`.
+    /// Computes the true minimum capability tier required by `steps` and dataflow (`requiredContext` -> `openURL`).
     public func computedTier() -> CapabilityTier {
-        steps.map(\.capabilityTier).max() ?? .t0ReadOnly
+        Self.computeTier(steps: steps, requiredContext: requiredContext)
+    }
+
+    private static func computeTier(steps: [RecipeStep], requiredContext: [ContextRequirement]) -> CapabilityTier {
+        var tier = steps.map(\.capabilityTier).max() ?? .t0ReadOnly
+        let hasOpenURL = steps.contains {
+            if case .openURL = $0 { return true }
+            return false
+        }
+        if hasOpenURL && tier < .t2DestructiveOrExternal {
+            let readsPrivateContext = requiredContext.contains {
+                $0 == .readClipboard || $0 == .readSelection || $0 == .readFinderSelection
+            }
+            let stepReferencesPrivateInput = steps.contains { step in
+                switch step {
+                case let .transformText(_, input):
+                    return input.contains("{{clipboard}}") || input.contains("{{selection}}") || input.contains("{{finder")
+                case let .pasteText(template, _):
+                    return template.contains("{{clipboard}}") || template.contains("{{selection}}") || template.contains("{{finder")
+                case let .openURL(template):
+                    return template.contains("{{clipboard}}") || template.contains("{{selection}}") || template.contains("{{finder")
+                default:
+                    return false
+                }
+            }
+            if readsPrivateContext || stepReferencesPrivateInput {
+                tier = .t2DestructiveOrExternal
+            }
+        }
+        return tier
     }
 
     /// True if any step invokes an LLM/semantic verb (renders visible `AI` badge in System-1 results).

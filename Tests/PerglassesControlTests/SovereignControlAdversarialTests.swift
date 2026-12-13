@@ -689,8 +689,12 @@ struct SovereignControlAdversarialTests {
         #expect(ledger.reconcile(principalID: "agent:a", runID: "r1", grantID: "g2", peerPID: 1001, idempotencyKey: "k1").status == "not_found")
         #expect(ledger.reconcile(principalID: "agent:a", runID: "r1", grantID: "g1", peerPID: 2002, idempotencyKey: "k1").status == "not_found")
 
-        // Exact matching tuple reconciles cleanly
-        let rec = ledger.reconcile(principalID: "agent:a", runID: "r1", grantID: "g1", peerPID: 1001, idempotencyKey: "k1")
+        // Omitting requestFingerprint when an entry carries one fails closed with conflict
+        let missingFp = ledger.reconcile(principalID: "agent:a", runID: "r1", grantID: "g1", peerPID: 1001, idempotencyKey: "k1")
+        #expect(missingFp.status == "conflict")
+
+        // Exact matching tuple + requestFingerprint reconciles cleanly
+        let rec = ledger.reconcile(principalID: "agent:a", runID: "r1", grantID: "g1", peerPID: 1001, idempotencyKey: "k1", requestFingerprint: fp1)
         #expect(rec.status == "completed")
         #expect(rec.reply_json == "{\"ok\":true,\"node\":\"n1\"}")
     }

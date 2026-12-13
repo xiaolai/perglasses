@@ -72,11 +72,13 @@ public final class ControlAuditLog: @unchecked Sendable {
     }
 
     public func append(_ entry: ControlAuditEntry) {
+        // Persist redacted grant fingerprints ONLY (never write raw bearer `grant_id` capabilities to disk).
+        let sanitized = entry.redactedForVisor()
         lock.withLock {
             let dir = fileURL.deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                      attributes: [.posixPermissions: 0o700])
-            guard let data = try? JSONEncoder().encode(entry),
+            guard let data = try? JSONEncoder().encode(sanitized),
                   var line = String(data: data, encoding: .utf8) else { return }
             line.append("\n")
             let bytes = Data(line.utf8)

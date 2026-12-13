@@ -478,19 +478,26 @@ final class PerglassesMCPServer: @unchecked Sendable {
                     "error": "Invalid expected_index_gen_id; expected non-negative integer",
                 ]), true)
             }
-            let rawScope = (args["expected_index_scope"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let checkCode: Bool
-            if let rawScope, !rawScope.isEmpty {
-                guard rawScope == "main" || rawScope == "code" else {
+            var checkCode = codeOnly
+            if let rawScopeVal = args["expected_index_scope"], !(rawScopeVal is NSNull) {
+                guard let rawScopeStr = rawScopeVal as? String else {
                     return (encodeJSON([
                         "ok": false,
                         "error_code": ControlErrorCode.staleSnapshot.rawValue,
-                        "error": "Unsupported expected_index_scope '\(rawScope)'; expected 'main' or 'code'",
+                        "error": "Invalid expected_index_scope; expected 'main' or 'code'",
                     ]), true)
                 }
-                checkCode = (rawScope == "code")
-            } else {
-                checkCode = codeOnly
+                let rawScope = rawScopeStr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !rawScope.isEmpty {
+                    guard rawScope == "main" || rawScope == "code" else {
+                        return (encodeJSON([
+                            "ok": false,
+                            "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                            "error": "Unsupported expected_index_scope '\(rawScope)'; expected 'main' or 'code'",
+                        ]), true)
+                    }
+                    checkCode = (rawScope == "code")
+                }
             }
             do {
                 let freshness = try observeService.checkFreshness(expectedIndexGenID: expectedGen, code: checkCode)
@@ -540,10 +547,6 @@ final class PerglassesMCPServer: @unchecked Sendable {
         if !approvedRoots.isEmpty {
             argv.append("--roots")
             argv.append(contentsOf: approvedRoots)
-        }
-        for excluded in excludedFolders {
-            argv.append("--exclude")
-            argv.append(excluded)
         }
         if !approvedCodeRoots.isEmpty {
             argv.append("--code-roots")
@@ -675,11 +678,17 @@ final class PerglassesMCPServer: @unchecked Sendable {
 
     private static func parseExpectedIndexGenID(_ raw: Any) -> UInt64? {
         guard let num = raw as? NSNumber else { return nil }
-        // Reject booleans (`CFBooleanGetTypeID()`) and negative or fractional numbers.
+        // Reject booleans (`CFBooleanGetTypeID()`), floats, negatives, and out-of-range doubles.
         if CFGetTypeID(num) == CFBooleanGetTypeID() { return nil }
-        let dbl = num.doubleValue
-        guard dbl >= 0, dbl.rounded() == dbl else { return nil }
-        return num.uint64Value
+        let objCType = String(cString: num.objCType)
+        if objCType == "f" || objCType == "d" {
+            let dbl = num.doubleValue
+            guard dbl.isFinite, dbl >= 0, dbl < Double(Int64.max), dbl.rounded() == dbl else { return nil }
+            return UInt64(dbl)
+        }
+        let signed = num.int64Value
+        guard signed >= 0 else { return nil }
+        return UInt64(signed)
     }
 
     private func encodeJSON(_ dict: [String: Any]) -> String {
