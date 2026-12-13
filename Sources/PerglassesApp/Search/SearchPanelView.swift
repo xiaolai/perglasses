@@ -240,7 +240,10 @@ struct SearchPanelView: View {
             return "↩ Open   ⌘↩ Synthesize   ⇧↩ Semantic"
         }
         switch entry {
-        case let .app(_, isRunning):
+        case let .app(item, isRunning):
+            if item.isSystemSetting {
+                return "↩ Open Settings   ⌘K Actions"
+            }
             return isRunning
                 ? "↩ Launch   ⌘↩ Reveal   ⌘Q Quit   ⌘K Actions"
                 : "↩ Launch   ⌘↩ Reveal   ⌘K Actions"
@@ -268,7 +271,7 @@ struct SearchPanelView: View {
             if match.isDirectURL { return "↩ Open URL   ⎋ Close" }
             return "↩ Open in Browser   ⌃↩ Google   ⌥↩ AI Mode"
         case .dictionary:
-            return "↩ Copy Definition   ⎋ Close"
+            return "↩ Open in Dictionary   ⌘C Copy   ⌘K Actions"
         case let .path(p):
             return p.isDirectory
                 ? "→ Browse   ↩ Open   ⌘↩ Reveal   ⌘K Actions"
@@ -500,7 +503,7 @@ private struct InstantEntryRow: View {
         switch entry {
         case let .app(item, _):
             if item.isSystemSetting {
-                symbolBox("gearshape.fill")
+                symbolBox(item.symbolName ?? "gearshape.fill")
             } else {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                     .resizable()
@@ -567,10 +570,14 @@ private struct EntryPreviewPane: View {
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
                 HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
                     if item.isSystemSetting {
-                        Image(systemName: "gearshape.fill")
+                        Image(systemName: item.symbolName ?? "gearshape.fill")
                             .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
                             .foregroundStyle(Color.accentColor)
                             .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                            .background(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                                    .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                            )
                     } else {
                         Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                             .resizable()
@@ -580,7 +587,11 @@ private struct EntryPreviewPane: View {
                     VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
                         Text(item.name)
                             .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
-                        if let bundleID = item.bundleID {
+                        if item.isSystemSetting {
+                            Text("System Settings")
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(.secondary)
+                        } else if let bundleID = item.bundleID {
                             Text(bundleID)
                                 .font(.system(size: PerglassesTokens.fontCaption))
                                 .foregroundStyle(.secondary)
@@ -593,12 +604,25 @@ private struct EntryPreviewPane: View {
                                 .lineLimit(2)
                                 .truncationMode(.middle)
                         }
-                        if isRunning {
+                        if isRunning, !item.isSystemSetting {
                             Text("Running")
                                 .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
                                 .foregroundStyle(.green)
                         }
                     }
+                }
+                if item.isSystemSetting, !item.keywords.isEmpty {
+                    let highlights = item.keywords.prefix(6).joined(separator: " · ")
+                    Text(highlights)
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .padding(PerglassesTokens.launcherPreviewBlockPadding)
+                        .background(
+                            RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
+                                .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: PerglassesTokens.previewActionsSpacing) {
@@ -908,21 +932,53 @@ private struct EntryPreviewPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         case let .dictionary(dict):
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
-                Text(dict.word)
-                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .bold))
+                VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                    HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.panelRowTitleMetaSpacing) {
+                        Text(dict.headword)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .bold))
+                            .textSelection(.enabled)
+                        if let pron = dict.pronunciation, !pron.isEmpty {
+                            Text("/\(pron)/")
+                                .font(.system(size: PerglassesTokens.fontSubhead))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        if let pos = dict.partOfSpeech, !pos.isEmpty {
+                            Text(pos)
+                                .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, PerglassesTokens.launcherBadgeHorizontalPadding)
+                                .padding(.vertical, PerglassesTokens.launcherBadgeVerticalPadding)
+                                .background(
+                                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherBadgeCornerRadius, style: .continuous)
+                                        .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                                )
+                        }
+                    }
+                }
                 ScrollView {
-                    Text(dict.definition)
+                    Text(dict.formattedBody)
                         .font(.system(size: PerglassesTokens.fontBody))
+                        .lineSpacing(PerglassesTokens.previewPassageLineSpacing)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
                 }
                 .padding(PerglassesTokens.launcherPreviewBlockPadding)
                 .background(
                     RoundedRectangle(cornerRadius: PerglassesTokens.launcherPreviewBlockCornerRadius, style: .continuous)
                         .fill(Color.primary.opacity(PerglassesTokens.launcherPreviewBlockFillOpacity))
                 )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Copy Definition (↩)") { controller.openSelected() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Button("Open in Dictionary (↩)") { controller.openSelected() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Button("Copy (⌘C)") { controller.copySelected() }
+                        .controlSize(.small)
+                    Button("Actions (⌘K)") { controller.toggleActionPalette() }
+                        .controlSize(.small)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .textTransform(xform):

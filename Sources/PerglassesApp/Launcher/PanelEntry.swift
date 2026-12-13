@@ -1,5 +1,4 @@
 import AppKit
-import CoreServices
 import PerglassesCore
 import PerglassesLauncher
 import Foundation
@@ -69,11 +68,6 @@ enum SystemCommandKind: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct DictionaryEntry: Equatable, Sendable {
-    let word: String
-    let definition: String
-}
-
 struct WebSearchMatch: Equatable, Sendable {
     let template: WebSearchTemplate
     let argument: String
@@ -112,6 +106,8 @@ struct PanelAction: Identifiable, Equatable, Sendable {
         case quickLook
         case moveToTrash
         case quitApp
+        case openInDictionary
+        case copyDefinition
     }
 
     let kind: Kind
@@ -170,7 +166,7 @@ enum PanelEntry: Identifiable, Equatable {
         switch self {
         case .calculation: "Calculator"
         case .conversion: "Converter"
-        case .app: "Applications"
+        case let .app(item, _): item.isSystemSetting ? "System Settings" : "Applications"
         case .allSnippets: "Clipboard & Snippets"
         case .clipboard: "Clipboard History"
         case .snippet: "Snippets"
@@ -207,7 +203,7 @@ enum PanelEntry: Identifiable, Equatable {
                 : (match.template.isGoogleAIMode
                    ? "Ask \(match.template.name): “\(match.argument)”"
                    : "Search \(match.template.name) for “\(match.argument)”")
-        case let .dictionary(entry): entry.word
+        case let .dictionary(entry): entry.headword
         case let .path(entry): entry.name
         case let .textTransform(res): res.output
         case let .scriptResult(entry): entry.argument.isEmpty ? entry.manifest.title : "\(entry.manifest.title): \(entry.argument)"
@@ -257,7 +253,7 @@ enum PanelEntry: Identifiable, Equatable {
                 }
             }
             return host
-        case let .dictionary(entry): return String(entry.definition.prefix(100))
+        case let .dictionary(entry): return entry.summary
         case let .path(entry):
             let parent = entry.url.deletingLastPathComponent().lastPathComponent
             return parent.isEmpty || parent == "/" ? "Macintosh HD" : parent
@@ -269,7 +265,7 @@ enum PanelEntry: Identifiable, Equatable {
 
     var symbolName: String {
         switch self {
-        case let .app(item, _): item.isSystemSetting ? "gearshape.fill" : "app.fill"
+        case let .app(item, _): item.isSystemSetting ? (item.symbolName ?? "gearshape.fill") : "app.fill"
         case .calculation: "equal.circle.fill"
         case let .conversion(res): res.category.symbolName
         case .allSnippets: "text.badge.plus"
@@ -359,22 +355,18 @@ enum PanelEntry: Identifiable, Equatable {
                 PanelAction(kind: .moveToTrash, title: "Move to Trash", subtitle: "Requires confirmation",
                             symbol: "trash", shortcutHint: nil, requiresConfirm: true),
             ]
+        case let .dictionary(entry):
+            let dictURL = entry.dictionaryAppURL ?? NativeDictionary.dictionaryAppURL(for: entry.word)
+            return [
+                PanelAction(kind: .openInDictionary, title: "Open in Dictionary.app",
+                            subtitle: dictURL?.absoluteString ?? "dict://\(entry.word)",
+                            symbol: "book.closed.fill", shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .copyDefinition, title: "Copy Definition",
+                            subtitle: entry.summary,
+                            symbol: "doc.on.doc", shortcutHint: "⌘C", requiresConfirm: false),
+            ]
         default:
             return []
         }
-    }
-}
-
-/// Native macOS Dictionary lookup via `DCSCopyTextDefinition`.
-nonisolated enum NativeDictionary {
-    static func lookup(_ word: String) -> DictionaryEntry? {
-        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 64 else { return nil }
-        let range = CFRange(location: 0, length: (trimmed as NSString).length)
-        guard let raw = DCSCopyTextDefinition(nil, trimmed as CFString, range)?.takeRetainedValue() as String?,
-              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return nil
-        }
-        return DictionaryEntry(word: trimmed, definition: raw)
     }
 }

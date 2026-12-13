@@ -45,7 +45,7 @@ class FeatureLedgerVerifierTests(unittest.TestCase):
         )
         self.assertTrue(ok, f"Expected pass, got errors: {errors}")
         self.assertEqual(stats["capabilities"], 51)
-        self.assertEqual(stats["capability_counts"], {"shipped": 38, "partial": 2, "missing": 11})
+        self.assertEqual(stats["capability_counts"], {"shipped": 41, "partial": 2, "missing": 8})
         self.assertEqual(stats["cli_count"], 11)
         self.assertEqual(stats["mcp_count"], 7)
         self.assertEqual(stats["xpc_count"], 9)
@@ -182,12 +182,25 @@ class FeatureLedgerVerifierTests(unittest.TestCase):
             repo = self._clone_minimal_repo(Path(td))
             lp = repo / "contracts/feature-ledger.json"
             data = json.loads(lp.read_text(encoding="utf-8"))
+            mutated = False
             for cap in data["capabilities"]:
-                if cap["id"] == "FEAT-SPOT-02":
-                    cap["surfaces"]["spotlight_panel"]["evidence"] = [
-                        {"file": "Sources/PerglassesCore/Search/Searcher.swift", "symbol": "Searcher"}
-                    ]
+                for surface in cap["surfaces"].values():
+                    if surface.get("status") == "missing":
+                        surface["evidence"] = [
+                            {"file": "Sources/PerglassesCore/Search/Searcher.swift", "symbol": "Searcher"}
+                        ]
+                        mutated = True
+                        break
+                if mutated:
                     break
+            if not mutated:
+                # Fallback if all capabilities are shipped: synthesize a missing cell with evidence.
+                data["capabilities"][0]["surfaces"]["spotlight_panel"] = {
+                    "status": "missing",
+                    "evidence": [{"file": "Sources/PerglassesCore/Search/Searcher.swift", "symbol": "Searcher"}],
+                    "waiver_reason": "Synthetic test waiver.",
+                    "tracking_task": "TEST-MISSING",
+                }
             lp.write_text(json.dumps(data, indent=2), encoding="utf-8")
             ok, errors, _ = vfl.verify_ledger(repo, lp, repo / "docs/FEATURE_LEDGER.md")
             self.assertFalse(ok)

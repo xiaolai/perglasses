@@ -17,6 +17,12 @@ public struct AppItem: Identifiable, Equatable, Sendable {
     public let exactOnlyLatinFoldedNames: Set<String>
     /// Precomputed multilingual search keys (folded, Pinyin/Romaji, initials, Hangul Choseong) for `<0.5 ms` matching.
     public let searchKeys: MultilingualSearchNormalizer.CombinedSearchKeys
+    /// Optional SF Symbol icon name (populated for System Settings panes).
+    public let symbolName: String?
+    /// Sub-setting / intent keywords (e.g. `"Dark Mode"`, `"深色模式"`, `"Night Shift"`) for System Settings panes.
+    public let keywords: [String]
+    /// Precomputed multilingual search keys for `keywords` (nil when `keywords` is empty).
+    public let keywordSearchKeys: MultilingualSearchNormalizer.CombinedSearchKeys?
 
     public init(
         id: String,
@@ -26,7 +32,9 @@ public struct AppItem: Identifiable, Equatable, Sendable {
         acronyms: String,
         isSystemSetting: Bool = false,
         localizedNames: [String] = [],
-        exactOnlyLatinNames: [String] = []
+        exactOnlyLatinNames: [String] = [],
+        symbolName: String? = nil,
+        keywords: [String] = []
     ) {
         self.id = id
         self.name = name
@@ -34,6 +42,24 @@ public struct AppItem: Identifiable, Equatable, Sendable {
         self.url = url
         self.acronyms = acronyms
         self.isSystemSetting = isSystemSetting
+        self.symbolName = symbolName
+        var dedupedKeywords: [String] = []
+        var seenKeywords = Set<String>()
+        for kw in keywords {
+            let trimmed = kw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, seenKeywords.insert(trimmed).inserted {
+                dedupedKeywords.append(trimmed)
+            }
+        }
+        self.keywords = dedupedKeywords
+        if let firstKW = dedupedKeywords.first {
+            self.keywordSearchKeys = MultilingualSearchNormalizer.combinedSearchKeys(
+                primaryName: firstKW,
+                aliases: Array(dedupedKeywords.dropFirst())
+            )
+        } else {
+            self.keywordSearchKeys = nil
+        }
         var deduped: [String] = []
         var seen = Set<String>()
         for candidate in [name] + localizedNames {
@@ -353,10 +379,22 @@ public final class AppCatalog: @unchecked Sendable {
                     consider(115)
                 } else if cho.hasPrefix(qCho) {
                     consider(100 - Double(cho.count - qCho.count) * 0.2)
+                } else if cho.first == qCho.first, fuzzySubsequence(query: qCho, target: cho) != nil {
+                    consider(88 - Double(cho.count - qCho.count) * 0.2)
                 } else if cho.contains(qCho) {
-                    consider(90 - Double(cho.count - qCho.count) * 0.2)
+                    let base = qCho.count >= 3 ? 90.0 : 82.0
+                    consider(base - Double(cho.count - qCho.count) * 0.2)
                 } else if fuzzySubsequence(query: qCho, target: cho) != nil {
-                    consider(86 - Double(cho.count - qCho.count) * 0.2)
+                    consider(80 - Double(cho.count - qCho.count) * 0.2)
+                }
+            }
+            if let kwKeys = item.keywordSearchKeys {
+                for cho in kwKeys.hangulChoseongs {
+                    if cho == qCho {
+                        consider(104)
+                    } else if qCho.count >= 2, cho.hasPrefix(qCho) {
+                        consider(92 - Double(cho.count - qCho.count) * 0.2)
+                    }
                 }
             }
             if let best { return best }
@@ -433,15 +471,55 @@ public final class AppCatalog: @unchecked Sendable {
             consider(88)
         }
 
+        // 5b. Sub-setting / intent keywords (e.g. "dark mode", "深色模式", "night shift", "firewall", "dns")
+        if let kwKeys = item.keywordSearchKeys {
+            for folded in kwKeys.foldedNames {
+                if folded == q {
+                    consider(106)
+                } else if q.count >= 2, folded.hasPrefix(q) {
+                    consider(90 - Double(folded.count - q.count) * 0.1)
+                } else if q.count >= 3, folded.contains(" " + q) {
+                    consider(80)
+                }
+            }
+            if !qc.isEmpty {
+                for compact in kwKeys.compactNames {
+                    if compact == qc {
+                        consider(105)
+                    } else if qc.count >= 3, compact.hasPrefix(qc) {
+                        consider(89 - Double(compact.count - qc.count) * 0.1)
+                    }
+                }
+            }
+            if query.isASCIIAlphaNumeric && qc.count >= 2 {
+                for latin in kwKeys.latinCompact {
+                    if latin == qc {
+                        consider(94)
+                    } else if qc.count >= 3, latin.hasPrefix(qc) {
+                        consider(86 - Double(latin.count - qc.count) * 0.1)
+                    }
+                }
+                for spaced in kwKeys.latinSpaced {
+                    if spaced == q {
+                        consider(94)
+                    } else if q.count >= 3, spaced.hasPrefix(q) {
+                        consider(85 - Double(spaced.count - q.count) * 0.1)
+                    } else if q.count >= 3, spaced.contains(" " + q) {
+                        consider(78)
+                    }
+                }
+            }
+        }
+
         // 6. Bundle ID suffix match
         if let bundleID = item.bundleID?.lowercased(), bundleID.hasSuffix("." + q) {
             consider(68)
         }
 
-        // 7. Tight word-anchored subsequence match on primary display name only (e.g. "sfr" -> "Safari", "fndr" -> "Finder").
-        // Rejects scattered mid-word subsequences across unrelated multi-word names (e.g. "list" -> "Wireless Diagnostics"
-        // or "Folder Actions Setup").
-        if best == nil {
+        // 7. Tight word-anchored subsequence match on primary app display name only (e.g. "sfr" -> "Safari", "fndr" -> "Finder").
+        // Excluded for System Settings panes (whose shared "Settings" suffix would otherwise create false positives
+        // such as "list" -> "[L]ogin [I]tems & ... [S]e[t]tings").
+        if best == nil, !item.isSystemSetting {
             if let fuzzy = tightWordSubsequence(query: q, target: keys.primaryFolded) {
                 consider(fuzzy)
             }
@@ -567,58 +645,346 @@ public final class AppCatalog: @unchecked Sendable {
         return max(30.0, 50.0 + bonus - lengthPenalty)
     }
 
-    static let systemSettingsPanes: [AppItem] = [
+    /// Complete catalog of verified macOS 26/27 System Settings panes (`x-apple.systempreferences:com.apple.*`)
+    /// with pane-specific SF Symbols, localized names, and multilingual sub-setting keywords.
+    public static let systemSettingsPanes: [AppItem] = [
+        // 1. Apple Account
+        (
+            "Apple Account Settings",
+            "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings",
+            "person.crop.circle.fill",
+            ["Apple Account", "Apple ID", "iCloud", "Apple 账户", "Apple 帳戶", "Apple Account", "Apple 계정", "Compte Apple", "Cuenta de Apple", "حساب Apple"],
+            ["iCloud Drive", "iCloud Backup", "Find My", "Sign In", "Subscriptions", "Media & Purchases", "Family Sharing", "云同步", "查找我的", "订阅", "サインイン", "아이클라우드", "Abmelden"]
+        ),
+        // 2. Wi-Fi
         (
             "Wi-Fi Settings",
             "x-apple.systempreferences:com.apple.wifi-settings-extension",
-            ["Wi-Fi", "无线局域网", "無線網路", "ワイファイ", "와이파이", "WLAN", "الواي فاي"]
+            "wifi",
+            ["Wi-Fi", "无线局域网", "無線網路", "ワイファイ", "와이파이", "WLAN", "الواي فاي"],
+            ["Wireless", "Hotspot", "SSID", "Personal Hotspot", "Known Networks", "热点", "无线网络", "WiFi", "無線LAN", "무선 네트워크", "Point d'accès", "Punto de acceso"]
         ),
+        // 3. Bluetooth
         (
             "Bluetooth Settings",
             "x-apple.systempreferences:com.apple.BluetoothSettings",
-            ["Bluetooth", "蓝牙", "藍牙", "ブルートゥース", "블루투스", "البلوتوث"]
+            "dot.radiowaves.left.and.right",
+            ["Bluetooth", "蓝牙", "藍牙", "ブルートゥース", "블루투스", "البلوتوث"],
+            ["AirPods", "Headphones", "Pair Device", "Wireless Keyboard", "Wireless Mouse", "耳机", "配对", "无线设备", "ペアリング", "에어팟", "Kopfhörer", "Écouteurs"]
         ),
+        // 4. Network
         (
             "Network Settings",
             "x-apple.systempreferences:com.apple.Network-Settings.extension",
-            ["Network", "网络", "網路", "ネットワーク", "네트워크", "Netzwerk", "Réseau", "Red", "الشبكة", "Сеть"]
+            "network",
+            ["Network", "网络", "網路", "ネットワーク", "네트워크", "Netzwerk", "Réseau", "Red", "الشبكة", "Сеть"],
+            ["DNS", "Proxy", "Firewall", "IP Address", "Ethernet", "DHCP", "TCP/IP", "SOCKS", "HTTP Proxy", "代理", "防火墙", "以太网", "ファイアウォール", "プロキシ", "방화벽", "프록시", "Pare-feu", "Cortafuegos"]
         ),
+        // 5. VPN
         (
-            "Sound Settings",
-            "x-apple.systempreferences:com.apple.Sound-Settings.extension",
-            ["Sound", "声音", "聲音", "サウンド", "사운드", "Ton", "Son", "Sonido", "الصوت", "Звук"]
+            "VPN Settings",
+            "x-apple.systempreferences:com.apple.NetworkExtensionSettingsUI.NESettingsUIExtension",
+            "lock.shield.fill",
+            ["VPN", "虚拟专用网", "虛擬私人網路", "가상 사설망", "الشبكة الافتراضية"],
+            ["WireGuard", "IKEv2", "L2TP", "Tunnel", "Tailscale", "Network Extension", "翻墙", "代理隧道", "VPN接続", "터널"]
         ),
-        (
-            "Displays Settings",
-            "x-apple.systempreferences:com.apple.Displays-Settings.extension",
-            ["Displays", "显示器", "顯示器", "ディスプレイ", "디스플레이", "Bildschirme", "Moniteurs", "Pantallas", "شاشات العرض", "Дисплеи"]
-        ),
-        (
-            "Keyboard Settings",
-            "x-apple.systempreferences:com.apple.Keyboard-Settings.extension",
-            ["Keyboard", "键盘", "鍵盤", "キーボード", "키보드", "Tastatur", "Clavier", "Teclado", "لوحة المفاتيح", "Клавиатура"]
-        ),
-        (
-            "Privacy & Security Settings",
-            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension",
-            ["Privacy & Security", "隐私与安全性", "隱私權與安全性", "プライバシーとセキュリティ", "개인정보 보호 및 보안", "Datenschutz & Sicherheit", "Confidentialité et sécurité", "Privacidad y seguridad", "الخصوصية والأمن"]
-        ),
-        (
-            "Appearance Settings",
-            "x-apple.systempreferences:com.apple.Appearance-Settings.extension",
-            ["Appearance", "外观", "外觀", "外観", "화면 모드", "Erscheinungsbild", "Apparence", "Aspecto", "المظهر"]
-        ),
+        // 6. Battery
         (
             "Battery Settings",
             "x-apple.systempreferences:com.apple.Battery-Settings.extension",
-            ["Battery", "电池", "電池", "バッテリー", "배터리", "Batterie", "Batería", "البطارية", "Аккумулятор"]
+            "battery.100percent",
+            ["Battery", "Energy", "电池", "電池", "バッテリー", "배터리", "Batterie", "Batería", "البطارية", "Аккумулятор"],
+            ["Low Power Mode", "Battery Health", "Optimized Battery Charging", "Power Adapter", "Energy Mode", "省电模式", "低电量模式", "电池健康", "省電力モード", "저전력 모드", "Stromsparmodus", "Mode économie"]
         ),
+        // 7. General
         (
             "General Settings",
             "x-apple.systempreferences:com.apple.systempreferences.GeneralSettings",
-            ["General", "通用", "一般", "일반", "Allgemein", "Général", "عام", "Основные"]
+            "gearshape.fill",
+            ["General", "通用", "一般", "일반", "Allgemein", "Général", "عام", "Основные"],
+            ["System Settings", "System Preferences", "Settings", "Preferences", "系统设置", "偏好设置", "システム設定", "시스템 설정", "Einstellungen", "Réglages", "Ajustes"]
         ),
-    ].compactMap { title, urlString, aliases in
+        // 8. About
+        (
+            "About This Mac Settings",
+            "x-apple.systempreferences:com.apple.SystemProfiler.AboutExtension",
+            "macbook",
+            ["About", "About This Mac", "关于本机", "關於這台 Mac", "このMacについて", "이 Mac에 관하여", "Über diesen Mac", "À propos", "Acerca de"],
+            ["Serial Number", "macOS Version", "Chip", "Memory", "AppleCare", "System Report", "序列号", "系统版本", "内存", "シリアル番号", "일련번호"]
+        ),
+        // 9. Software Update
+        (
+            "Software Update Settings",
+            "x-apple.systempreferences:com.apple.Software-Update-Settings.extension",
+            "arrow.triangle.2.circlepath",
+            ["Software Update", "软件更新", "軟體更新", "ソフトウェアアップデート", "소프트웨어 업데이트", "Softwareupdate", "Mise à jour logicielle", "Actualización de software", "تحديث البرامج"],
+            ["Update", "Upgrade macOS", "Beta Updates", "Automatic Updates", "Security Responses", "更新", "升级系统", "自动更新", "アップデート", "업데이트", "Aktualisierung"]
+        ),
+        // 10. Storage
+        (
+            "Storage Settings",
+            "x-apple.systempreferences:com.apple.settings.Storage",
+            "internaldrive.fill",
+            ["Storage", "储存空间", "儲存空間", "ストレージ", "저장 공간", "Speicher", "Stockage", "Almacenamiento", "التخزين"],
+            ["Disk Space", "Free Space", "Optimize Storage", "Empty Trash Automatically", "System Data", "磁盘空间", "清理空间", "容量", "空き容量", "디스크 공간", "Speicherplatz"]
+        ),
+        // 11. AirDrop & Handoff
+        (
+            "AirDrop & Handoff Settings",
+            "x-apple.systempreferences:com.apple.AirDrop-Handoff-Settings.extension",
+            "dot.radiowaves.up.forward",
+            ["AirDrop & Handoff", "AirDrop", "Handoff", "隔空投送与接力", "隔空投送", "AirDrop と Handoff", "AirDrop 및 Handoff", "AirDrop et Handoff"],
+            ["AirPlay Receiver", "Continuity", "Universal Clipboard", "Sidecar", "接力", "隔空播放", "通用剪贴板", "エアドロップ", "에어드롭"]
+        ),
+        // 12. Login Items & Extensions
+        (
+            "Login Items & Extensions Settings",
+            "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+            "arrow.right.to.line.circle.fill",
+            ["Login Items & Extensions", "Login Items", "登录项与扩展", "登录项", "登入項目", "ログイン項目", "로그인 항목", "Anmeldeobjekte", "Ouverture"],
+            ["Open at Login", "Startup Apps", "Launch Agents", "Background Items", "Extensions", "开机启动", "自启动", "后台运行", "自動起動", "시작 프로그램"]
+        ),
+        // 13. Language & Region
+        (
+            "Language & Region Settings",
+            "x-apple.systempreferences:com.apple.Localization-Settings.extension",
+            "globe",
+            ["Language & Region", "语言与地区", "語言與地區", "言語と地域", "언어 및 지역", "Sprache & Region", "Langue et région", "Idioma y región", "اللغة والمنطقة"],
+            ["System Language", "Locale", "Temperature Unit", "Measurement System", "Calendar Format", "First Day of Week", "Live Text", "语言", "地区", "华氏摄氏", "言語", "언어"]
+        ),
+        // 14. Date & Time
+        (
+            "Date & Time Settings",
+            "x-apple.systempreferences:com.apple.Date-Time-Settings.extension",
+            "clock.fill",
+            ["Date & Time", "日期与时间", "日期與時間", "日付と時刻", "날짜 및 시간", "Datum & Uhrzeit", "Date et heure", "Fecha y hora", "التاريخ والوقت"],
+            ["Time Zone", "24-Hour Time", "Clock", "NTP", "Time Server", "时区", "24小时制", "时钟", "タイムゾーン", "시간대", "Zeitzone"]
+        ),
+        // 15. Sharing
+        (
+            "Sharing Settings",
+            "x-apple.systempreferences:com.apple.Sharing-Settings.extension",
+            "person.2.wave.2.fill",
+            ["Sharing", "共享", "共享設定", "共有", "공유", "Teilen", "Partage", "Compartir", "المشاركة"],
+            ["File Sharing", "Screen Sharing", "Remote Login", "SSH", "SMB", "Hostname", "Local Hostname", "Content Caching", "文件共享", "屏幕共享", "远程登录", "画面共有", "원격 로그인"]
+        ),
+        // 16. Time Machine
+        (
+            "Time Machine Settings",
+            "x-apple.systempreferences:com.apple.Time-Machine-Settings.extension",
+            "clock.arrow.circlepath",
+            ["Time Machine", "时间机器", "時光機", "タイムマシン", "타임머신"],
+            ["Backup", "Backup Disk", "Restore", "Snapshots", "备份", "自动备份", "バックアップ", "백업", "Datensicherung", "Sauvegarde"]
+        ),
+        // 17. Startup Disk
+        (
+            "Startup Disk Settings",
+            "x-apple.systempreferences:com.apple.Startup-Disk-Settings.extension",
+            "externaldrive.fill",
+            ["Startup Disk", "启动磁盘", "啟動磁碟", "起動ディスク", "시동 디스크", "Startvolume", "Disque de démarrage", "Disco de arranque"],
+            ["Boot Disk", "Boot Volume", "Target Disk Mode", "启动卷", "引导盘", "ブートディスク"]
+        ),
+        // 18. Transfer or Reset
+        (
+            "Transfer or Reset Settings",
+            "x-apple.systempreferences:com.apple.Transfer-Reset-Settings.extension",
+            "arrow.counterclockwise.circle.fill",
+            ["Transfer or Reset", "传输或还原", "移轉或重置", "転送またはリセット", "전송 또는 재설정", "Übertragen oder zurücksetzen", "Transférer ou réinitialiser"],
+            ["Erase All Content and Settings", "Factory Reset", "Migration Assistant", "抹掉所有内容", "恢复出厂设置", "初期化", "초기화"]
+        ),
+        // 19. Accessibility
+        (
+            "Accessibility Settings",
+            "x-apple.systempreferences:com.apple.Accessibility-Settings.extension",
+            "accessibility",
+            ["Accessibility", "辅助功能", "輔助使用", "アクセシビリティ", "손쉬운 사용", "Bedienungshilfen", "Accessibilité", "Accesibilidad", "تسهيلات الاستخدام"],
+            ["VoiceOver", "Zoom", "Reduce Motion", "Reduce Transparency", "Increase Contrast", "Pointer Size", "Captions", "Dictation", "Live Speech", "减少动态效果", "旁白", "缩放", "高对比度", "視差効果を減らす", "동작 줄이기"]
+        ),
+        // 20. Appearance
+        (
+            "Appearance Settings",
+            "x-apple.systempreferences:com.apple.Appearance-Settings.extension",
+            "circle.lefthalf.filled",
+            ["Appearance", "外观", "外觀", "外観", "화면 모드", "Erscheinungsbild", "Apparence", "Aspecto", "المظهر"],
+            ["Dark Mode", "Light Mode", "Accent Color", "Highlight Color", "Sidebar Icon Size", "Scroll Bars", "Theme", "Tint", "深色模式", "暗黑模式", "浅色模式", "强调色", "主题", "ダークモード", "ライトモード", "다크 모드", "Dunkelmodus", "Mode sombre", "Modo oscuro"]
+        ),
+        // 21. Apple Intelligence & Siri
+        (
+            "Apple Intelligence & Siri Settings",
+            "x-apple.systempreferences:com.apple.Siri-Settings.extension",
+            "sparkles",
+            ["Apple Intelligence & Siri", "Siri", "Apple Intelligence", "Apple 智能与 Siri", "Apple Intelligence と Siri", "Apple Intelligence 및 Siri"],
+            ["Hey Siri", "Voice Assistant", "Siri Voice", "Type to Siri", "ChatGPT", "语音助手", "智能助手", "音声アシスタント"]
+        ),
+        // 22. Control Center
+        (
+            "Control Center Settings",
+            "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension",
+            "switch.2",
+            ["Control Center", "控制中心", "コントロールセンター", "제어 센터", "Kontrollzentrum", "Centre de contrôle", "Centro de control", "مركز التحكم"],
+            ["Menu Bar", "Clock Options", "Battery Percentage", "Now Playing", "Sound in Menu Bar", "Wi-Fi in Menu Bar", "Automatically Hide Menu Bar", "菜单栏", "电池百分比", "メニューバー", "메뉴 막대"]
+        ),
+        // 23. Desktop & Dock
+        (
+            "Desktop & Dock Settings",
+            "x-apple.systempreferences:com.apple.Desktop-Settings.extension",
+            "dock.rectangle",
+            ["Desktop & Dock", "桌面与程序坞", "桌面與 Dock", "デスクトップとDock", "데스크탑 및 Dock", "Schreibtisch & Dock", "Bureau et Dock", "Escritorio y Dock"],
+            ["Dock", "Dock Size", "Auto-Hide Dock", "Magnification", "Stage Manager", "Hot Corners", "Mission Control", "Spaces", "Widgets", "Window Tiling", "Default Web Browser", "程序坞", "触发角", "台前调度", "调度中心", "默认浏览器", "ホットコーナー", "ステージマネージャ", "핫 코너", "Aktive Ecken"]
+        ),
+        // 24. Displays
+        (
+            "Displays Settings",
+            "x-apple.systempreferences:com.apple.Displays-Settings.extension",
+            "sun.max.fill",
+            ["Displays", "显示器", "顯示器", "ディスプレイ", "디스플레이", "Bildschirme", "Moniteurs", "Pantallas", "شاشات العرض", "Дисплеи"],
+            ["Night Shift", "True Tone", "Resolution", "Refresh Rate", "ProMotion", "Brightness", "Color Profile", "Arrangement", "Mirroring", "HDR", "Sidecar", "External Monitor", "夜览", "原彩显示", "分辨率", "刷新率", "亮度", "外接显示器", "ナイトシフト", "解像度", "나이트 시프트", "해상도", "Auflösung", "Résolution"]
+        ),
+        // 25. Spotlight
+        (
+            "Spotlight Settings",
+            "x-apple.systempreferences:com.apple.Spotlight-Settings.extension",
+            "magnifyingglass",
+            ["Spotlight", "聚焦", "スポットライト", "스포트라이트"],
+            ["Search Privacy", "Search Results", "Siri Suggestions", "Indexing", "搜索隐私", "聚焦搜索", "検索プライバシー"]
+        ),
+        // 26. Wallpaper & Screen Saver
+        (
+            "Wallpaper & Screen Saver Settings",
+            "x-apple.systempreferences:com.apple.Wallpaper-Settings.extension",
+            "photo.on.rectangle.angled",
+            ["Wallpaper", "Screen Saver", "墙纸", "壁纸", "屏幕保护程序", "背景圖片", "壁紙", "スクリーンセーバ", "배경화면", "화면 보호기", "Hintergrundbild", "Fond d'écran", "Fondo de pantalla", "خلفية الشاشة"],
+            ["Desktop Picture", "Dynamic Wallpaper", "Aerial", "Screensaver", "屏保", "桌面背景", "动态壁纸", "デスクトップピクチャ", "Bildschirmschoner", "Économiseur d'écran"]
+        ),
+        // 27. Notifications
+        (
+            "Notifications Settings",
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
+            "bell.badge.fill",
+            ["Notifications", "通知", "알림", "Mitteilungen", "Notificaciones", "الإشعارات", "Уведомления"],
+            ["Alerts", "Banners", "Badges", "Do Not Disturb", "Notification Center", "提醒", "横幅", "角标", "通知センター", "배지"]
+        ),
+        // 28. Sound
+        (
+            "Sound Settings",
+            "x-apple.systempreferences:com.apple.Sound-Settings.extension",
+            "speaker.wave.3.fill",
+            ["Sound", "Audio", "声音", "聲音", "サウンド", "사운드", "Ton", "Son", "Sonido", "الصوت", "Звук"],
+            ["Volume", "Output Device", "Input Device", "Microphone", "Speakers", "Alert Sound", "Mute", "Balance", "音量", "扬声器", "麦克风", "输出设备", "输入设备", "オーディオ", "スピーカー", "마이크", "Lautstärke"]
+        ),
+        // 29. Focus
+        (
+            "Focus Settings",
+            "x-apple.systempreferences:com.apple.Focus-Settings.extension",
+            "moon.fill",
+            ["Focus", "专注模式", "專注模式", "集中モード", "집중 모드", "Fokus", "Concentration", "Enfoque", "التركيز"],
+            ["Do Not Disturb", "DND", "Work Focus", "Personal Focus", "Sleep Focus", "勿扰模式", "免打扰", "おやすみモード", "방해 금지 모드", "Nicht stören", "Ne pas déranger"]
+        ),
+        // 30. Screen Time
+        (
+            "Screen Time Settings",
+            "x-apple.systempreferences:com.apple.Screen-Time-Settings.extension",
+            "hourglass",
+            ["Screen Time", "屏幕使用时间", "螢幕使用時間", "スクリーンタイム", "스크린 타임", "Bildschirmzeit", "Temps d'écran", "Tiempo de uso"],
+            ["App Limits", "Downtime", "Content & Privacy", "Parental Controls", "停用时间", "应用限额", "家长控制", "休止時間", "앱 시간 제한"]
+        ),
+        // 31. Lock Screen
+        (
+            "Lock Screen Settings",
+            "x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension",
+            "lock.fill",
+            ["Lock Screen", "锁定屏幕", "鎖定畫面", "ロック画面", "잠금 화면", "Sperrbildschirm", "Écran verrouillé", "Pantalla bloqueada", "شاشة القفل"],
+            ["Require Password", "Sleep Display", "Start Screen Saver", "Lock Message", "Fast User Switching", "锁屏", "自动锁屏", "息屏时间", "画面ロック", "자동 잠금"]
+        ),
+        // 32. Privacy & Security
+        (
+            "Privacy & Security Settings",
+            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension",
+            "hand.raised.fill",
+            ["Privacy & Security", "Privacy", "Security", "隐私与安全性", "隱私權與安全性", "プライバシーとセキュリティ", "개인정보 보호 및 보안", "Datenschutz & Sicherheit", "Confidentialité et sécurité", "Privacidad y seguridad", "الخصوصية والأمن"],
+            ["Full Disk Access", "Accessibility Permission", "Screen Recording", "Camera", "Microphone", "Location Services", "FileVault", "Lockdown Mode", "Gatekeeper", "App Permissions", "Input Monitoring", "Automation", "完全磁盘访问权限", "隐私", "安全", "定位服务", "录屏权限", "摄像头权限", "フルディスクアクセス", "전체 디스크 접근 권한", "Festplattenvollzugriff"]
+        ),
+        // 33. Touch ID & Password
+        (
+            "Touch ID & Password Settings",
+            "x-apple.systempreferences:com.apple.Touch-ID-Settings.extension",
+            "touchid",
+            ["Touch ID & Password", "Touch ID", "触控 ID 与密码", "Touch ID 與密碼", "Touch IDとパスワード", "Touch ID 및 암호", "Touch ID & Passwort", "Touch ID et mot de passe"],
+            ["Fingerprint", "Change Password", "Apple Watch Unlock", "Login Password", "指纹", "修改密码", "手表解锁", "指紋認証", "지문", "Passwort ändern"]
+        ),
+        // 34. Users & Groups
+        (
+            "Users & Groups Settings",
+            "x-apple.systempreferences:com.apple.Users-Groups-Settings.extension",
+            "person.2.fill",
+            ["Users & Groups", "用户与群组", "使用者與群組", "ユーザとグループ", "사용자 및 그룹", "Benutzer:innen & Gruppen", "Utilisateurs et groupes", "Usuarios y grupos"],
+            ["Add User", "Admin", "Guest User", "Automatic Login", "User Account", "添加用户", "管理员", "访客用户", "自動ログイン", "계정 추가"]
+        ),
+        // 35. Internet Accounts
+        (
+            "Internet Accounts Settings",
+            "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension",
+            "at",
+            ["Internet Accounts", "互联网账户", "網際網路帳號", "インターネットアカウント", "인터넷 계정", "Internetaccounts", "Comptes Internet", "Cuentas de internet"],
+            ["Mail Account", "Google Account", "Exchange", "CalDAV", "CardDAV", "IMAP", "邮箱账户", "日历账户", "メールアカウント"]
+        ),
+        // 36. Wallet & Apple Pay
+        (
+            "Wallet & Apple Pay Settings",
+            "x-apple.systempreferences:com.apple.WalletSettingsExtension",
+            "creditcard.fill",
+            ["Wallet & Apple Pay", "Apple Pay", "钱包与 Apple Pay", "錢包與 Apple Pay", "ウォレットとApple Pay", "지갑 및 Apple Pay", "Wallet & Apple Pay"],
+            ["Credit Card", "Payment", "Billing Address", "Shipping Address", "信用卡", "支付", "カード", "결제"]
+        ),
+        // 37. Keyboard
+        (
+            "Keyboard Settings",
+            "x-apple.systempreferences:com.apple.Keyboard-Settings.extension",
+            "keyboard.fill",
+            ["Keyboard", "键盘", "鍵盤", "キーボード", "키보드", "Tastatur", "Clavier", "Teclado", "لوحة المفاتيح", "Клавиатура"],
+            ["Keyboard Shortcuts", "Shortcuts", "Key Repeat", "Input Sources", "Text Replacement", "Dictation", "Modifier Keys", "Function Keys", "Caps Lock", "Spotlight Shortcut", "快捷键", "输入法", "按键重复", "修饰键", "听写", "キーボードショートカット", "入力ソース", "단축키", "입력 소스", "Kurzbefehle", "Raccourcis clavier"]
+        ),
+        // 38. Trackpad
+        (
+            "Trackpad Settings",
+            "x-apple.systempreferences:com.apple.Trackpad-Settings.extension",
+            "hand.tap.fill",
+            ["Trackpad", "触控板", "觸控式軌跡板", "トラックパッド", "트랙패드", "Pavé tactile"],
+            ["Tap to Click", "Natural Scrolling", "Three Finger Drag", "Gestures", "Force Click", "Tracking Speed", "轻点来点按", "自然滚动", "手势", "跟踪速度", "タップでクリック", "탭하여 클릭"]
+        ),
+        // 39. Mouse
+        (
+            "Mouse Settings",
+            "x-apple.systempreferences:com.apple.Mouse-Settings.extension",
+            "computermouse.fill",
+            ["Mouse", "鼠标", "滑鼠", "マウス", "마우스", "Maus", "Souris", "Ratón", "الماوس"],
+            ["Pointer Speed", "Tracking Speed", "Natural Scrolling", "Secondary Click", "Right Click", "Scroll Direction", "鼠标速度", "右键", "滚动方向", "スクロール方向", "마우스 속도"]
+        ),
+        // 40. Printers & Scanners
+        (
+            "Printers & Scanners Settings",
+            "x-apple.systempreferences:com.apple.Print-Scan-Settings.extension",
+            "printer.fill",
+            ["Printers & Scanners", "打印机与扫描仪", "印表機與掃描器", "プリンタとスキャナ", "프린터 및 스캐너", "Drucker & Scanner", "Imprimantes et scanners", "Impresoras y escáneres"],
+            ["Print", "Add Printer", "AirPrint", "Scanner", "Print Queue", "Default Printer", "打印", "扫描", "添加打印机", "印刷", "프린터"]
+        ),
+        // 41. Game Center
+        (
+            "Game Center Settings",
+            "x-apple.systempreferences:com.apple.Game-Center-Settings.extension",
+            "gamecontroller.fill",
+            ["Game Center", "游戏中心", "ゲームセンター", "게임 센터"],
+            ["Achievements", "Friends", "Profile", "Nickname", "游戏成就"]
+        ),
+        // 42. Game Controllers
+        (
+            "Game Controllers Settings",
+            "x-apple.systempreferences:com.apple.Game-Controller-Settings.extension",
+            "dpad.fill",
+            ["Game Controllers", "游戏控制器", "遊戲控制器", "ゲームコントローラ", "게임 컨트롤러", "Gamecontroller", "Manettes de jeu"],
+            ["Gamepad", "Xbox Controller", "PlayStation", "DualSense", "Joystick", "手柄", "コントローラー", "조이스틱"]
+        ),
+    ].compactMap { title, urlString, symbol, aliases, keywords in
         guard let url = URL(string: urlString) else { return nil }
         return AppItem(
             id: urlString,
@@ -627,7 +993,9 @@ public final class AppCatalog: @unchecked Sendable {
             url: url,
             acronyms: AppCatalog.acronym(of: title),
             isSystemSetting: true,
-            localizedNames: aliases
+            localizedNames: aliases,
+            symbolName: symbol,
+            keywords: keywords
         )
     }
 }

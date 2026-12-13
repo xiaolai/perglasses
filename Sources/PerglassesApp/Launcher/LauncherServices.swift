@@ -301,6 +301,32 @@ final class LauncherServices {
 
     // MARK: - Synchronous <15 ms Instant Provider Bus
 
+    /// Returns the explicit dictionary lookup word when the user prefixes with `d <word>`.
+    func explicitDictionaryWord(for rawQuery: String) -> String? {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("d ") else { return nil }
+        let word = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        return word.isEmpty ? nil : word
+    }
+
+    /// Returns a clean lexical query eligible for zero-prefix inline Dictionary lookup,
+    /// skipping math calculations, text transforms, and explicit keyword web searches.
+    func inlineDictionaryCandidate(for rawQuery: String, instantEntries: [PanelEntry]) -> String? {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard NativeDictionary.isEligibleForInlineLookup(trimmed) else { return nil }
+        let blocked = instantEntries.contains { entry in
+            switch entry {
+            case .calculation, .conversion, .textTransform:
+                return true
+            case let .webSearch(match):
+                return !match.isFallback
+            default:
+                return false
+            }
+        }
+        return blocked ? nil : trimmed
+    }
+
     /// Evaluates all synchronous in-memory providers in <15 ms without touching `perglasses worker` or Float16 vectors.
     func evaluateInstant(query rawQuery: String, clipboardOnly: Bool, snippetsDrillDown: Bool = false) -> [PanelEntry] {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -356,12 +382,12 @@ final class LauncherServices {
             return dataStore.matchSnippets(rest, limit: 20).map { .snippet($0) }
         }
 
-        // Explicit `d <word>` -> Native Dictionary (`DCSCopyTextDefinition`)
-        if lower.hasPrefix("d ") {
-            let word = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-            if let entry = NativeDictionary.lookup(word) {
+        // Explicit `d <word>` -> Native Dictionary (`DCSCopyTextDefinition`), O(1) cache hit only so keystrokes never stall.
+        if let word = explicitDictionaryWord(for: trimmed) {
+            if case let .hit(entry) = NativeDictionary.cachedLookup(word) {
                 return [.dictionary(entry)]
             }
+            return []
         }
 
         var entries: [PanelEntry] = []
@@ -461,6 +487,13 @@ final class LauncherServices {
         // 9. Human-Only Script Manifest (`manifest.json`)
         for (manifest, arg) in dataStore.matchScripts(trimmed).prefix(3) {
             entries.append(.scriptResult(ScriptExecutionEntry(manifest: manifest, argument: arg)))
+        }
+
+        // 10. Zero-Prefix Inline Dictionary (O(1) memory cache hit here; cache misses resolve async in SearchPanelController
+        //     so keystrokes stay <5ms and exact App/Settings/Command matches always rank above Dictionary!)
+        if let dictWord = inlineDictionaryCandidate(for: trimmed, instantEntries: entries),
+           case let .hit(dictEntry) = NativeDictionary.cachedLookup(dictWord) {
+            entries.append(.dictionary(dictEntry))
         }
 
         return entries

@@ -1773,31 +1773,48 @@
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
-      "tests": [],
+      "tests": [
+        { "file": "Tests/PerglassesCoreTests/QueryFilterParserTests.swift", "symbol": "parsesAllKindFiltersAndAliases" },
+        { "file": "Tests/PerglassesCoreTests/QueryFilterParserTests.swift", "symbol": "parsesMultilingualKindAliasesAndFullwidthColon" },
+        { "file": "Tests/PerglassesCoreTests/QueryFilterParserTests.swift", "symbol": "parsesRelativeAndAbsoluteModifiedDates" },
+        { "file": "Tests/PerglassesCoreTests/QueryFilterParserTests.swift", "symbol": "parsesSizeFiltersAcrossUnits" },
+        { "file": "Tests/PerglassesCoreTests/QueryFilterParserTests.swift", "symbol": "searcherAppliesStructuredFiltersAndFinderTagsLocally" },
+        { "file": "Tests/PerglassesCoreTests/SpotlightBridgeTests.swift", "symbol": "generatesMDQueryPredicatesForAllOperators" },
+        { "file": "Tests/PerglassesCoreTests/SpotlightBridgeTests.swift", "symbol": "deduplicatesByCanonicalPathAndPreservesLocalRichMetadata" },
+        { "file": "Tests/PerglassesCoreTests/SpotlightBridgeTests.swift", "symbol": "handlesImmediateCancellationAndBoundedTimeoutCleanly" }
+      ],
       "surfaces": {
         "spotlight_panel": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 1 P0 (G2): async Lane 2B MDQuery whole-Mac fallback and structured QueryFilterParser operators merged and deduplicated behind richer local FTS5/vector hits.",
-          "tracking_task": "SPOTLIGHT-G2"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Search/QueryFilterParser.swift", "symbol": "QueryFilterParser" },
+            { "file": "Sources/PerglassesCore/Platform/SpotlightMetadataBridge.swift", "symbol": "SpotlightMetadataBridge" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "searchSpotlight" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "SpotlightProvenanceBadge" }
+          ]
         },
         "main_window": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 1 P0 (G2): hard SQL structured metadata filters and optional whole-Mac MDQuery fallback in the main search window.",
-          "tracking_task": "SPOTLIGHT-G2"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Search/SearchWindow.swift", "symbol": "searchSpotlight" },
+            { "file": "Sources/PerglassesApp/Search/SearchWindow.swift", "symbol": "SpotlightMetadataBridge.merge" },
+            { "file": "Sources/PerglassesApp/Search/SearchWindow.swift", "symbol": "QueryFilterParser.parse" }
+          ]
         },
         "settings_ui": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 1 P0 (G2): opt-in Whole-Mac Spotlight MDQuery fallback toggle in Indexing Settings.",
-          "tracking_task": "SPOTLIGHT-G2"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesApp/Settings/SettingsWindow.swift", "symbol": "spotlightFallbackEnabled" },
+            { "file": "Sources/PerglassesApp/App/AppSettings.swift", "symbol": "spotlightFallbackEnabled" }
+          ]
         },
         "cli": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 1 P0 (G2): QueryFilterParser hard filters (kind:, ext:, in:, modified:, date:, size:, tag:) in Searcher and SearchService.",
-          "tracking_task": "SPOTLIGHT-G2"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesCore/Search/QueryFilterParser.swift", "symbol": "QueryFilters" },
+            { "file": "Sources/PerglassesCore/Search/Searcher.swift", "symbol": "QueryFilterParser.parse" },
+            { "file": "Sources/PerglassesCore/Search/Searcher.swift", "symbol": "sqlMetadataFilter" }
+          ]
         },
         "xpc_broker": { "status": "na", "evidence": [], "waiver_reason": "Whole-Mac file metadata search has no OS-Control XPC involvement." },
         "mcp_server": { "status": "na", "evidence": [], "waiver_reason": "MCP knowledge tools remain strictly scoped to user-approved folder roots rather than whole-Mac MDQuery." },
@@ -1858,13 +1875,22 @@
       "mcp_tools": [],
       "xpc_operations": [],
       "settings_tabs": [],
-      "tests": [],
+      "tests": [
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "nativeDictionaryZeroPrefixEligibilityParsingAndCaching" },
+        { "file": "Tests/PerglassesLauncherTests/LauncherTests.swift", "symbol": "systemSettingsFullCatalogDeepLinksAndMultilingualSubKeywords" }
+      ],
       "surfaces": {
         "spotlight_panel": {
-          "status": "missing",
-          "evidence": [],
-          "waiver_reason": "Planned Wave 1 P0 (G4): zero-prefix NativeDictionary lookup with dict:// preview action plus all ~35 macOS 26/27 System Settings deep URLs and multilingual sub-setting keywords.",
-          "tracking_task": "SPOTLIGHT-G4"
+          "status": "shipped",
+          "evidence": [
+            { "file": "Sources/PerglassesLauncher/NativeDictionary.swift", "symbol": "NativeDictionary" },
+            { "file": "Sources/PerglassesLauncher/NativeDictionary.swift", "symbol": "isEligibleForInlineLookup" },
+            { "file": "Sources/PerglassesLauncher/NativeDictionary.swift", "symbol": "dictionaryAppURL" },
+            { "file": "Sources/PerglassesLauncher/AppCatalog.swift", "symbol": "systemSettingsPanes" },
+            { "file": "Sources/PerglassesApp/Launcher/LauncherServices.swift", "symbol": "inlineDictionaryCandidate" },
+            { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "openDictionaryApp" },
+            { "file": "Sources/PerglassesApp/Launcher/PanelEntry.swift", "symbol": "openInDictionary" }
+          ]
         },
         "main_window": { "status": "na", "evidence": [], "waiver_reason": "Inline dictionary definitions and System Settings pane launch live in the Spotlight panel." },
         "settings_ui": { "status": "na", "evidence": [], "waiver_reason": "Zero-prefix dictionary and expanded System Settings catalog require no extra Settings UI." },

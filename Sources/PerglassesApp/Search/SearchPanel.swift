@@ -152,11 +152,13 @@ final class SearchPanelController {
     @ObservationIgnored private var finalGeneration = -1
     @ObservationIgnored private var ftsTask: Task<Void, Never>?
     @ObservationIgnored private var spotlightTask: Task<Void, Never>?
+    @ObservationIgnored private var dictionaryTask: Task<Void, Never>?
     @ObservationIgnored private var meaningTask: Task<Void, Never>?
     @ObservationIgnored private var latestLocalHits: [SearchHit] = []
     @ObservationIgnored private var latestSpotlightHits: [SearchHit] = []
     @ObservationIgnored private var ftsDoneGeneration = -1
     @ObservationIgnored private var spotlightDoneGeneration = -1
+    @ObservationIgnored private var dictionaryDoneGeneration = -1
     @ObservationIgnored private var synthesisTask: Task<Void, Never>?
     @ObservationIgnored private var keyMonitor: Any?
     @ObservationIgnored private var flagsMonitor: Any?
@@ -408,6 +410,7 @@ final class SearchPanelController {
         removeKeyMonitor()
         ftsTask?.cancel()
         spotlightTask?.cancel()
+        dictionaryTask?.cancel()
         meaningTask?.cancel()
         PreviewPlayback.shared.stop()
         pendingConfirmCommand = nil
@@ -701,6 +704,7 @@ final class SearchPanelController {
         pendingConfirmAction = nil
         ftsTask?.cancel()
         spotlightTask?.cancel()
+        dictionaryTask?.cancel()
         meaningTask?.cancel()
         latestLocalHits = []
         latestSpotlightHits = []
@@ -788,19 +792,80 @@ final class SearchPanelController {
         // Dedicated instant prefixes (clip:, ipa, snip, path, dictionary) never touch FTS5 or worker.
         if scope == nil && !code && Self.isDedicatedInstantPrefix(typed) {
             results = .empty
+            if let explicitWord = launcher.explicitDictionaryWord(for: typed) {
+                if instantEntries.isEmpty, NativeDictionary.cachedLookup(explicitWord) == .notCached {
+                    phase = .instant
+                    dictionaryTask = Task {
+                        let entry = await NativeDictionary.lookupAsync(explicitWord)
+                        guard !Task.isCancelled, current == generation else { return }
+                        dictionaryDoneGeneration = current
+                        if let entry {
+                            instantEntries = [.dictionary(entry)]
+                            selection = rowIDs.first
+                        }
+                        phase = .instant
+                        onFinalResults?()
+                    }
+                    return
+                }
+            }
+            dictionaryDoneGeneration = current
             selection = rowIDs.first
             phase = .instant
             onFinalResults?()
             return
         }
 
-        // LANE 2A: Async cancellable local FTS5 keyword & metadata filter search (<20 ms, zero worker spawn!)
+        // LANE 1B: Non-blocking Zero-Prefix Inline Dictionary lookup on cache miss (ranked below Apps/Commands).
         let shouldRunSemantic = ((scope != nil) || code || explicitSemantic) && !parsedQuery.isFilterOnly
         let shouldRunSpotlight = !code
             && model.settings.spotlightFallbackEnabled
             && (parsedQuery.hasMetadataFilters || parsedQuery.freeText.count >= 2)
         if !shouldRunSpotlight {
             spotlightDoneGeneration = current
+        }
+
+        var startedAsyncDictionary = false
+        if scope == nil && !code && !explicitSemantic && !parsedQuery.hasMetadataFilters,
+           let dictCandidate = launcher.inlineDictionaryCandidate(for: typed, instantEntries: instantEntries),
+           NativeDictionary.cachedLookup(dictCandidate) == .notCached {
+            startedAsyncDictionary = true
+            dictionaryTask = Task {
+                try? await Task.sleep(for: .milliseconds(35))
+                guard !Task.isCancelled, current == generation else { return }
+                let entry = await NativeDictionary.lookupAsync(dictCandidate)
+                guard !Task.isCancelled, current == generation else { return }
+                dictionaryDoneGeneration = current
+                if let entry {
+                    let alreadyPresent = instantEntries.contains {
+                        if case .dictionary = $0 { return true }
+                        return false
+                    }
+                    if !alreadyPresent {
+                        let dictPanelEntry = PanelEntry.dictionary(entry)
+                        instantEntries.append(dictPanelEntry)
+                        // Never steal focus from a higher-ranked App/Settings/Command/File row or user navigation;
+                        // promote Dictionary to selected when nothing higher is selected (or only fallback web search).
+                        if !navigated {
+                            let currentSelectionIsHigher = selection != nil
+                                && !(selection?.hasPrefix("web:") ?? false)
+                                && rowIDs.contains(where: { $0 == selection })
+                            if !currentSelectionIsHigher {
+                                selection = dictPanelEntry.id
+                            }
+                        }
+                        if phase == .empty {
+                            phase = .instant
+                        }
+                    }
+                }
+                if !shouldRunSemantic && ftsDoneGeneration == current && spotlightDoneGeneration == current {
+                    onFinalResults?()
+                }
+            }
+        }
+        if !startedAsyncDictionary {
+            dictionaryDoneGeneration = current
         }
 
         ftsTask = Task {
@@ -815,10 +880,10 @@ final class SearchPanelController {
                 query: highlightQuery,
                 phase: shouldRunSemantic ? .words : .instant,
                 forGeneration: current,
-                preserveValidSelection: !latestSpotlightHits.isEmpty
+                preserveValidSelection: !latestSpotlightHits.isEmpty || !instantEntries.isEmpty
             )
             log("search \"\(typed)\": words \(hits.count) hits in \(ms(since: started))")
-            if !shouldRunSemantic && spotlightDoneGeneration == current {
+            if !shouldRunSemantic && spotlightDoneGeneration == current && dictionaryDoneGeneration == current {
                 onFinalResults?()
             }
         }
@@ -847,7 +912,7 @@ final class SearchPanelController {
                     preserveValidSelection: true
                 )
                 log("search \"\(typed)\": spotlight \(spotlightHits.count) hits in \(ms(since: started))")
-                if !shouldRunSemantic && ftsDoneGeneration == current {
+                if !shouldRunSemantic && ftsDoneGeneration == current && dictionaryDoneGeneration == current {
                     onFinalResults?()
                 }
             }
@@ -1320,9 +1385,7 @@ final class SearchPanelController {
             NSWorkspace.shared.open(match.url)
             hide()
         case let .dictionary(dict):
-            writeTextToPasteboard(dict.definition)
-            flash("Copied definition of “\(dict.word)”")
-            hide()
+            openDictionaryApp(dict)
         case let .path(pathEntry):
             if pathEntry.isDirectory {
                 let next = tildePath(pathEntry.url.path)
@@ -1400,6 +1463,28 @@ final class SearchPanelController {
                 quitApp(bundleID: bid, name: item.name)
                 mode = .unified
             }
+        case .openInDictionary:
+            if case let .dictionary(dict) = target {
+                mode = .unified
+                openDictionaryApp(dict)
+            }
+        case .copyDefinition:
+            if case let .dictionary(dict) = target {
+                writeTextToPasteboard(dict.definition)
+                flash("Copied definition of “\(dict.headword)”")
+                mode = .unified
+            }
+        }
+    }
+
+    func openDictionaryApp(_ dict: DictionaryEntry) {
+        if let url = dict.dictionaryAppURL ?? NativeDictionary.dictionaryAppURL(for: dict.word) {
+            NSWorkspace.shared.open(url)
+            hide()
+        } else {
+            writeTextToPasteboard(dict.definition)
+            flash("Copied definition of “\(dict.headword)”")
+            hide()
         }
     }
 

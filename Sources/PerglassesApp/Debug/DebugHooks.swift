@@ -464,6 +464,9 @@ enum DebugHooks {
                 if let row = panel.rows.first(where: { $0.name.localizedCaseInsensitiveContains(name) }) {
                     panel.select(row)
                     log("debug: selected \(row.name) (\(row.place ?? "no page or moment"), \(row.reason))")
+                } else if let entry = panel.allEntries.first(where: { $0.title.localizedCaseInsensitiveContains(name) || $0.groupTitle.localizedCaseInsensitiveContains(name) }) {
+                    panel.selectEntry(entry)
+                    log("debug: selected instant entry \(entry.title) (\(entry.groupTitle))")
                 } else {
                     log("debug: no result named like \"\(name)\"")
                 }

@@ -596,4 +596,126 @@ import PerglassesCore
         #expect(!PanelWindowGeometry.isInteractivePoint(distanceFromTop: 400, isExpanded: false, emptyRegionHeight: 164))
         #expect(PanelWindowGeometry.isInteractivePoint(distanceFromTop: 400, isExpanded: true, emptyRegionHeight: 164))
     }
+
+    @Test func nativeDictionaryZeroPrefixEligibilityParsingAndCaching() async throws {
+        // 1. Strict lexical eligibility: accepts clean words/short phrases, rejects paths/files/symbols/operators.
+        for valid in ["ephemeral", "serendipity", "notes", "well-known", "don't", "status quo", "café", "矛盾", "哲学"] {
+            #expect(NativeDictionary.isEligibleForInlineLookup(valid) == true, "Expected eligible: \(valid)")
+        }
+        for invalid in [
+            "", "a", "ab", "2026", "2 + 2", "/tmp/test", "~/Desktop", "report.pdf",
+            "foo_bar", "kind:pdf", "d ephemeral", "clip:hello", "code:search", "sem:meaning",
+            "? organize desktop", "https://example.com", "claviger.pro", "-dashed", "a b c d",
+        ] {
+            #expect(NativeDictionary.isEligibleForInlineLookup(invalid) == false, "Expected ineligible: \(invalid)")
+        }
+
+        // 2. Parser cleans Apple NOAD format (syllabified duplicate headword + pipe pronunciation + bullets)
+        let noadRaw = "ephemeral e·phem·er·al | əˈfem(ə)rəl | adjective lasting for a very short time: fashions are ephemeral. • (chiefly of plants) having a very short life cycle. DERIVATIVES ephemerality noun"
+        let noad = NativeDictionary.parse(word: "ephemeral", raw: noadRaw)
+        #expect(noad.headword == "ephemeral")
+        #expect(noad.pronunciation == "əˈfem(ə)rəl")
+        #expect(noad.partOfSpeech == "adjective")
+        #expect(noad.summary.hasPrefix("adjective · lasting for a very short time"))
+        #expect(!noad.formattedBody.contains("e·phem·er·al"))
+        #expect(noad.dictionaryAppURL?.absoluteString == "dict://ephemeral")
+
+        // 3. Parser strips tripled headword & Longman/LDOCE noisy origin banners
+        let ldoceRaw = "ephemeralephemeralephemeral /ɪˈfemərəl/ adjective Word OriginWORD ORIGINephemeralOrigin:1500-1600 Greek ephemeros ExamplesEXAMPLES FROM OTHER DICTIONARIESHopes proved ephemeral. ThesaurusTHESAURUS► ephemeral formal lasting only for a short time, and ending quickly."
+        let ldoce = NativeDictionary.parse(word: "ephemeral", raw: ldoceRaw)
+        #expect(ldoce.headword == "ephemeral")
+        #expect(ldoce.pronunciation == "ɪˈfemərəl")
+        #expect(ldoce.partOfSpeech == "adjective")
+        #expect(ldoce.summary.contains("lasting only for a short time"))
+        #expect(!ldoce.summary.contains("WORD ORIGIN"))
+        #expect(!ldoce.formattedBody.contains("ephemeralephemeral"))
+
+        // 4. Parser cleans Oxford Bilingual ZH-EN format (Pinyin + A. noun + circled senses)
+        let zhRaw = "矛盾 máodùn A. noun ① （矛和盾） spear and shield▸ 以子之矛攻子之盾 turn sb’s weapons against him ② ［Philosophy］ contradiction"
+        let zh = NativeDictionary.parse(word: "矛盾", raw: zhRaw)
+        #expect(zh.headword == "矛盾")
+        #expect(zh.pronunciation == "máodùn")
+        #expect(zh.partOfSpeech == "noun")
+        #expect(zh.summary.contains("spear and shield"))
+        #expect(zh.dictionaryAppURL?.scheme == "dict")
+
+        // 4b. Parser preserves multi-word compound headwords ("night shift", "Dark Mode")
+        let compoundRaw = "night shift | ˈnīt ˌSHift | noun the period of time during which a person works at night."
+        let compound = NativeDictionary.parse(word: "night shift", raw: compoundRaw)
+        #expect(compound.headword == "night shift")
+        #expect(compound.pronunciation == "ˈnīt ˌSHift")
+        #expect(compound.partOfSpeech == "noun")
+        #expect(compound.summary.hasPrefix("noun · the period of time"))
+
+        // 5. Live DCSCopyTextDefinition lookup + non-blocking cache hit/miss verification
+        NativeDictionary.clearCache()
+        #expect(NativeDictionary.cachedLookup("ephemeral") == .notCached)
+        let live = await NativeDictionary.lookupAsync("ephemeral")
+        let entry = try #require(live)
+        #expect(entry.headword.lowercased() == "ephemeral")
+        #expect(!entry.summary.isEmpty)
+        #expect(entry.dictionaryAppURL?.absoluteString == "dict://ephemeral")
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let cachedHit = NativeDictionary.cachedLookup("EPHEMERAL")
+        let cacheMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+        #expect(cachedHit == .hit(entry))
+        #expect(cacheMs < 1.0, "Cached lookup took \(cacheMs) ms")
+
+        let missResult = await NativeDictionary.lookupAsync("xyzzyfoobarqwerty")
+        #expect(missResult == nil)
+        #expect(NativeDictionary.cachedLookup("xyzzyfoobarqwerty") == .miss)
+    }
+
+    @Test func systemSettingsFullCatalogDeepLinksAndMultilingualSubKeywords() throws {
+        let panes = AppCatalog.systemSettingsPanes
+        // Full macOS 26/27 System Settings coverage (>= 35 verified panes)
+        #expect(panes.count >= 35)
+        #expect(Set(panes.map(\.id)).count == panes.count)
+        for pane in panes {
+            #expect(pane.isSystemSetting == true)
+            #expect(pane.url.scheme == "x-apple.systempreferences")
+            #expect(pane.id.hasPrefix("x-apple.systempreferences:com.apple."))
+            #expect(pane.symbolName != nil && !(pane.symbolName?.isEmpty ?? true))
+            #expect(!pane.keywords.isEmpty, "Pane \(pane.name) is missing sub-setting keywords")
+        }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PerglassesG4Catalog-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("Notes.app"), withIntermediateDirectories: true)
+
+        let catalog = AppCatalog(roots: [dir], includeSystemSettings: true)
+
+        // English, Chinese, Pinyin, Japanese, Korean, European sub-setting keyword resolution
+        #expect(catalog.match("dark mode").first?.name == "Appearance Settings")
+        #expect(catalog.match("深色模式").first?.name == "Appearance Settings")
+        #expect(catalog.match("shense").first?.name == "Appearance Settings")
+        #expect(catalog.match("night shift").first?.name == "Displays Settings")
+        #expect(catalog.match("true tone").first?.name == "Displays Settings")
+        #expect(catalog.match("夜览").first?.name == "Displays Settings")
+        #expect(catalog.match("yelan").first?.name == "Displays Settings")
+        #expect(catalog.match("xianshi").first?.name == "Displays Settings")
+        #expect(catalog.match("bluetooth").first?.name == "Bluetooth Settings")
+        #expect(catalog.match("蓝牙").first?.name == "Bluetooth Settings")
+        #expect(catalog.match("firewall").first?.name == "Network Settings")
+        #expect(catalog.match("dns").first?.name == "Network Settings")
+        #expect(catalog.match("proxy").first?.name == "Network Settings")
+        #expect(catalog.match("代理").first?.name == "Network Settings")
+        #expect(catalog.match("full disk").first?.name == "Privacy & Security Settings")
+        #expect(catalog.match("隐私").first?.name == "Privacy & Security Settings")
+        #expect(catalog.match("软件更新").first?.name == "Software Update Settings")
+        #expect(catalog.match("key repeat").first?.name == "Keyboard Settings")
+        #expect(catalog.match("快捷键").first?.name == "Keyboard Settings")
+        #expect(catalog.match("login items").first?.name == "Login Items & Extensions Settings")
+        #expect(catalog.match("hot corners").first?.name == "Desktop & Dock Settings")
+        #expect(catalog.match("time machine").first?.name == "Time Machine Settings")
+        #expect(catalog.match("屏保").first?.name == "Wallpaper & Screen Saver Settings")
+
+        // Exact app hits still rank #1 above Settings / Dictionary
+        #expect(catalog.match("notes").first?.name == "Notes")
+        // Precision guard: "list" still returns zero false-positive System Settings panes
+        #expect(catalog.match("list").isEmpty)
+    }
 }
