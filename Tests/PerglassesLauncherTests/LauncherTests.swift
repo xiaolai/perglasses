@@ -589,4 +589,59 @@ import PerglassesCore
         let parsedRect = RectangleDefaultsImporter.parse(dictionary: rectDict)
         #expect(parsedRect[WindowAction.leftHalf.rawValue] == nil)
     }
+
+    @Test func googleAIModeFallbacksDirectURLAndNonDestructiveBackfill() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("WebSearchAI-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. Fresh store has Google + Google AI Mode (`ai` / `gai` / `udm=50`) both marked as fallbacks
+        let store = LauncherDataStore(syncDirectory: dir)
+        let aiMatch = try #require(store.matchWebSearch("ai swift concurrency actors"))
+        #expect(aiMatch.template.id == "google-ai")
+        #expect(aiMatch.url.absoluteString == "https://www.google.com/search?q=swift%20concurrency%20actors&udm=50")
+
+        let aliasMatch = try #require(store.matchWebSearch("gai how does udm 50 work"))
+        #expect(aliasMatch.template.id == "google-ai")
+        #expect(aliasMatch.url.absoluteString.contains("udm=50"))
+
+        let fallbacks = store.fallbackWebSearches(for: "quantum computing")
+        #expect(fallbacks.count == 2)
+        #expect(fallbacks[0].template.id == "google")
+        #expect(fallbacks[1].template.id == "google-ai")
+
+        let quickGoogle = try #require(store.quickWebSearchURL(for: "a&b=c", aiMode: false))
+        #expect(quickGoogle.url.absoluteString == "https://www.google.com/search?q=a%26b%3Dc")
+        let quickAI = try #require(store.quickWebSearchURL(for: "a&b=c", aiMode: true))
+        #expect(quickAI.url.absoluteString == "https://www.google.com/search?q=a%26b%3Dc&udm=50")
+
+        // 2. Direct URL / bare domain detection (strict http/https only)
+        #expect(WebSearchTemplate.directURL(from: "claviger.pro")?.absoluteString == "https://claviger.pro")
+        #expect(WebSearchTemplate.directURL(from: "docs.swift.org/swift-book")?.absoluteString == "https://docs.swift.org/swift-book")
+        #expect(WebSearchTemplate.directURL(from: "https://perglasses.com/")?.absoluteString == "https://perglasses.com/")
+        #expect(WebSearchTemplate.directURL(from: "javascript:alert(1)") == nil)
+        #expect(WebSearchTemplate.directURL(from: "file:///etc/passwd") == nil)
+        #expect(WebSearchTemplate.directURL(from: "/tmp/local.txt") == nil)
+        #expect(WebSearchTemplate.directURL(from: "hello world") == nil)
+
+        // 3. Non-destructive backfill for legacy websearches.json without `google-ai`
+        let legacyDir = FileManager.default.temporaryDirectory.appendingPathComponent("WebSearchLegacy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: legacyDir) }
+        let legacyJSON = """
+        [
+          {"id":"google","name":"Google","keyword":"g","urlTemplate":"https://www.google.com/search?q={query}"},
+          {"id":"custom","name":"My Docs","keyword":"myd","urlTemplate":"https://docs.example.com/?q={query}"}
+        ]
+        """
+        try Data(legacyJSON.utf8).write(to: legacyDir.appendingPathComponent("websearches.json"))
+
+        let migrated = LauncherDataStore(syncDirectory: legacyDir)
+        #expect(migrated.webSearches.count == 3)
+        #expect(migrated.webSearches.map(\.id) == ["google", "google-ai", "custom"])
+        #expect(migrated.webSearches[0].isFallback == true)
+        #expect(migrated.webSearches[1].isFallback == true)
+        #expect(migrated.webSearches[2].id == "custom")
+        #expect(migrated.webSearches[2].isFallback == false)
+    }
 }

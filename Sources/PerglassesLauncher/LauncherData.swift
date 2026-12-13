@@ -173,14 +173,92 @@ public struct WebSearchTemplate: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let keyword: String
+    public let aliases: [String]
     public let urlTemplate: String   // contains "{query}", strictly validated http:// or https://
+    public let isFallback: Bool
 
-    public init?(id: String = UUID().uuidString, name: String, keyword: String, urlTemplate: String) {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, keyword, aliases, urlTemplate, isFallback
+    }
+
+    public init?(
+        id: String = UUID().uuidString,
+        name: String,
+        keyword: String,
+        aliases: [String] = [],
+        urlTemplate: String,
+        isFallback: Bool = false
+    ) {
         guard Self.isValidURLTemplate(urlTemplate) else { return nil }
         self.id = id
         self.name = name
         self.keyword = keyword
+        self.aliases = aliases
         self.urlTemplate = urlTemplate
+        self.isFallback = isFallback
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        keyword = try c.decode(String.self, forKey: .keyword)
+        aliases = try c.decodeIfPresent([String].self, forKey: .aliases) ?? []
+        urlTemplate = try c.decode(String.self, forKey: .urlTemplate)
+        if let explicitFallback = try c.decodeIfPresent(Bool.self, forKey: .isFallback) {
+            isFallback = explicitFallback
+        } else {
+            // Legacy websearches.json migration: default Google / Google AI Mode to fallback enabled.
+            isFallback = (id == "google" || id == "google-ai" || urlTemplate.contains("udm=50"))
+        }
+    }
+
+    public var isGoogleAIMode: Bool {
+        id == "google-ai" || urlTemplate.lowercased().contains("udm=50")
+    }
+
+    public func matchesKeyword(_ word: String) -> Bool {
+        let lower = word.lowercased()
+        if keyword.lowercased() == lower { return true }
+        return aliases.contains { $0.lowercased() == lower }
+    }
+
+    /// Detects a direct http/https URL or bare domain (e.g. `claviger.pro`, `docs.swift.org/swift-book`).
+    /// Strictly rejects non-http/https schemes (`javascript:`, `file:`, `data:`) and local paths.
+    public static func directURL(from rawQuery: String) -> URL? {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains(where: \.isWhitespace),
+              !trimmed.hasPrefix("/"),
+              !trimmed.hasPrefix("~"),
+              !trimmed.hasPrefix(".") else {
+            return nil
+        }
+        if trimmed.contains("://") {
+            guard let url = URL(string: trimmed),
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  let host = url.host, host.contains("."), !host.hasPrefix("."), !host.hasSuffix(".") else {
+                return nil
+            }
+            return url
+        }
+        // Reject other schemes like `javascript:alert(1)` or `mailto:foo@bar.com`
+        if trimmed.contains(":") { return nil }
+        let hostPart = trimmed.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+        let labels = hostPart.split(separator: ".")
+        guard labels.count >= 2,
+              !hostPart.hasPrefix("."), !hostPart.hasSuffix("."),
+              let tld = labels.last, tld.count >= 2, tld.allSatisfy(\.isLetter),
+              labels.allSatisfy({ !$0.isEmpty && $0.allSatisfy { ch in ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-") } }) else {
+            return nil
+        }
+        guard let url = URL(string: "https://\(trimmed)"),
+              let scheme = url.scheme?.lowercased(), scheme == "https",
+              let host = url.host, !host.isEmpty else {
+            return nil
+        }
+        return url
     }
 
     /// Strict http/https scheme validation (rejects javascript:, file:, data:, etc.).
@@ -255,9 +333,13 @@ public final class LauncherDataStore: @unchecked Sendable {
         }
         let loadedSymbols = Self.loadJSON([SymbolItem].self, at: syncDirectory.appendingPathComponent("symbols.json"))
             ?? Self.defaultSymbols
-        let rawWeb = Self.loadJSON([WebSearchTemplate].self, at: syncDirectory.appendingPathComponent("websearches.json"))
-            ?? Self.defaultWebSearches
-        let validWeb = rawWeb.filter { WebSearchTemplate.isValidURLTemplate($0.urlTemplate) }
+        let webURL = syncDirectory.appendingPathComponent("websearches.json")
+        let loadedFromDisk = Self.loadJSON([WebSearchTemplate].self, at: webURL)
+        let rawWeb = loadedFromDisk ?? Self.defaultWebSearches
+        var validWeb = rawWeb.filter { WebSearchTemplate.isValidURLTemplate($0.urlTemplate) }
+        if loadedFromDisk != nil, Self.backfillGoogleAIMode(&validWeb) {
+            try? Self.writeJSON(validWeb, to: webURL)
+        }
         let loadedScripts = Self.loadJSON([ScriptManifestEntry].self, at: syncDirectory.appendingPathComponent("manifest.json"))
             ?? []
 
@@ -375,9 +457,55 @@ public final class LauncherDataStore: @unchecked Sendable {
         let arg = String(trimmed[trimmed.index(after: space)...]).trimmingCharacters(in: .whitespaces)
         guard !arg.isEmpty else { return nil }
         let list = lock.withLock { webSearches }
-        guard let template = list.first(where: { $0.keyword.lowercased() == keyword }),
+        guard let template = list.first(where: { $0.matchesKeyword(keyword) }),
               let url = template.resolvedURL(for: arg) else { return nil }
         return (template, arg, url)
+    }
+
+    /// Enabled fallback web searches resolved for `rawQuery` (e.g. Google + Google AI Mode).
+    public func fallbackWebSearches(for rawQuery: String) -> [(template: WebSearchTemplate, argument: String, url: URL)] {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let list = lock.withLock { webSearches }
+        return list.filter(\.isFallback).compactMap { template in
+            guard let url = template.resolvedURL(for: trimmed) else { return nil }
+            return (template, trimmed, url)
+        }
+    }
+
+    /// Resolves instant `⌃↩` (Google) or `⌥↩` (Google AI Mode) URL for any non-empty query.
+    public func quickWebSearchURL(for rawQuery: String, aiMode: Bool) -> (template: WebSearchTemplate, url: URL)? {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let list = lock.withLock { webSearches }
+        let preferred: WebSearchTemplate?
+        if aiMode {
+            preferred = list.first(where: \.isGoogleAIMode)
+                ?? Self.defaultWebSearches.first(where: \.isGoogleAIMode)
+        } else {
+            preferred = list.first(where: { $0.id == "google" || $0.keyword.lowercased() == "g" })
+                ?? Self.defaultWebSearches.first(where: { $0.id == "google" })
+        }
+        guard let template = preferred, let url = template.resolvedURL(for: trimmed) else { return nil }
+        return (template, url)
+    }
+
+    /// Non-destructively backfills Google AI Mode (`ai`, `udm=50`) into existing user `websearches.json` files.
+    @discardableResult
+    public static func backfillGoogleAIMode(_ items: inout [WebSearchTemplate]) -> Bool {
+        let alreadyPresent = items.contains {
+            $0.isGoogleAIMode || $0.matchesKeyword("ai")
+        }
+        guard !alreadyPresent,
+              let aiDefault = defaultWebSearches.first(where: \.isGoogleAIMode) else {
+            return false
+        }
+        if let googleIdx = items.firstIndex(where: { $0.id == "google" || $0.keyword.lowercased() == "g" }) {
+            items.insert(aiDefault, at: googleIdx + 1)
+        } else {
+            items.insert(aiDefault, at: 0)
+        }
+        return true
     }
 
     public func matchScripts(_ rawQuery: String) -> [(entry: ScriptManifestEntry, argument: String)] {
@@ -412,7 +540,8 @@ public final class LauncherDataStore: @unchecked Sendable {
     ]
 
     public static let defaultWebSearches: [WebSearchTemplate] = [
-        WebSearchTemplate(id: "google", name: "Google", keyword: "g", urlTemplate: "https://www.google.com/search?q={query}"),
+        WebSearchTemplate(id: "google", name: "Google", keyword: "g", urlTemplate: "https://www.google.com/search?q={query}", isFallback: true),
+        WebSearchTemplate(id: "google-ai", name: "Google AI Mode", keyword: "ai", aliases: ["gai"], urlTemplate: "https://www.google.com/search?q={query}&udm=50", isFallback: true),
         WebSearchTemplate(id: "github", name: "GitHub", keyword: "gh", urlTemplate: "https://github.com/search?q={query}"),
         WebSearchTemplate(id: "wikipedia", name: "Wikipedia", keyword: "wiki", urlTemplate: "https://en.wikipedia.org/wiki/Special:Search?search={query}"),
         WebSearchTemplate(id: "youtube", name: "YouTube", keyword: "yt", urlTemplate: "https://www.youtube.com/results?search_query={query}"),

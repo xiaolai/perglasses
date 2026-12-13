@@ -183,7 +183,35 @@ final class SearchPanelController {
     var isPreviewing: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
     var isClipboardPaused: Bool { launcher.clipboard?.isPaused ?? false }
 
-    /// Grouped entries for unified rendering (Instant providers first, then file groups).
+    /// Fallback web search rows (e.g. Google + Google AI Mode) shown at the bottom of unified results
+    /// and promoted to the top automatically when 0 local apps/files match.
+    var fallbackWebEntries: [PanelEntry] {
+        guard mode == .unified, scope == nil, !isCode else { return [] }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !Self.isDedicatedInstantPrefix(trimmed),
+              !Self.isExplicitSemanticQuery(trimmed) else {
+            return []
+        }
+        // Skip fallback duplicates when an explicit keyword web search already matched.
+        let hasExplicitKeywordWeb = instantEntries.contains { entry in
+            if case let .webSearch(match) = entry, !match.isFallback, !match.isDirectURL {
+                return true
+            }
+            return false
+        }
+        guard !hasExplicitKeywordWeb else { return [] }
+        return launcher.dataStore.fallbackWebSearches(for: trimmed).map { item in
+            .webSearch(WebSearchMatch(
+                template: item.template,
+                argument: item.argument,
+                url: item.url,
+                isFallback: true
+            ))
+        }
+    }
+
+    /// Grouped entries for unified rendering (Instant providers first, then file groups, then fallback web searches).
     var entryGroups: [PanelEntryGroup] {
         var groups: [PanelEntryGroup] = []
         if !instantEntries.isEmpty {
@@ -214,6 +242,16 @@ final class SearchPanelController {
                     entries: group.rows.map { .file($0) },
                     showAllKind: group.kind,
                     showAllTotal: group.total
+                ))
+            }
+            let fallbacks = fallbackWebEntries
+            if !fallbacks.isEmpty {
+                groups.append(PanelEntryGroup(
+                    id: "fallback:web",
+                    title: "Web Search",
+                    entries: fallbacks,
+                    showAllKind: nil,
+                    showAllTotal: fallbacks.count
                 ))
             }
         }
@@ -705,8 +743,9 @@ final class SearchPanelController {
             instantEntries = []
         }
         resultsGeneration = current
-        if !instantEntries.isEmpty {
-            selection = instantEntries.first?.id
+        let firstID = rowIDs.first
+        if let firstID {
+            selection = firstID
             phase = .instant
             resizeWindow()
         } else {
@@ -927,6 +966,10 @@ final class SearchPanelController {
                 performSelectedAction()
             } else if selection == Self.weakerToggle, modifiers.isEmpty {
                 toggleWeaker()
+            } else if modifiers == .control {
+                openQuickWebSearch(aiMode: false)
+            } else if modifiers == .option {
+                openQuickWebSearch(aiMode: true)
             } else if modifiers == .shift {
                 triggerSemanticSearch()
             } else if modifiers == .command {
@@ -1077,6 +1120,15 @@ final class SearchPanelController {
     }
 
     // MARK: Actions
+
+    /// Instant zero-navigation web search: `⌃↩` (Google) or `⌥↩` (Google AI Mode `udm=50`) on any non-empty query.
+    func openQuickWebSearch(aiMode: Bool) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard let resolved = launcher.dataStore.quickWebSearchURL(for: trimmed, aiMode: aiMode) else { return }
+        NSWorkspace.shared.open(resolved.url)
+        hide()
+    }
 
     func openSelected() {
         guard resultsGeneration == generation, let entry = selectedEntry else { return }

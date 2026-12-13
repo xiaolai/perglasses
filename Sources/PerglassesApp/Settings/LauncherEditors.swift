@@ -244,3 +244,86 @@ struct ActionEditorSheet: View {
         )
     }
 }
+
+/// Modal CRUD editor for a `WebSearchTemplate` (`websearches.json`), strictly human-only.
+struct WebSearchEditorSheet: View {
+    let existing: WebSearchTemplate?
+    let onSave: (WebSearchTemplate) -> String?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var keyword: String
+    @State private var urlTemplate: String
+    @State private var isFallback: Bool
+    @State private var saveError: String?
+
+    init(existing: WebSearchTemplate?, onSave: @escaping (WebSearchTemplate) -> String?) {
+        self.existing = existing
+        self.onSave = onSave
+        _name = State(initialValue: existing?.name ?? "")
+        _keyword = State(initialValue: existing?.keyword ?? "")
+        _urlTemplate = State(initialValue: existing?.urlTemplate ?? "https://www.google.com/search?q={query}")
+        _isFallback = State(initialValue: existing?.isFallback ?? false)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PerglassesTokens.launcherEditorSpacing) {
+            Text(existing == nil ? "New Web Search" : "Edit Web Search")
+                .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+
+            Form {
+                TextField("Name", text: $name, prompt: Text("e.g. Google AI Mode"))
+                TextField("Keyword", text: $keyword, prompt: Text("e.g. ai"))
+                TextField("URL Template", text: $urlTemplate, prompt: Text("https://www.google.com/search?q={query}&udm=50"))
+                Toggle("Show as fallback in Quick Search", isOn: $isFallback)
+            }
+            .formStyle(.grouped)
+
+            if let saveError {
+                Label(saveError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let cleanKw = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let cleanURL = urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let item = WebSearchTemplate(
+                        id: existing?.id ?? UUID().uuidString,
+                        name: cleanName.isEmpty ? cleanKw : cleanName,
+                        keyword: cleanKw,
+                        aliases: existing?.aliases ?? [],
+                        urlTemplate: cleanURL,
+                        isFallback: isFallback
+                    ) else {
+                        saveError = "URL template must use http:// or https:// with a valid host."
+                        return
+                    }
+                    if let err = onSave(item) {
+                        saveError = err
+                    } else {
+                        dismiss()
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(
+                    keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+            }
+        }
+        .padding(PerglassesTokens.launcherEditorPadding)
+        .frame(
+            minWidth: PerglassesTokens.launcherEditorMinWidth,
+            idealWidth: PerglassesTokens.launcherEditorIdealWidth,
+            minHeight: PerglassesTokens.launcherEditorMinHeight,
+            idealHeight: PerglassesTokens.launcherEditorIdealHeight
+        )
+    }
+}

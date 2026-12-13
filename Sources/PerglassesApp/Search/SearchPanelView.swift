@@ -237,8 +237,9 @@ struct SearchPanelView: View {
             return "↩ Resize Window   ⎋ Close"
         case .command:
             return "↩ Run Command   ⎋ Close"
-        case .webSearch:
-            return "↩ Open in Browser   ⎋ Close"
+        case let .webSearch(match):
+            if match.isDirectURL { return "↩ Open URL   ⎋ Close" }
+            return "↩ Open in Browser   ⌃↩ Google   ⌥↩ AI Mode"
         case .dictionary:
             return "↩ Copy Definition   ⎋ Close"
         case let .path(p):

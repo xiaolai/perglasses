@@ -78,6 +78,22 @@ struct WebSearchMatch: Equatable, Sendable {
     let template: WebSearchTemplate
     let argument: String
     let url: URL
+    let isFallback: Bool
+    let isDirectURL: Bool
+
+    init(
+        template: WebSearchTemplate,
+        argument: String,
+        url: URL,
+        isFallback: Bool = false,
+        isDirectURL: Bool = false
+    ) {
+        self.template = template
+        self.argument = argument
+        self.url = url
+        self.isFallback = isFallback
+        self.isDirectURL = isDirectURL
+    }
 }
 
 struct ScriptExecutionEntry: Equatable, Sendable {
@@ -181,7 +197,12 @@ enum PanelEntry: Identifiable, Equatable {
         case let .action(item, arg): arg.isEmpty ? item.title : "\(item.title): \(arg)"
         case let .windowAction(act): act.title
         case let .command(cmd): cmd.title
-        case let .webSearch(match): "Search \(match.template.name) for “\(match.argument)”"
+        case let .webSearch(match):
+            match.isDirectURL
+                ? "Open \(match.argument)"
+                : (match.template.isGoogleAIMode
+                   ? "Ask \(match.template.name): “\(match.argument)”"
+                   : "Search \(match.template.name) for “\(match.argument)”")
         case let .dictionary(entry): entry.word
         case let .path(entry): entry.name
         case let .textTransform(res): res.output
@@ -222,7 +243,16 @@ enum PanelEntry: Identifiable, Equatable {
             return parts.joined(separator: " · ")
         case let .windowAction(act): return "Window · \(act.title)"
         case let .command(cmd): return cmd.subtitle
-        case let .webSearch(match): return match.url.host ?? match.url.absoluteString
+        case let .webSearch(match):
+            let host = match.url.host ?? match.url.absoluteString
+            if match.isDirectURL { return "Open URL · \(match.url.absoluteString)" }
+            if match.isFallback {
+                if match.template.isGoogleAIMode { return "\(host) · ⌥↩" }
+                if match.template.id == "google" || match.template.keyword.lowercased() == "g" {
+                    return "\(host) · ⌃↩"
+                }
+            }
+            return host
         case let .dictionary(entry): return String(entry.definition.prefix(100))
         case let .path(entry): return tildePath(entry.url.deletingLastPathComponent().path)
         case let .textTransform(res): return res.title
@@ -248,7 +278,8 @@ enum PanelEntry: Identifiable, Equatable {
         case let .action(item, _): item.action.symbol
         case let .windowAction(act): act.symbol
         case let .command(cmd): cmd.symbol
-        case .webSearch: "globe"
+        case let .webSearch(match):
+            match.isDirectURL ? "safari" : (match.template.isGoogleAIMode ? "sparkles" : "globe")
         case .dictionary: "book.closed.fill"
         case let .path(entry): entry.isDirectory ? "folder.fill" : "doc.fill"
         case .textTransform: "wand.and.stars"

@@ -324,7 +324,24 @@ final class LauncherServices {
             entries.append(.textTransform(xform))
         }
 
-        // 3. Web Search keyword (`g <q>`, `gh <q>`, `wiki <q>`, etc.)
+        // 2.5. Direct URL / bare domain open (`https://...` or `claviger.pro`)
+        if let directURL = WebSearchTemplate.directURL(from: trimmed),
+           let directTemplate = WebSearchTemplate(
+               id: "direct-url",
+               name: "Open URL",
+               keyword: "url",
+               urlTemplate: "https://example.com/?q={query}"
+           ) {
+            entries.append(.webSearch(WebSearchMatch(
+                template: directTemplate,
+                argument: trimmed,
+                url: directURL,
+                isFallback: false,
+                isDirectURL: true
+            )))
+        }
+
+        // 3. Web Search keyword (`g <q>`, `ai <q>`, `gh <q>`, `wiki <q>`, etc.)
         if let web = dataStore.matchWebSearch(trimmed) {
             entries.append(.webSearch(WebSearchMatch(template: web.template, argument: web.argument, url: web.url)))
         }

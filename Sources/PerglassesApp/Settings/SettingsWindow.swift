@@ -154,6 +154,7 @@ final class SettingsState {
     var importSummary: String?
     var snippets: [SnippetItem] = []
     var actions: [LauncherAction] = []
+    var webSearches: [WebSearchTemplate] = []
     var recipes: [RecipeIR] = []
     var synthesisConfig = SynthesisConfig()
     var windowConfig = WindowShortcutsConfig()
@@ -183,6 +184,7 @@ final class SettingsState {
         handoffStatus = SpotlightHandoff.status(currentHotkey: app.model.hotkey)
         snippets = app.launcher.dataStore.snippets
         actions = app.launcher.dataStore.actions
+        webSearches = app.launcher.dataStore.webSearches
         recipes = app.launcher.recipeStore.recipes
         synthesisConfig = app.launcher.synthesisConfig
         windowConfig = app.launcher.windowManager.config
@@ -419,6 +421,8 @@ private struct LauncherSettings: View {
     @Bindable var state: SettingsState
     @State private var showingNewAction = false
     @State private var editingAction: LauncherAction?
+    @State private var showingNewWebSearch = false
+    @State private var editingWebSearch: WebSearchTemplate?
 
     private var handoffTitle: String {
         switch state.handoffStatus {
@@ -594,6 +598,72 @@ private struct LauncherSettings: View {
             } header: {
                 Text("Hotkey Actions (actions.json)")
             }
+
+            Section {
+                Text("Quick Search shortcuts: ⌃↩ Search Google · ⌥↩ Ask Google AI Mode · ⌘↩ AI Reflex Synthesis.")
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+
+                ForEach(state.webSearches) { template in
+                    HStack(spacing: PerglassesTokens.launcherSettingsCompactSpacing) {
+                        Toggle("", isOn: Binding(
+                            get: { template.isFallback },
+                            set: { enabled in toggleWebSearchFallback(template, isFallback: enabled) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.checkbox)
+                        .help("Show as fallback row in Quick Search")
+                        Image(systemName: template.isGoogleAIMode ? "sparkles" : "globe")
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: PerglassesTokens.launcherSettingsRowIconWidth)
+                        VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                            HStack(spacing: PerglassesTokens.launcherMetaSpacing) {
+                                Text(template.name)
+                                    .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                                if template.isFallback {
+                                    Text("Fallback")
+                                        .font(.system(size: PerglassesTokens.fontMicro, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Text(template.urlTemplate)
+                                .font(.system(size: PerglassesTokens.fontCaption))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+                        Text(template.keyword)
+                            .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, PerglassesTokens.launcherSettingsBadgePaddingH)
+                            .padding(.vertical, PerglassesTokens.launcherSettingsBadgePaddingV)
+                            .background(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.launcherSettingsBadgeCornerRadius, style: .continuous)
+                                    .fill(Color.accentColor.opacity(PerglassesTokens.launcherSettingsBadgeOpacity))
+                            )
+                        Button("Edit") { editingWebSearch = template }
+                            .controlSize(.small)
+                        Button {
+                            deleteWebSearch(template)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Delete web search")
+                        .accessibilityLabel("Delete \(template.name)")
+                    }
+                }
+
+                Button {
+                    showingNewWebSearch = true
+                } label: {
+                    Label("Add Web Search…", systemImage: "plus")
+                }
+            } header: {
+                Text("Web & Fallback Searches (websearches.json)")
+            }
         }
         .formStyle(.grouped)
         .sheet(isPresented: $showingNewAction) {
@@ -612,6 +682,47 @@ private struct LauncherSettings: View {
                 onSave: { saveAction($0) }
             )
         }
+        .sheet(isPresented: $showingNewWebSearch) {
+            WebSearchEditorSheet(existing: nil) { saveWebSearch($0) }
+        }
+        .sheet(item: $editingWebSearch) { item in
+            WebSearchEditorSheet(existing: item) { saveWebSearch($0) }
+        }
+    }
+
+    @discardableResult
+    private func saveWebSearch(_ item: WebSearchTemplate) -> String? {
+        var list = state.app.launcher.dataStore.webSearches
+        if let idx = list.firstIndex(where: { $0.id == item.id }) {
+            list[idx] = item
+        } else {
+            list.append(item)
+        }
+        do {
+            try state.app.launcher.dataStore.saveWebSearches(list)
+            state.webSearches = state.app.launcher.dataStore.webSearches
+            return nil
+        } catch {
+            return "Could not save web searches: \(error.localizedDescription)"
+        }
+    }
+
+    private func toggleWebSearchFallback(_ item: WebSearchTemplate, isFallback: Bool) {
+        guard let updated = WebSearchTemplate(
+            id: item.id,
+            name: item.name,
+            keyword: item.keyword,
+            aliases: item.aliases,
+            urlTemplate: item.urlTemplate,
+            isFallback: isFallback
+        ) else { return }
+        _ = saveWebSearch(updated)
+    }
+
+    private func deleteWebSearch(_ item: WebSearchTemplate) {
+        let list = state.app.launcher.dataStore.webSearches.filter { $0.id != item.id }
+        try? state.app.launcher.dataStore.saveWebSearches(list)
+        state.webSearches = state.app.launcher.dataStore.webSearches
     }
 
     private func actionSubtitle(_ action: LauncherAction) -> String {
