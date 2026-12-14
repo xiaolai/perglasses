@@ -8,155 +8,6 @@ import PerglassesRuntime
 signal(SIGPIPE, SIG_IGN)   // a dead worker must surface as an error, not kill us (Windows has no SIGPIPE)
 #endif
 
-let cliName = AppPaths.productName.lowercased()
-
-let usage = """
-    \(cliName): search your files by meaning (\(AppPaths.productName) developer CLI)
-
-      \(cliName) estimate <folder>... [--json]     what would be indexed, and how long the first pass takes
-      \(cliName) index <folder>... [--limit N]     sync the index with these folders, embed what's new, then the rest
-                                              of long PDFs and documents
-      \(cliName) search <words>... [--kind K,K] [-n 10] [--json]
-                                              "code: <words>" searches the code index
-      \(cliName) status                            what's in the index
-      \(cliName) speed [--model [--if-needed] [--when-quiet S] [--tries N]] [--json]
-                                              this machine's speed next to the M4 Pro behind the estimates, and
-                                              what indexing has measured here (costs.json in the index folder);
-                                              --model times the model itself (Linux and Windows) and keeps it
-      \(cliName) eval <queries.json> [-n 10]       recall of known answers (see tools/evals/; "code: …" queries search code)
-      \(cliName) index-service <folder>... [--code-root DIR]... [--code-exclude DIR]... [--backfill] [--prune]
-                          [--memory-limit MB] [--time-limit S]
-                                              the app's indexing helper (JSON lines; see IndexService); it stops
-                                              on a file whose reading passes the limits (see Watchdog)
-      \(cliName) worker [--text-only]              the model as a process (JSON lines; the app's query encoder)
-      \(cliName) search-service <folder>... [--code-root DIR]... [--encoder-idle S]
-                                              the searcher as a process, index open and encoder warm (JSON lines;
-                                              see SearchService): for shells that can't link PerglassesCore
-      \(cliName) download-model [--to DIR]         the model files, from the Hugging Face cache or downloaded with
-                                              resume, checked (JSON lines: see DownloadModel)
-      \(cliName) visor [--json] [--offline]        read-only Sovereign Visor snapshot (ConstitutionEpoch, active
-                                              GrantLedger leases, Flight Recorder receipts, staged proposals)
-
-    Options:
-      --index DIR          index folder (default: \(AppPaths.productName)'s data folder; see `\(cliName) status`)
-      --code               estimate, index or show the code index of these folders (code.sqlite in the index
-                           folder): source files, their repos' docs and notebooks, minus what git ignores
-      --kind K,K           screenshot, image, pdf, doc, audio, video
-      --include-code       also index loose source code and data files as documents (outside code projects)
-      --include-datasets   don't skip folders that look like datasets
-      --exclude DIR        don't index this folder (repeatable)
-      --exclude-ext EXT    don't index files with this extension (repeatable, or comma-separated: "heic,txt")
-      --reindex            drop vectors and embed everything again (after changing settings or model)
-      --zgate Z            how far a meaning match must stand out (default 2.0)
-      --word-weight W      bonus for containing all of the query's words (default 2.0, and for code see Searcher)
-      --shot-tokens N      vision tokens per screenshot (default 280; 560 was 2× slower, no better on real shots)
-      --code-stretch N     characters a stretch of code holds at most (default 1800; 1200 and 3600 lost on the evals)
-
-    The model: EmbeddingGemma 2 on llama.cpp, from $PERGLASSES_MODELS (only there, when set), else
-    \(AppPaths.applicationSupport.appendingPathComponent("Models").path) or the Hugging Face cache. PERGLASSES_WORKER_DIR=worker uses the
-    mlx-vlm reference worker instead (evals).
-    """
-
-struct CLIError: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
-}
-
-struct Arguments {
-    var positional: [String] = []
-    var values: [String: String] = [:]
-    var lists: [String: [String]] = [:]
-    var flags: Set<String> = []
-    static let valued: Set<String> = ["--index", "--limit", "--kind", "-n", "--zgate", "--word-weight", "--new-limit",
-                                      "--linger", "--shot-tokens", "--code-stretch", "--encoder-idle", "--to",
-                                      "--memory-limit", "--time-limit", "--tries", "--when-quiet"]
-    static let repeated: Set<String> = ["--exclude", "--exclude-ext", "--code-root", "--code-exclude"]
-
-    init(_ raw: ArraySlice<String>) throws {
-        var index = raw.startIndex
-        while index < raw.endIndex {
-            let argument = raw[index]
-            if Self.valued.contains(argument) || Self.repeated.contains(argument) {
-                guard index + 1 < raw.endIndex else { throw CLIError("\(argument) needs a value") }
-                if Self.repeated.contains(argument) {
-                    lists[argument, default: []].append(raw[index + 1])
-                } else {
-                    values[argument] = raw[index + 1]
-                }
-                index += 2
-            } else if argument.hasPrefix("--") || argument == "-h" {
-                flags.insert(argument)
-                index += 1
-            } else {
-                positional.append(argument)
-                index += 1
-            }
-        }
-    }
-
-    var indexFolder: URL {
-        guard let chosen = values["--index"] else { return AppPaths.defaultIndex.standardizedFileURL }
-        return URL(fileURLWithPath: (chosen as NSString).expandingTildeInPath).standardizedFileURL
-    }
-
-    /// `--code`: the code index, not the main one.
-    var code: Bool { flags.contains("--code") }
-
-    func store() throws -> IndexStore {
-        try IndexStore(directory: indexFolder, file: code ? IndexStore.codeFile : IndexStore.mainFile)
-    }
-
-    var options: IndexOptions {
-        var options = IndexOptions()
-        options.code = code
-        options.includeCode = flags.contains("--include-code")
-        options.includeDatasets = flags.contains("--include-datasets")
-        options.excludedFolders = (lists["--exclude"] ?? []).map { Self.folderURL($0).path }
-        options.excludedExtensions = IndexOptions.extensions((lists["--exclude-ext"] ?? []).joined(separator: ","))
-        if let tokens = values["--shot-tokens"].flatMap(Int.init) { options.screenshotBudget = tokens }
-        if let characters = values["--code-stretch"].flatMap(Int.init) { options.codeStretch = characters }
-        return options
-    }
-
-    func folders() throws -> [URL] {
-        guard !positional.isEmpty else { throw CLIError("which folders? e.g. \(cliName) index ~/Documents") }
-        return try positional.map {
-            let url = Self.folderURL($0)
-            guard Self.isFolder(url) else { throw CLIError("not a folder: \($0)") }
-            guard Self.isReadable(url) else { throw CLIError("can't read \($0) (macOS privacy settings?)") }
-            return url
-        }
-    }
-
-    static func folderURL(_ path: String) -> URL {
-        URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
-    }
-
-    static func isFolder(_ url: URL) -> Bool {
-        var isFolder: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) && isFolder.boolValue
-    }
-
-    /// The folder can be opened for listing. One that macOS won't let us read (Files and Folders privacy) looks empty
-    /// to a crawl, which must never be mistaken for "everything in it was deleted". (The first look may bring up
-    /// macOS's prompt.) Opening, not listing: a cloud folder's top level can take a while to list, at every sync.
-    static func isReadable(_ url: URL) -> Bool { Crawler.canList(url) }
-
-    /// Dev knobs for A/B runs in tools/evals/.
-    var zGate: Double { values["--zgate"].flatMap(Double.init) ?? 2.0 }
-    var wordWeight: Double? { values["--word-weight"].flatMap(Double.init) }   // nil: the index's own (`Searcher`)
-
-    func kinds() throws -> Set<FileKind>? {
-        guard let list = values["--kind"] else { return nil }
-        return Set(try list.split(separator: ",").map {
-            guard let kind = FileKind(rawValue: $0.trimmingCharacters(in: .whitespaces)) else {
-                throw CLIError("unknown kind \($0); use screenshot, image, pdf, doc, audio, video")
-            }
-            return kind
-        })
-    }
-}
-
 // MARK: Formatting
 
 let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -696,11 +547,19 @@ func evaluate(_ args: Arguments) throws {
 
 do {
     let raw = CommandLine.arguments.dropFirst()
-    guard let command = raw.first, command != "-h", command != "--help", command != "help" else {
-        print(usage)
+    let command: String
+    let args: Arguments
+    switch try CLIParser.parse(raw) {
+    case .showHelp(let text):
+        print(text)
         exit(0)
+    case .unknownCommand(let unknown):
+        FileHandle.standardError.write(Data("error: unknown command '\(unknown)'\n\n\(usage)\n".utf8))
+        exit(2)
+    case .run(let parsedCommand, let parsedArgs):
+        command = parsedCommand
+        args = parsedArgs
     }
-    let args = try Arguments(raw.dropFirst())
     if ["index-service", "worker", "search-service", "download-model"].contains(command)
         || command == "estimate" && args.flags.contains("--json") {
         ParentWatch.start()   // an app's helper goes when the app does
@@ -738,9 +597,12 @@ do {
     case "visor": exit(try visorCommand(args))
     case "download-model": exit(try downloadModel(args))
     default:
-        print(usage)
+        FileHandle.standardError.write(Data("error: unknown command '\(command)'\n\n\(usage)\n".utf8))
         exit(2)
     }
+} catch let error as CLIError {
+    FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+    exit(error.exitCode)
 } catch {
     FileHandle.standardError.write(Data("error: \(error)\n".utf8))
     exit(1)

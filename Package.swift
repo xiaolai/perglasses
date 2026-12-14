@@ -87,5 +87,9 @@ let package = Package(
             dependencies: ["PerglassesRuntime", "PerglassesCore"],
             exclude: ["Reference"]
         ),
+        .testTarget(
+            name: "PerglassesCLITests",
+            dependencies: ["PerglassesCLI", "PerglassesCore", "PerglassesControl"]
+        ),
     ]
 )

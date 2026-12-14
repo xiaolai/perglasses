@@ -172,9 +172,9 @@ final class XPCControlTransport: ControlTransportProtocol, @unchecked Sendable {
 ///   9. `ui_act`                   (code-signed XPC -> `perglasses-control`; Safe Control: focus | scroll_to_visible)
 final class PerglassesMCPServer: @unchecked Sendable {
     private let indexDirectory: URL
-    private let approvedRoots: [String]
-    private let excludedFolders: [String]
-    private let approvedCodeRoots: [String]
+    let approvedRoots: [String]
+    let excludedFolders: [String]
+    let approvedCodeRoots: [String]
     private let embedderBox: MCPQueryEmbedderBox
     private let observeService: ObserveService
     private let proposalStore: ProposalStore
@@ -183,30 +183,50 @@ final class PerglassesMCPServer: @unchecked Sendable {
     private let xpcTransport: XPCControlTransport?
     #endif
 
+    static func resolveAppDefaultsScope(
+        primary: UserDefaults?,
+        legacy: UserDefaults?
+    ) -> (roots: [String], excludedFolders: [String], codeRoots: [String]) {
+        let migrated = primary?.bool(forKey: "migratedLegacyPreferencesV1") == true
+        func readStringArray(forKey key: String) -> [String] {
+            if let primary, primary.object(forKey: key) != nil {
+                return (primary.stringArray(forKey: key) ?? []).filter { !$0.isEmpty }
+            }
+            if !migrated, let legacy, legacy.object(forKey: key) != nil {
+                return (legacy.stringArray(forKey: key) ?? []).filter { !$0.isEmpty }
+            }
+            return []
+        }
+        return (
+            roots: readStringArray(forKey: "roots"),
+            excludedFolders: readStringArray(forKey: "excludedFolders"),
+            codeRoots: readStringArray(forKey: "codeRoots")
+        )
+    }
+
     init(
         indexDirectory: URL,
         roots: [String],
         excludedFolders: [String] = [],
         codeRoots: [String] = [],
         inheritAppDefaults: Bool = true,
+        primaryDefaults: UserDefaults? = nil,
+        legacyDefaults: UserDefaults? = nil,
         queryEmbedder: ObserveQueryEmbedder? = nil,
         controlTransport: ControlTransportProtocol? = nil
     ) {
         self.indexDirectory = indexDirectory
         // If no explicit CLI roots were passed and inheritance is enabled, inherit Perglasses.app's saved
-        // approved folder scope (falling back to legacyDefaultsSuite before first migration).
+        // approved folder scope per-key (falling back to legacyDefaultsSuite only for keys absent from
+        // primary when legacy preferences have not yet been migrated).
         // If STILL empty, `ObserveService` fails closed (returns 0 files, NEVER falls back to all indexed files).
         if inheritAppDefaults {
-            let primaryDefaults = UserDefaults(suiteName: "com.perglasses.app.macOS")
-            let legacyDefaults = UserDefaults(suiteName: AppPaths.legacyDefaultsSuite)
-            let primaryRoots = (primaryDefaults?.stringArray(forKey: "roots") ?? []).filter { !$0.isEmpty }
-            let appDefaults = primaryRoots.isEmpty ? (legacyDefaults ?? primaryDefaults) : primaryDefaults
-            let savedRoots = (appDefaults?.stringArray(forKey: "roots") ?? []).filter { !$0.isEmpty }
-            let savedExcluded = (appDefaults?.stringArray(forKey: "excludedFolders") ?? []).filter { !$0.isEmpty }
-            let savedCodeRoots = (appDefaults?.stringArray(forKey: "codeRoots") ?? []).filter { !$0.isEmpty }
-            self.approvedRoots = roots.isEmpty ? savedRoots : roots
-            self.excludedFolders = excludedFolders.isEmpty ? savedExcluded : excludedFolders
-            self.approvedCodeRoots = codeRoots.isEmpty ? savedCodeRoots : codeRoots
+            let resolvedPrimary = primaryDefaults ?? UserDefaults(suiteName: "com.perglasses.app.macOS")
+            let resolvedLegacy = legacyDefaults ?? UserDefaults(suiteName: AppPaths.legacyDefaultsSuite)
+            let saved = Self.resolveAppDefaultsScope(primary: resolvedPrimary, legacy: resolvedLegacy)
+            self.approvedRoots = roots.isEmpty ? saved.roots : roots
+            self.excludedFolders = excludedFolders.isEmpty ? saved.excludedFolders : excludedFolders
+            self.approvedCodeRoots = codeRoots.isEmpty ? saved.codeRoots : codeRoots
         } else {
             self.approvedRoots = roots
             self.excludedFolders = excludedFolders
@@ -314,7 +334,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
         }
     }
 
-    private func callTool(name: String, arguments: [String: Any]) async -> (String, Bool) {
+    func callTool(name: String, arguments: [String: Any]) async -> (String, Bool) {
         switch name {
         case "perglasses_search":
             return runLocalSearch(arguments)
