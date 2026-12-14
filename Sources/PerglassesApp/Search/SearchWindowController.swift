@@ -39,6 +39,21 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate {
         installKeyMonitor()
     }
 
+    /// Promotes a natural-language question directly into Deep Search in the main window.
+    func showDeepSearch(query: String) {
+        let window = self.qlWindow ?? makeWindow()
+        let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        search.deepMode = true
+        search.query = cleaned
+        app.present(window)
+        installKeyMonitor()
+        if !cleaned.isEmpty {
+            search.submitDeepSearch()
+        } else if !AppController.offscreen {
+            search.focusField()
+        }
+    }
+
     override func close() {
         window?.close()
     }
@@ -164,6 +179,12 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate {
             search.focusField()
         case 2 where modifiers == [.command, .option]:   // ⌥⌘D
             search.deepMode.toggle()
+        case 17 where modifiers == .command && search.effectiveHasResults:   // ⌘T: Talk to Selected / Results
+            search.talkToResults()
+        case 1 where modifiers == [.command, .shift] && search.effectiveHasResults:   // ⇧⌘S: Save as AI Folder
+            search.presentSaveAIFolderSheet()
+        case 0 where modifiers == .command && search.navigated && search.effectiveHasResults:   // ⌘A: Select all results
+            search.selectAll()
         case 35 where modifiers == [.command, .option]:   // ⌥⌘P
             guard search.effectiveHasResults, search.selectedRow != nil else { return false }
             search.showsPreview.toggle()

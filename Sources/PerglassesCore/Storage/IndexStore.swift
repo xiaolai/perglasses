@@ -22,7 +22,7 @@ public struct FileRecord: Sendable {
 public final class IndexStore {
     public let directory: URL
     public let db: Database
-    static let schemaVersion: Int64 = 6
+    static let schemaVersion: Int64 = 7
 
     /// Keyword search's tokenizer. Marks (M*) count as letters, so Bengali vowel signs and Arabic harakat stay inside
     /// their words: by default SQLite splits on them ("কলকাতায়" became "কলক", "ত", "য").
@@ -105,6 +105,7 @@ public final class IndexStore {
             if (1...3).contains(version) { try migrateVectorNames() }
             if (1...4).contains(version) { try migrateLongFiles() }
             if (1...5).contains(version) { try migrateMultilingualFTS() }
+            if (1...6).contains(version) { try migrateAIFolders() }
         }
     }
 
@@ -138,6 +139,17 @@ public final class IndexStore {
             );
             CREATE INDEX segments_file ON segments(file);
             CREATE VIRTUAL TABLE fts USING fts5(\(Self.ftsColumns));
+            CREATE TABLE ai_folders(
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                icon TEXT NOT NULL DEFAULT 'sparkles.rectangle.stack',
+                mode TEXT NOT NULL DEFAULT 'hybrid',
+                query TEXT NOT NULL DEFAULT '',
+                filters_json TEXT NOT NULL DEFAULT '{}',
+                pinned_paths_json TEXT NOT NULL DEFAULT '[]',
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
             PRAGMA user_version = \(Self.schemaVersion);
             """)
     }
@@ -236,6 +248,24 @@ public final class IndexStore {
             if count < Int(batchSize) { break }
         }
         try db.execute("PRAGMA user_version = 6;")
+    }
+
+    /// Schema 6 → 7: adds first-class `ai_folders` table for saved smart collections / AI Folders.
+    private func migrateAIFolders() throws {
+        try db.execute("""
+            CREATE TABLE IF NOT EXISTS ai_folders(
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                icon TEXT NOT NULL DEFAULT 'sparkles.rectangle.stack',
+                mode TEXT NOT NULL DEFAULT 'hybrid',
+                query TEXT NOT NULL DEFAULT '',
+                filters_json TEXT NOT NULL DEFAULT '{}',
+                pinned_paths_json TEXT NOT NULL DEFAULT '[]',
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            PRAGMA user_version = 7;
+            """)
     }
     // MARK: Meta
 

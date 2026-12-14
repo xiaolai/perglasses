@@ -304,6 +304,17 @@ struct SearchPanelView: View {
                     }
                 }
                 Spacer(minLength: PerglassesTokens.panelEmptySpacing)
+                if controller.shouldSuggestDeepSearch {
+                    Button {
+                        controller.promoteToDeepSearch()
+                    } label: {
+                        Label(L10n.tr("Deep Search"), systemImage: "point.3.connected.trianglepath.dotted")
+                            .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help(L10n.tr("Promote to multi-hop Deep Search (⌥⌘D)"))
+                }
                 Text(keysText)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)

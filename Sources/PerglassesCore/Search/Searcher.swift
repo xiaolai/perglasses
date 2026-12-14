@@ -1111,6 +1111,82 @@ public final class Searcher {
         return out
     }
 
+    /// One bounded segment passage loaded for drill-down context reading (`perglasses_read_context`).
+    public struct SegmentContextRecord: Sendable {
+        public let path: String
+        public let fileKind: FileKind
+        public let segmentID: Int64
+        public let loc: Double?
+        public let locEnd: Double?
+        public let modified: Double
+        public let size: Int64
+        public let excerpt: String?
+        public let text: String
+    }
+
+    /// Loads ordered text passages for a single file path, optionally filtered by `segmentIDs` or `pageRange`,
+    /// strictly enforcing `Rules.isSecret` and `SearchScopePolicy`.
+    public func segments(
+        forPath path: String,
+        segmentIDs: [Int64]? = nil,
+        pageRange: ClosedRange<Int>? = nil,
+        scope: SearchScopePolicy
+    ) throws -> [SegmentContextRecord] {
+        guard !scope.isEmpty,
+              let visible = Self.visiblePath(path),
+              scope.includes(visible) else {
+            return []
+        }
+        let realPath = FolderSelection.realPath(visible)
+        let candidatePaths = Array(Set([visible, (visible as NSString).standardizingPath, realPath]))
+        let placeholders = candidatePaths.map { _ in "?" }.joined(separator: ",")
+        var sql = """
+            SELECT f.path, f.kind, s.id, s.loc, s.loc_end, f.mtime, f.size, s.excerpt, coalesce(fts.original, fts.body, s.excerpt, '')
+            FROM segments s
+            JOIN files f ON f.id = s.file
+            LEFT JOIN fts ON fts.rowid = s.id
+            WHERE f.path IN (\(placeholders)) AND s.kind != 'name'
+            """
+        var binds: [SQLValue] = candidatePaths.map { .text($0) }
+        if let segmentIDs, !segmentIDs.isEmpty {
+            let uniqueIDs = Array(Set(segmentIDs))
+            let segPlaceholders = uniqueIDs.map { _ in "?" }.joined(separator: ",")
+            sql += " AND s.id IN (\(segPlaceholders))"
+            binds.append(contentsOf: uniqueIDs.map { .int($0) })
+        }
+        if let pageRange {
+            sql += " AND s.loc IS NOT NULL AND s.loc >= ? AND s.loc <= ?"
+            binds.append(.double(Double(pageRange.lowerBound)))
+            binds.append(.double(Double(pageRange.upperBound)))
+        }
+        sql += " ORDER BY COALESCE(s.loc, 0) ASC, s.id ASC"
+
+        var records: [SegmentContextRecord] = []
+        try store.db.query(sql, binds) { row in
+            guard let rowPath = Self.visiblePath(row.text(0)), scope.includes(rowPath) else { return }
+            let kind = FileKind(rawValue: row.text(1) ?? "") ?? .doc
+            let segID = row.int(2)
+            let loc = row.isNull(3) ? nil : row.double(3)
+            let locEnd = row.isNull(4) ? nil : row.double(4)
+            let mtime = row.double(5)
+            let size = row.int(6)
+            let excerpt = row.text(7)
+            let body = row.text(8) ?? ""
+            records.append(SegmentContextRecord(
+                path: rowPath,
+                fileKind: kind,
+                segmentID: segID,
+                loc: loc,
+                locEnd: locEnd,
+                modified: mtime,
+                size: size,
+                excerpt: excerpt,
+                text: body
+            ))
+        }
+        return records
+    }
+
     /// Older helpers or restored rows can predate the exclusion policy.
     private static func visiblePath(_ path: String?) -> String? {
         guard let path, !path.isEmpty, !Rules.isSecret((path as NSString).lastPathComponent) else { return nil }

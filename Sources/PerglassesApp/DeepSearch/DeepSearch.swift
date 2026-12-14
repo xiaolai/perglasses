@@ -23,6 +23,27 @@ struct DeepHop: Identifiable, Equatable, Sendable {
     let seconds: Double
 }
 
+/// Monotonic 4-stage Deep Search lifecycle for calm, zero-thrash live progress.
+enum DeepSearchStage: Int, Equatable, Sendable {
+    case idle = 0
+    case planning = 1
+    case retrieving = 2
+    case verifying = 3
+    case synthesizing = 4
+    case complete = 5
+
+    var localizedTitle: String {
+        switch self {
+        case .idle: return L10n.tr("Deep Search")
+        case .planning: return L10n.tr("Planning")
+        case .retrieving: return L10n.tr("Retrieving")
+        case .verifying: return L10n.tr("Verifying")
+        case .synthesizing: return L10n.tr("Synthesizing")
+        case .complete: return L10n.tr("Complete")
+        }
+    }
+}
+
 /// Parsed streaming event from `ask_round4.py --backend perglasses --stream-jsonl`.
 enum DeepStreamEvent: Sendable {
     case start(planner: String, reranker: String)
@@ -371,11 +392,16 @@ struct DeepSearchContentView: View {
             )
         } else if search.deepIsRunning, search.deepRows.isEmpty, search.deepHops.isEmpty {
             VStack(spacing: PerglassesTokens.emptyStateSpacing) {
+                DeepStageProgressBar(search: search)
+                    .padding(.horizontal, PerglassesTokens.deepListPadding)
+                Spacer(minLength: 0)
                 ProgressView().controlSize(.small)
                 Text(L10n.tr("Tracing evidence across your index…"))
                     .font(.system(size: PerglassesTokens.fontBody))
                     .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
             }
+            .padding(.top, PerglassesTokens.deepListPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !search.deepIsRunning, search.deepRows.isEmpty {
             EmptyState(
@@ -384,48 +410,60 @@ struct DeepSearchContentView: View {
                 message: L10n.tr("Try rephrasing your question or switch to standard single-hop search.")
             )
         } else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: PerglassesTokens.deepListSpacing) {
-                        DeepRelationsHeader(search: search)
-                        if let bannerMessage = search.deepFallbackMessage ?? search.deepErrorMessage {
-                            DeepFallbackBanner(
-                                message: bannerMessage,
-                                onStandardSearch: { search.switchToStandardSearch() }
-                            )
-                        }
-                        LazyVStack(alignment: .leading, spacing: PerglassesTokens.deepListSpacing) {
-                            ForEach(Array(search.deepRows.enumerated()), id: \.element.id) { index, row in
-                                DeepEvidenceCard(
-                                    rank: index + 1,
-                                    row: row,
-                                    selected: row.id == search.selectedRow?.id,
-                                    open: { search.open(row) }
+            VStack(spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: PerglassesTokens.deepListSpacing) {
+                            DeepStageProgressBar(search: search)
+                            if let synthesis = search.deepSynthesis {
+                                DeepSynthesisCard(synthesis: synthesis) { citation in
+                                    search.jumpToCitation(citation)
+                                }
+                            }
+                            DeepRelationsHeader(search: search)
+                            if let bannerMessage = search.deepFallbackMessage ?? search.deepErrorMessage {
+                                DeepFallbackBanner(
+                                    message: bannerMessage,
+                                    onStandardSearch: { search.switchToStandardSearch() }
                                 )
-                                .id(row.id)
-                                .overlay(FileDragArea(
-                                    url: row.url,
-                                    openTitle: row.openTitle,
-                                    canAct: { !search.deepIsRunning },
-                                    onClick: { search.select(row) },
-                                    onOpen: { search.open(row) }
-                                ))
+                            }
+                            LazyVStack(alignment: .leading, spacing: PerglassesTokens.deepListSpacing) {
+                                ForEach(Array(search.deepRows.enumerated()), id: \.element.id) { index, row in
+                                    DeepEvidenceCard(
+                                        rank: index + 1,
+                                        row: row,
+                                        selected: search.isSelected(row),
+                                        open: { search.open(row) }
+                                    )
+                                    .id(row.id)
+                                    .overlay(FileDragArea(
+                                        url: row.url,
+                                        openTitle: row.openTitle,
+                                        canAct: { !search.deepIsRunning },
+                                        onClick: { search.handleClick(row) },
+                                        onOpen: { search.open(row) }
+                                    ))
+                                }
+                            }
+                        }
+                        .padding(PerglassesTokens.deepListPadding)
+                    }
+                    .onChange(of: search.selection) { _, id in
+                        guard let id else { return }
+                        if reduceMotion {
+                            proxy.scrollTo(id)
+                        } else {
+                            withAnimation(.easeOut(duration: PerglassesTokens.scrollRevealDuration)) {
+                                proxy.scrollTo(id)
                             }
                         }
                     }
-                    .padding(PerglassesTokens.deepListPadding)
+                    .onAppear { search.columns = 1 }
                 }
-                .onChange(of: search.selection) { _, id in
-                    guard let id else { return }
-                    if reduceMotion {
-                        proxy.scrollTo(id)
-                    } else {
-                        withAnimation(.easeOut(duration: PerglassesTokens.scrollRevealDuration)) {
-                            proxy.scrollTo(id)
-                        }
-                    }
+                if !search.deepRows.isEmpty {
+                    Divider()
+                    SearchResultsActionBar(search: search)
                 }
-                .onAppear { search.columns = 1 }
             }
         }
     }
@@ -690,5 +728,169 @@ struct DeepSearchFallbackView: View {
             .padding(.top, PerglassesTokens.deepFallbackActionsTopPadding)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Height-locked 4-stage monotonic progress strip for Deep Search (Planning → Retrieving → Verifying → Synthesizing).
+private struct DeepStageProgressBar: View {
+    @Bindable var search: SearchModel
+
+    private static let stages: [DeepSearchStage] = [.planning, .retrieving, .verifying, .synthesizing]
+
+    private var metricsSummary: String {
+        let hops = search.deepHops.count
+        let passages = search.deepRows.count
+        let files = Set(search.deepRows.map(\.url.path)).count
+        if search.deepIsRunning {
+            if hops == 0 { return L10n.tr("Planning hops…") }
+            return L10n.fmt("Hop %lld/3 · %@ passages · %@ files", hops, passages.formatted(), files.formatted())
+        }
+        return L10n.fmt("%@ passages across %@ files", passages.formatted(), files.formatted())
+    }
+
+    var body: some View {
+        HStack(spacing: PerglassesTokens.deepStageSpacing) {
+            ForEach(Self.stages, id: \.rawValue) { stage in
+                let isDone = search.deepStage.rawValue > stage.rawValue
+                let isCurrent = search.deepStage == stage
+                HStack(spacing: PerglassesTokens.deepPillIconSpacing) {
+                    Circle()
+                        .fill(isDone ? Color.green : (isCurrent ? Color.accentColor : Color.secondary.opacity(PerglassesTokens.deepSynthesisStrokeOpacity)))
+                        .frame(width: PerglassesTokens.deepStageDotSide, height: PerglassesTokens.deepStageDotSide)
+                    Text(stage.localizedTitle)
+                        .font(.system(size: PerglassesTokens.fontCaption, weight: isCurrent ? .semibold : .regular))
+                        .foregroundStyle(isCurrent ? .primary : .secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Text(metricsSummary)
+                .font(.system(size: PerglassesTokens.fontCaption))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .padding(.horizontal, PerglassesTokens.deepHeaderHorizontalPadding)
+        .frame(height: PerglassesTokens.deepStageBarHeight)
+        .background(
+            RoundedRectangle(cornerRadius: PerglassesTokens.deepStageCornerRadius, style: .continuous)
+                .fill(Color.primary.opacity(PerglassesTokens.deepStageFillOpacity))
+        )
+    }
+}
+
+/// Grounded synthesis answer card with clickable inline citations that jump directly to the matching evidence item.
+private struct DeepSynthesisCard: View {
+    let synthesis: DeepSynthesisResult
+    let onSelectCitation: (DeepCitation) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PerglassesTokens.deepSynthesisCardSpacing) {
+            HStack(spacing: PerglassesTokens.deepCitationSpacing) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: PerglassesTokens.fontSubhead, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(synthesis.sourceLabel)
+                    .font(.system(size: PerglassesTokens.fontSubhead, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+            Text(synthesis.summary)
+                .font(.system(size: PerglassesTokens.fontBody))
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if !synthesis.citations.isEmpty {
+                FlowRow(spacing: PerglassesTokens.deepCitationSpacing) {
+                    ForEach(synthesis.citations) { citation in
+                        Button {
+                            onSelectCitation(citation)
+                        } label: {
+                            Label(citation.label, systemImage: "doc.text.magnifyingglass")
+                                .font(.system(size: PerglassesTokens.fontMicro, weight: .medium))
+                                .lineLimit(1)
+                                .padding(.horizontal, PerglassesTokens.deepCitationPaddingH)
+                                .padding(.vertical, PerglassesTokens.deepCitationPaddingV)
+                                .background(
+                                    RoundedRectangle(cornerRadius: PerglassesTokens.deepCitationCornerRadius, style: .continuous)
+                                        .fill(Color.accentColor.opacity(PerglassesTokens.deepCitationFillOpacity))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.fmt("Jump to %@", citation.label))
+                    }
+                }
+            }
+        }
+        .padding(PerglassesTokens.deepSynthesisCardPadding)
+        .background(
+            RoundedRectangle(cornerRadius: PerglassesTokens.deepSynthesisCornerRadius, style: .continuous)
+                .fill(Color.accentColor.opacity(PerglassesTokens.deepSynthesisFillOpacity))
+                .overlay(
+                    RoundedRectangle(cornerRadius: PerglassesTokens.deepSynthesisCornerRadius, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(PerglassesTokens.deepSynthesisStrokeOpacity),
+                                      lineWidth: PerglassesTokens.hairlineWidth)
+                )
+        )
+    }
+}
+
+/// Native Liquid Glass action bar for Deep Search & multi-select results (Talk to Results + Save as AI Folder).
+struct SearchResultsActionBar: View {
+    @Bindable var search: SearchModel
+
+    private var scopeLabel: String {
+        let selectedCount = search.selectedRows.count
+        let totalCount = search.rows.count
+        if selectedCount > 1 {
+            return L10n.fmt("Selected %@ of %@", selectedCount.formatted(), totalCount.formatted())
+        }
+        return L10n.fmt("All %@ results", totalCount.formatted())
+    }
+
+    var body: some View {
+        HStack(spacing: PerglassesTokens.deepActionBarSpacing) {
+            Text(scopeLabel)
+                .font(.system(size: PerglassesTokens.fontCaption, weight: .medium))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            if let notice = search.handoffNotice {
+                Text(verbatim: "·")
+                    .foregroundStyle(.tertiary)
+                Text(notice)
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: PerglassesTokens.deepActionBarSpacing) {
+                saveAIFolderButton
+                talkToResultsButton
+            }
+        }
+        .padding(.horizontal, PerglassesTokens.deepActionBarPaddingH)
+        .padding(.vertical, PerglassesTokens.deepActionBarPaddingV)
+    }
+
+    @ViewBuilder
+    private var saveAIFolderButton: some View {
+        Button {
+            search.presentSaveAIFolderSheet()
+        } label: {
+            Label(L10n.tr("Save as AI Folder"), systemImage: "sparkles.rectangle.stack")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .help(L10n.tr("Save current results as an AI Folder (⇧⌘S)"))
+    }
+
+    @ViewBuilder
+    private var talkToResultsButton: some View {
+        Button {
+            search.talkToResults()
+        } label: {
+            Label(L10n.tr("Talk to Results"), systemImage: "bubble.left.and.text.bubble.right")
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        .help(L10n.tr("Continue in Gravitas with selected results (⌘T)"))
     }
 }

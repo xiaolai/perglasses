@@ -1061,6 +1061,43 @@ nonisolated final class Engine: @unchecked Sendable {
         }
     }
 
+    /// Current monotonic `indexGenID` from the main index store.
+    func currentIndexGenID() async -> UInt64 {
+        await withCheckedContinuation { continuation in
+            searchQueue.async { [self] in
+                continuation.resume(returning: (try? searchStore?.indexGenID()) ?? 0)
+            }
+        }
+    }
+
+    /// Lists all saved AI Folders from the main `IndexStore`.
+    func aiFolders() async -> [AIFolder] {
+        await withCheckedContinuation { continuation in
+            searchQueue.async { [self] in
+                continuation.resume(returning: (try? searchStore?.aiFolders()) ?? [])
+            }
+        }
+    }
+
+    /// Creates or updates a saved AI Folder in the main `IndexStore`.
+    func saveAIFolder(_ folder: AIFolder) async -> AIFolder? {
+        await withCheckedContinuation { continuation in
+            searchQueue.async { [self] in
+                continuation.resume(returning: try? searchStore?.saveAIFolder(folder))
+            }
+        }
+    }
+
+    /// Deletes a saved AI Folder by ID.
+    func deleteAIFolder(id: String) async {
+        await withCheckedContinuation { continuation in
+            searchQueue.async { [self] in
+                try? searchStore?.deleteAIFolder(id: id)
+                continuation.resume(returning: ())
+            }
+        }
+    }
+
     // MARK: Index overview (main window)
 
     /// What's indexed under one folder.

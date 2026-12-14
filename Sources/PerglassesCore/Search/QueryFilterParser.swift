@@ -14,6 +14,7 @@ public enum MetadataKindFilter: String, CaseIterable, Hashable, Sendable {
     case spreadsheet
     case presentation
     case code
+    case aiFolder
 
     private static let aliasMap: [String: MetadataKindFilter] = {
         let pairs: [(MetadataKindFilter, [String])] = [
@@ -40,6 +41,8 @@ public enum MetadataKindFilter: String, CaseIterable, Hashable, Sendable {
                              "演示", "演示文稿", "幻灯片", "プレゼン", "프레젠테이션"]),
             (.code, ["code", "source", "script", "scripts", "src",
                      "代码", "源码", "源代码", "コード", "코드"]),
+            (.aiFolder, ["aifolder", "aifolders", "smartfolder", "smartfolders",
+                         "智能文件夹", "ai文件夹"]),
         ]
         var map: [String: MetadataKindFilter] = [:]
         for (kind, aliases) in pairs {
@@ -70,7 +73,7 @@ public enum MetadataKindFilter: String, CaseIterable, Hashable, Sendable {
         case .spreadsheet: return [.doc]
         case .presentation: return [.doc]
         case .code: return [.code]
-        case .folder, .app, .archive: return []
+        case .folder, .app, .archive, .aiFolder: return []
         }
     }
 
@@ -137,6 +140,8 @@ public enum MetadataKindFilter: String, CaseIterable, Hashable, Sendable {
                 || Rules.sourceExtensions.contains(ext)
                 || Rules.codeFileNames.contains(name)
                 || name.hasPrefix("Dockerfile")
+        case .aiFolder:
+            return false
         }
     }
 }
@@ -207,12 +212,14 @@ public struct SizeFilterRange: Equatable, Sendable {
     }
 }
 
-/// Folder constraint parsed from `in:<folder>`.
+/// Folder constraint parsed from `in:<folder>` or `in:@<ai-folder>`.
 public enum FolderFilter: Equatable, Sendable {
     /// One or more absolute standardized directory roots (e.g. `~/Downloads`, or macOS Applications roots).
     case paths([String])
     /// Case- and diacritic-insensitive directory name or path fragment match (e.g. `in:Invoices`).
     case named(String)
+    /// Saved AI Folder reference parsed from `in:@<name>` or `folder:@<name>`.
+    case aiFolder(id: String?, name: String)
 
     /// Concrete directory paths usable as `MDQuery` search scopes when this filter targets absolute paths.
     public var searchScopePaths: [String]? {
@@ -243,6 +250,9 @@ public enum FolderFilter: Equatable, Sendable {
                 if folded == needle || folded.contains(needle) { return true }
             }
             return false
+        case .aiFolder:
+            // AI Folder membership is enforced via `AIFolder` resolution in `Searcher` / `ObserveService`.
+            return true
         }
     }
 
@@ -606,6 +616,11 @@ public enum QueryFilterParser {
         guard !cleaned.isEmpty else { return nil }
         let home = homeDirectory.hasSuffix("/") ? String(homeDirectory.dropLast()) : homeDirectory
 
+        if cleaned.hasPrefix("@") {
+            let aiName = String(cleaned.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !aiName.isEmpty else { return nil }
+            return .aiFolder(id: nil, name: aiName)
+        }
         if cleaned == "~" {
             return .paths([home])
         }

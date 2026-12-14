@@ -239,6 +239,8 @@ public enum SpotlightMetadataBridge {
             return "((kMDItemContentTypeTree == \"public.presentation\") || (kMDItemContentTypeTree == \"org.openxmlformats.presentationml.presentation\") || (kMDItemContentTypeTree == \"com.microsoft.powerpoint.ppt\") || (kMDItemContentTypeTree == \"com.apple.iwork.keynote.sffkey\") || (kMDItemContentTypeTree == \"com.apple.iwork.keynote.key\"))"
         case .code:
             return "(kMDItemContentTypeTree == \"public.source-code\")"
+        case .aiFolder:
+            return "(kMDItemContentType == \"com.perglasses.ai-folder\")"
         }
     }
 

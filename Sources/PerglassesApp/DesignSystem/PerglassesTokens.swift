@@ -673,6 +673,37 @@ nonisolated enum PerglassesTokens {
     static let settingsBrowserChipFillOpacity: Double = 0.12
     static let settingsBrowserChipInactiveOpacity: Double = 0.05
     static let settingsBrowserChipStrokeOpacity: Double = 0.24
+
+    // MARK: Deep Search 4-Stage Progress, Cited Synthesis, AI Folders & Handoff
+    static let deepStageBarHeight: CGFloat = 38
+    static let deepStageSpacing: CGFloat = 10
+    static let deepStageDotSide: CGFloat = 7
+    static let deepStageCornerRadius: CGFloat = 10
+    static let deepStageFillOpacity: Double = 0.06
+    static let deepSynthesisCardPadding: CGFloat = 14
+    static let deepSynthesisCardSpacing: CGFloat = 10
+    static let deepSynthesisCornerRadius: CGFloat = 12
+    static let deepSynthesisFillOpacity: Double = 0.07
+    static let deepSynthesisStrokeOpacity: Double = 0.14
+    static let deepCitationSpacing: CGFloat = 6
+    static let deepCitationPaddingH: CGFloat = 8
+    static let deepCitationPaddingV: CGFloat = 3
+    static let deepCitationCornerRadius: CGFloat = 6
+    static let deepCitationFillOpacity: Double = 0.12
+    static let deepActionBarSpacing: CGFloat = 10
+    static let deepActionBarPaddingH: CGFloat = 14
+    static let deepActionBarPaddingV: CGFloat = 8
+    static let aiFolderSheetMinWidth: CGFloat = 420
+    static let aiFolderSheetIdealWidth: CGFloat = 460
+    static let aiFolderSheetMinHeight: CGFloat = 290
+    static let aiFolderSheetIdealHeight: CGFloat = 320
+    static let aiFolderSheetPadding: CGFloat = 20
+    static let aiFolderSheetSpacing: CGFloat = 14
+    static let aiFolderChipSpacing: CGFloat = 6
+    static let aiFolderChipPaddingH: CGFloat = 10
+    static let aiFolderChipPaddingV: CGFloat = 4
+    static let aiFolderChipCornerRadius: CGFloat = 8
+    static let aiFolderChipFillOpacity: Double = 0.12
 }
 
 typealias SearchTokens = PerglassesTokens

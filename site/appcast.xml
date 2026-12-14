@@ -6,16 +6,16 @@
     <description>Signed macOS release feed for Perglasses.</description>
     <language>en</language>
     <item>
-      <title>Perglasses 0.5.1</title>
-      <pubDate>Sun, 13 Dec 2026 22:21:17 GMT</pubDate>
-      <sparkle:releaseNotesLink>https://github.com/xiaolai/perglasses/releases/tag/v0.5.1</sparkle:releaseNotesLink>
+      <title>Perglasses 0.5.2</title>
+      <pubDate>Mon, 14 Dec 2026 08:58:02 GMT</pubDate>
+      <sparkle:releaseNotesLink>https://github.com/xiaolai/perglasses/releases/tag/v0.5.2</sparkle:releaseNotesLink>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <enclosure
-        url="https://github.com/xiaolai/perglasses/releases/download/v0.5.1/Perglasses-0.5.1-macos-arm64.dmg"
-        sparkle:version="7"
-        sparkle:shortVersionString="0.5.1"
-        sparkle:edSignature="qPo+rpqO7HV+ayRNnl/f98cHMPmkWnDETG/1TCPx6OH/mnkCUHMRA7IpaJxmnnqGzez/b36SwpxTXZMVg2/ECA=="
-        length="14986097"
+        url="https://github.com/xiaolai/perglasses/releases/download/v0.5.2/Perglasses-0.5.2-macos-arm64.dmg"
+        sparkle:version="8"
+        sparkle:shortVersionString="0.5.2"
+        sparkle:edSignature="uHLF8hrVNbFcjmVJW0dcSpBFaX2TNoMjYJNfB7zsShTeUHHo6zH+huAU3w3POg8Qfg29LMjm/r/UwzrOLKe5DA=="
+        length="15312251"
         type="application/octet-stream"
       />
     </item>

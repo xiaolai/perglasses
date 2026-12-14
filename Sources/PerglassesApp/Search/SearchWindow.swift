@@ -50,6 +50,8 @@ final class SearchModel {
     private(set) var deepErrorMessage: String?
     private(set) var deepIsRunning = false
     private(set) var deepHasSubmitted = false
+    private(set) var deepStage: DeepSearchStage = .idle
+    private(set) var deepSynthesis: DeepSynthesisResult?
     var deepHeaderExpanded = true
     @ObservationIgnored private var deepTask: Task<Void, Never>?
     @ObservationIgnored private var deepGeneration = 0
@@ -60,7 +62,28 @@ final class SearchModel {
     private(set) var isSearching = false
     /// What the window shows instead of results: "code:" alone (what to type), or code search that's off.
     private(set) var codePhase: SearchPhase?
-    var selection: String?
+    var selection: String? {
+        didSet {
+            if let selection, !selectedIDs.contains(selection) {
+                selectedIDs = [selection]
+            } else if selection == nil {
+                selectedIDs = []
+            }
+            schedulePublishActiveContext()
+        }
+    }
+    var selectedIDs: Set<String> = []
+    private(set) var aiFolders: [AIFolder] = []
+    var activeAIFolder: AIFolder? {
+        didSet {
+            if activeAIFolder?.id != oldValue?.id, !deepMode { run() }
+        }
+    }
+    var showingSaveAIFolderSheet = false
+    private(set) var handoffNotice: String?
+    @ObservationIgnored private var sessionID = UUID().uuidString
+    @ObservationIgnored private var contextPublishTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeClearTask: Task<Void, Never>?
     var showWeaker = false
     var showsPreview = true
     /// You moved the selection with the arrow keys since the last edit: Space and ← → act on results then.
@@ -76,6 +99,7 @@ final class SearchModel {
 
     init(engine: Engine) {
         self.engine = engine
+        Task { await loadAIFolders() }
     }
 
     /// Every result shown, in order (strong ones, then the weaker ones once they're unfolded, or Deep evidence cards).
@@ -103,6 +127,8 @@ final class SearchModel {
         deepErrorMessage = nil
         deepIsRunning = false
         deepHasSubmitted = false
+        deepStage = .idle
+        deepSynthesis = nil
     }
 
     func submitDeepSearch() {
@@ -123,8 +149,12 @@ final class SearchModel {
         deepErrorMessage = nil
         deepHasSubmitted = true
         deepIsRunning = true
+        deepStage = .planning
+        deepSynthesis = nil
         deepHeaderExpanded = true
         selection = nil
+        selectedIDs = []
+        sessionID = UUID().uuidString
 
         let filter = self.filter
         let code = isCode
@@ -146,11 +176,12 @@ final class SearchModel {
                 guard !Task.isCancelled, current == deepGeneration else { return }
                 switch event {
                 case .start:
-                    break
+                    deepStage = .planning
                 case let .hop(hop, hits, confirmed, unresolved):
                     deepHops.append(hop)
                     deepConfirmedRelations = confirmed
                     deepUnresolvedRelations = unresolved
+                    deepStage = (confirmed.isEmpty && unresolved.isEmpty) ? .retrieving : .verifying
                     let newRows = hits.map {
                         ResultRow($0, terms: terms, id: "\($0.path)#seg:\($0.segmentID)")
                     }
@@ -181,9 +212,18 @@ final class SearchModel {
                     if !deepRows.contains(where: { $0.id == selection }) {
                         selection = deepRows.first?.id
                     }
+                    deepStage = .synthesizing
+                    deepSynthesis = GravitasHandoff.extractiveSynthesis(
+                        question: text,
+                        rows: deepRows,
+                        relations: deepConfirmedRelations
+                    )
+                    deepStage = .complete
                     deepIsRunning = false
+                    schedulePublishActiveContext()
                 case let .error(message):
                     deepErrorMessage = message
+                    deepStage = .complete
                     deepIsRunning = false
                 }
             }
@@ -196,10 +236,169 @@ final class SearchModel {
     var isCode: Bool { filter == .code || CodeQuery.text(of: query) != nil }
     var selectedRow: ResultRow? { rows.first { $0.id == selection } ?? rows.first }
 
+    /// Ordered subset of currently selected rows (falls back to primary `selectedRow` if multi-select is empty).
+    var selectedRows: [ResultRow] {
+        let picked = rows.filter { selectedIDs.contains($0.id) }
+        if !picked.isEmpty { return picked }
+        return selectedRow.map { [$0] } ?? []
+    }
+
+    func isSelected(_ row: ResultRow) -> Bool {
+        if selectedIDs.contains(row.id) { return true }
+        return selectedIDs.isEmpty && row.id == selectedRow?.id
+    }
+
     /// A click on a result: like the arrow keys, it makes Space and ← → act on the results.
     func select(_ row: ResultRow) {
+        selectedIDs = [row.id]
         selection = row.id
         navigated = true
+    }
+
+    /// Modifier-aware click handler supporting `⌘`-click toggle and `⇧`-click range selection.
+    func handleClick(_ row: ResultRow) {
+        let flags = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
+        if flags.contains(.command) {
+            if selectedIDs.contains(row.id), selectedIDs.count > 1 {
+                selectedIDs.remove(row.id)
+                if selection == row.id { selection = selectedIDs.first }
+            } else {
+                selectedIDs.insert(row.id)
+                selection = row.id
+            }
+            navigated = true
+            schedulePublishActiveContext()
+        } else if flags.contains(.shift),
+                  let anchorID = selection,
+                  let anchorIndex = rows.firstIndex(where: { $0.id == anchorID }),
+                  let targetIndex = rows.firstIndex(where: { $0.id == row.id }) {
+            let lo = min(anchorIndex, targetIndex)
+            let hi = max(anchorIndex, targetIndex)
+            selectedIDs.formUnion(rows[lo...hi].map(\.id))
+            selection = row.id
+            navigated = true
+            schedulePublishActiveContext()
+        } else {
+            select(row)
+        }
+    }
+
+    func selectAll() {
+        let ids = rows.map(\.id)
+        guard !ids.isEmpty else { return }
+        selectedIDs = Set(ids)
+        if selection == nil { selection = ids.first }
+        navigated = true
+        schedulePublishActiveContext()
+    }
+
+    func jumpToCitation(_ citation: DeepCitation) {
+        guard let match = rows.first(where: { $0.id == citation.rowID }) else { return }
+        select(match)
+        if !showsPreview { showsPreview = true }
+    }
+
+    func talkToResults() {
+        let currentSelected = selectedRows
+        let currentAll = rows
+        guard !currentAll.isEmpty else { return }
+        let surface = deepMode ? "deep_search" : "window"
+        let currentQuery = query
+        let currentRelations = deepMode ? deepConfirmedRelations : []
+        let sid = sessionID
+        let indexDir = engine.indexDirectory
+        Task {
+            let gen = await engine.currentIndexGenID()
+            let notice = GravitasHandoff.handoffToGravitas(
+                indexDirectory: indexDir,
+                sessionID: sid,
+                surface: surface,
+                query: currentQuery,
+                indexGenID: gen,
+                selectedRows: currentSelected,
+                allRows: currentAll,
+                deepRelations: currentRelations
+            )
+            showNotice(notice)
+        }
+    }
+
+    func loadAIFolders() async {
+        aiFolders = await engine.aiFolders()
+    }
+
+    func selectAIFolder(_ folder: AIFolder?) {
+        activeAIFolder = folder
+        if let folder, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !folder.query.isEmpty {
+            query = folder.query
+        }
+    }
+
+    func presentSaveAIFolderSheet() {
+        guard effectiveHasResults else { return }
+        showingSaveAIFolderSheet = true
+    }
+
+    func saveAIFolder(name: String, mode: AIFolder.Mode) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let chosenRows = selectedRows.count > 1 ? selectedRows : rows
+        let pinnedPaths = chosenRows.map(\.url.path)
+        let folder = AIFolder(
+            name: trimmed,
+            mode: mode,
+            query: query.trimmingCharacters(in: .whitespacesAndNewlines),
+            pinnedPaths: pinnedPaths
+        )
+        Task {
+            if let saved = await engine.saveAIFolder(folder) {
+                await loadAIFolders()
+                showNotice(L10n.fmt("Saved AI Folder “%@”", saved.name))
+            }
+        }
+    }
+
+    func deleteAIFolder(_ folder: AIFolder) {
+        if activeAIFolder?.id == folder.id { activeAIFolder = nil }
+        Task {
+            await engine.deleteAIFolder(id: folder.id)
+            await loadAIFolders()
+        }
+    }
+
+    private func showNotice(_ text: String) {
+        handoffNotice = text
+        noticeClearTask?.cancel()
+        noticeClearTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            handoffNotice = nil
+        }
+    }
+
+    private func schedulePublishActiveContext() {
+        let currentSelected = selectedRows
+        let currentAll = rows
+        let surface = deepMode ? "deep_search" : "window"
+        let currentQuery = query
+        let currentRelations = deepMode ? deepConfirmedRelations : []
+        let sid = sessionID
+        let indexDir = engine.indexDirectory
+        contextPublishTask?.cancel()
+        contextPublishTask = Task {
+            let gen = await engine.currentIndexGenID()
+            guard !Task.isCancelled else { return }
+            GravitasHandoff.publishContext(
+                indexDirectory: indexDir,
+                sessionID: sid,
+                surface: surface,
+                query: currentQuery,
+                indexGenID: gen,
+                selectedRows: currentSelected,
+                allRows: currentAll,
+                deepRelations: currentRelations
+            )
+        }
     }
 
     /// Selects a scope tab; choosing All while a `code:` prefix is active clears the prefix.
@@ -322,17 +521,33 @@ final class SearchModel {
                 spotlightFilteredTask
             )
             guard !Task.isCancelled, current == generation else { return }
-            let all = SpotlightMetadataBridge.merge(local: localAll, spotlight: spotlightAll, limit: 120)
-            let shown: [SearchHit]
+            let allRaw = SpotlightMetadataBridge.merge(local: localAll, spotlight: spotlightAll, limit: 120)
+            let shownRaw: [SearchHit]
             if filter != nil {
-                shown = SpotlightMetadataBridge.merge(
+                shownRaw = SpotlightMetadataBridge.merge(
                     local: localFiltered ?? [],
                     spotlight: spotlightFiltered ?? [],
                     limit: 120
                 )
             } else {
-                shown = all
+                shownRaw = allRaw
             }
+            let activeFolder = self.activeAIFolder
+            let applyAIFolder: ([SearchHit]) -> [SearchHit] = { hits in
+                guard let folder = activeFolder,
+                      folder.mode == .pinned || (folder.mode == .hybrid && !folder.pinnedPaths.isEmpty) else {
+                    return hits
+                }
+                let allowed = folder.normalizedPinnedPathSet
+                let filtered = hits.filter { hit in
+                    allowed.contains(hit.path)
+                        || allowed.contains((hit.path as NSString).standardizingPath)
+                        || allowed.contains(FolderSelection.realPath(hit.path))
+                }
+                return folder.mode == .pinned ? filtered : (filtered.isEmpty ? hits : filtered)
+            }
+            let all = applyAIFolder(allRaw)
+            let shown = applyAIFolder(shownRaw)
             try? await Task.sleep(until: showAt, tolerance: .milliseconds(1), clock: .continuous)
             guard !Task.isCancelled, current == generation else { return }
             var counts: [ResultGroupKind: Int] = [:]
@@ -344,6 +559,8 @@ final class SearchModel {
             if !rows.contains(where: { $0.id == selection }) { selection = rows.first?.id }
             hasResults = true
             isSearching = false
+            sessionID = UUID().uuidString
+            schedulePublishActiveContext()
             log("window: \"\(text)\"\(filter.map { " in \($0.title)" } ?? ""): \(results.ranked.count) results "
                 + "+ \(results.weaker.count) weaker")
         }
@@ -361,9 +578,22 @@ struct SearchWindowView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                if let aiFolder = search.activeAIFolder {
+                    ActiveAIFolderBanner(folder: aiFolder) {
+                        search.selectAIFolder(nil)
+                    }
+                    Divider()
+                }
                 HStack(spacing: 0) {
-                    content
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: 0) {
+                        content
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if !search.deepMode, search.effectiveHasResults {
+                            Divider()
+                            SearchResultsActionBar(search: search)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if search.showsPreview, let row = search.selectedRow, search.effectiveHasResults {
                         Divider()
                         ScrollView {
@@ -402,6 +632,15 @@ struct SearchWindowView: View {
                 showsPreview: $search.showsPreview,
                 openSettings: { app.showSettings() }
             ))
+            .sheet(isPresented: $search.showingSaveAIFolderSheet) {
+                SaveAIFolderSheet(
+                    defaultName: search.query.trimmingCharacters(in: .whitespacesAndNewlines),
+                    itemCount: search.selectedRows.count > 1 ? search.selectedRows.count : search.rows.count,
+                    onSave: { name, mode in
+                        search.saveAIFolder(name: name, mode: mode)
+                    }
+                )
+            }
         }
     }
 
@@ -497,6 +736,26 @@ struct SearchWindowView: View {
                 }
             }
             .pickerStyle(.inline)
+            if !search.aiFolders.isEmpty {
+                Divider()
+                Section(L10n.tr("AI Folders")) {
+                    if search.activeAIFolder != nil {
+                        Button(L10n.tr("All Folders")) {
+                            search.selectAIFolder(nil)
+                        }
+                    }
+                    ForEach(search.aiFolders) { folder in
+                        Button {
+                            search.selectAIFolder(folder)
+                        } label: {
+                            Label(
+                                search.activeAIFolder?.id == folder.id ? "✓ \(folder.name)" : folder.name,
+                                systemImage: folder.icon
+                            )
+                        }
+                    }
+                }
+            }
         } label: {
             Label(activeFilterTitle, systemImage: activeFilterSymbol)
                 .labelStyle(.titleAndIcon)
@@ -781,13 +1040,13 @@ private struct ResultsGrid: View {
     }
 
     private func cell(_ row: ResultRow) -> some View {
-        GridCell(row: row, selected: row.id == search.selectedRow?.id, open: { search.open(row) })
+        GridCell(row: row, selected: search.isSelected(row), open: { search.open(row) })
             .id(row.id)
             .overlay(FileDragArea(
                 url: row.url,
                 openTitle: row.openTitle,
                 canAct: { !search.isSearching },
-                onClick: { search.select(row) },
+                onClick: { search.handleClick(row) },
                 onOpen: { search.open(row) }
             ))
     }
@@ -1262,5 +1521,92 @@ struct FlowRow: Layout {
         }
         if !current.items.isEmpty { rows.append(current) }
         return rows
+    }
+}
+
+/// Dismissible scope banner shown when filtering inside a saved AI Folder.
+private struct ActiveAIFolderBanner: View {
+    let folder: AIFolder
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: PerglassesTokens.aiFolderChipSpacing) {
+            Image(systemName: folder.icon)
+                .font(.system(size: PerglassesTokens.fontSubhead, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+            Text(L10n.fmt("AI Folder: %@", folder.name))
+                .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
+            if !folder.pinnedPaths.isEmpty {
+                Text(L10n.fmt("%@ pinned", folder.pinnedPaths.count.formatted()))
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Spacer(minLength: 0)
+            Button(action: onClear) {
+                Label(L10n.tr("Clear"), systemImage: "xmark.circle.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: PerglassesTokens.fontCaption))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, PerglassesTokens.scopeBarHorizontalPadding)
+        .padding(.vertical, PerglassesTokens.scopeBarVerticalPadding)
+        .background(Color.accentColor.opacity(PerglassesTokens.aiFolderChipFillOpacity))
+    }
+}
+
+/// Native macOS sheet for saving the current search or Deep Search result set as an AI Folder.
+private struct SaveAIFolderSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var mode: AIFolder.Mode = .hybrid
+    let itemCount: Int
+    let onSave: (String, AIFolder.Mode) -> Void
+
+    init(defaultName: String, itemCount: Int, onSave: @escaping (String, AIFolder.Mode) -> Void) {
+        _name = State(initialValue: defaultName.isEmpty ? L10n.tr("Untitled AI Folder") : defaultName)
+        self.itemCount = itemCount
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section(L10n.tr("Save as AI Folder")) {
+                    TextField(L10n.tr("Folder Name"), text: $name)
+                    Picker(L10n.tr("Mode"), selection: $mode) {
+                        Text(L10n.tr("Hybrid (Pinned + Live)")).tag(AIFolder.Mode.hybrid)
+                        Text(L10n.tr("Pinned Results Only")).tag(AIFolder.Mode.pinned)
+                        Text(L10n.tr("Live Query")).tag(AIFolder.Mode.liveQuery)
+                    }
+                    Text(L10n.fmt("Includes %@ result items from the current view.", itemCount.formatted()))
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            .formStyle(.grouped)
+            Divider()
+            HStack {
+                Spacer(minLength: 0)
+                Button(L10n.tr("Cancel")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(L10n.tr("Save")) {
+                    onSave(name, mode)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(PerglassesTokens.aiFolderSheetPadding)
+        }
+        .frame(
+            minWidth: PerglassesTokens.aiFolderSheetMinWidth,
+            idealWidth: PerglassesTokens.aiFolderSheetIdealWidth,
+            minHeight: PerglassesTokens.aiFolderSheetMinHeight,
+            idealHeight: PerglassesTokens.aiFolderSheetIdealHeight
+        )
     }
 }

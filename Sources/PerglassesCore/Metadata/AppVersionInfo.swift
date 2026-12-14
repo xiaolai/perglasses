@@ -3,8 +3,8 @@ import Foundation
 /// Bundle version and display metadata for Perglasses, with deterministic fallback outside an app bundle.
 public struct AppVersionInfo: Equatable, Sendable {
     public static let fallbackName = "Perglasses"
-    public static let fallbackShortVersion = "0.5.1"
-    public static let fallbackBuild = "7"
+    public static let fallbackShortVersion = "0.5.2"
+    public static let fallbackBuild = "8"
 
     public let name: String
     public let shortVersion: String
@@ -29,7 +29,7 @@ public struct AppVersionInfo: Equatable, Sendable {
         self.build = build
     }
 
-    /// Human-readable version line, e.g. `"Version 0.5.1 (7)"`.
+    /// Human-readable version line, e.g. `"Version 0.5.2 (8)"`.
     public var displayVersion: String {
         "Version \(shortVersion) (\(build))"
     }

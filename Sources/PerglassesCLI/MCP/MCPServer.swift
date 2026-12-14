@@ -155,19 +155,21 @@ final class XPCControlTransport: ControlTransportProtocol, @unchecked Sendable {
 }
 #endif
 
-/// Thin unified 7-tool Swift MCP server (`Helpers/perglasses mcp`) over multiplexed async JSON-RPC 2.0.
+/// Thin unified 9-tool Swift MCP server (`Helpers/perglasses mcp`) over multiplexed async JSON-RPC 2.0.
 ///
 /// Backed by `IndexStore`, `Searcher`, `ObserveService` (fail-closed, pre-ranking scoped, vector/hybrid),
 /// and `ReconcilingControlClient` (multi-principal + idempotency + post-timeout receipt reconciliation).
 ///
-/// Tools exposed (strictly 7 — zero screen_capture, clipboard, AppleScript, or Shortcuts):
-///   1. `perglasses_search`   (in-process PerglassesCore FTS5/vector hybrid search, fail-closed root-scoped)
-///   2. `perglasses_research` (spawns XAG `ask_round4.py --backend perglasses` on demand, fail-closed root-scoped)
-///   3. `os_overview`     (code-signed XPC -> `perglasses-control`)
-///   4. `app_control`     (code-signed XPC -> `perglasses-control`)
-///   5. `window_manage`   (code-signed XPC -> `perglasses-control`)
-///   6. `ui_snapshot`     (code-signed XPC -> `perglasses-control`)
-///   7. `ui_act`          (code-signed XPC -> `perglasses-control`; Safe Control: focus | scroll_to_visible)
+/// Tools exposed (strictly 9 — zero screen_capture, clipboard, AppleScript, or Shortcuts):
+///   1. `perglasses_search`        (in-process PerglassesCore FTS5/vector hybrid search, fail-closed root-scoped)
+///   2. `perglasses_research`      (spawns XAG `ask_round4.py --backend perglasses` on demand, fail-closed root-scoped)
+///   3. `perglasses_get_selection` (read-only live UI selection/results bridge, fail-closed root-scoped)
+///   4. `perglasses_read_context`  (read-only exact segment/page-range context reader, fail-closed root-scoped)
+///   5. `os_overview`              (code-signed XPC -> `perglasses-control`)
+///   6. `app_control`              (code-signed XPC -> `perglasses-control`)
+///   7. `window_manage`            (code-signed XPC -> `perglasses-control`)
+///   8. `ui_snapshot`              (code-signed XPC -> `perglasses-control`)
+///   9. `ui_act`                   (code-signed XPC -> `perglasses-control`; Safe Control: focus | scroll_to_visible)
 final class PerglassesMCPServer: @unchecked Sendable {
     private let indexDirectory: URL
     private let approvedRoots: [String]
@@ -318,6 +320,10 @@ final class PerglassesMCPServer: @unchecked Sendable {
             return runLocalSearch(arguments)
         case "perglasses_research":
             return await runXAGResearch(arguments)
+        case "perglasses_get_selection":
+            return runGetSelection(arguments)
+        case "perglasses_read_context":
+            return runReadContext(arguments)
         case "os_overview", "app_control", "window_manage", "ui_snapshot", "ui_act":
             return await forwardToControlXPC(tool: name, arguments: arguments)
         default:
@@ -381,6 +387,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
         let kinds = (args["kinds"] as? [String]).map { Set($0.compactMap(FileKind.init(rawValue:))) }
         let expectedGen = (args["expected_index_gen_id"] as? NSNumber)?.uint64Value
         let callerRoots = args["roots"] as? [String]
+        let aiFolderID = args["ai_folder_id"] as? String
 
         let req = ObserveRequest(
             query: query,
@@ -391,7 +398,8 @@ final class PerglassesMCPServer: @unchecked Sendable {
             maxExcerptChars: maxExcerptChars,
             perSegment: perSegment,
             expectedIndexGenID: expectedGen,
-            callerRoots: callerRoots
+            callerRoots: callerRoots,
+            aiFolderID: aiFolderID
         )
 
         do {
@@ -421,6 +429,175 @@ final class PerglassesMCPServer: @unchecked Sendable {
                 "meaning": response.meaningUsed,
                 "scope_empty": response.scopeEmpty,
                 "hits": rows,
+            ]), false)
+        } catch {
+            return (encodeJSON(["ok": false, "error": "\(error)"]), true)
+        }
+    }
+
+    // MARK: - 1b. Live Selection Bridge & Exact Context Reader (Fail-Closed Read-Only)
+
+    private func runGetSelection(_ args: [String: Any]) -> (String, Bool) {
+        let scopeRaw = (args["scope"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "selected"
+        guard let scope = ObserveSelectionRequest.Scope(rawValue: scopeRaw) else {
+            return (encodeJSON(["ok": false, "error": "Invalid scope '\(scopeRaw)'; expected 'selected' or 'all'"]), true)
+        }
+        let sessionID = args["session_id"] as? String
+        let includeText = args["include_text"] as? Bool ?? true
+        let maxCharsPerItem = (args["max_chars_per_item"] as? NSNumber)?.intValue ?? 4_000
+        let maxTotalChars = (args["max_total_chars"] as? NSNumber)?.intValue ?? 32_000
+        let expectedGen: UInt64?
+        if let rawExpectedGen = args["expected_index_gen_id"], !(rawExpectedGen is NSNull) {
+            guard let parsed = Self.parseExpectedIndexGenID(rawExpectedGen) else {
+                return (encodeJSON([
+                    "ok": false,
+                    "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                    "error": "Invalid expected_index_gen_id; expected non-negative integer",
+                ]), true)
+            }
+            expectedGen = parsed
+        } else {
+            expectedGen = nil
+        }
+
+        let req = ObserveSelectionRequest(
+            scope: scope,
+            sessionID: sessionID,
+            includeText: includeText,
+            maxCharsPerItem: maxCharsPerItem,
+            maxTotalChars: maxTotalChars,
+            expectedIndexGenID: expectedGen
+        )
+        do {
+            let response = try observeService.getSelection(req)
+            if !response.ok {
+                var errPayload: [String: Any] = [
+                    "ok": false,
+                    "error_code": response.errorCode ?? "selection_failed",
+                    "error": response.errorMessage ?? "Unable to read selection",
+                    "index_gen_id": response.indexGenID,
+                ]
+                if let expected = response.expectedIndexGenID {
+                    errPayload["expected_index_gen_id"] = expected
+                }
+                return (encodeJSON(errPayload), true)
+            }
+            let itemDicts: [[String: Any]] = response.items.map { item in
+                var d: [String: Any] = [
+                    "path": item.path,
+                    "file_kind": item.fileKind,
+                    "segment_id": item.segmentID,
+                    "modified": item.modified,
+                    "size": item.size,
+                    "text_truncated": item.textTruncated,
+                ]
+                if let loc = item.loc { d["page_or_loc"] = loc }
+                if let locEnd = item.locEnd { d["loc_end"] = locEnd }
+                if let excerpt = item.excerpt { d["excerpt"] = excerpt }
+                if let text = item.text { d["text"] = text }
+                return d
+            }
+            let relationDicts: [[String: Any]] = response.deepRelations.map { rel in
+                [
+                    "subject": rel.subject,
+                    "relation": rel.relation,
+                    "object": rel.object,
+                    "evidence_ids": rel.evidenceIDs,
+                ]
+            }
+            var payload: [String: Any] = [
+                "ok": true,
+                "query": response.query,
+                "index_gen_id": response.indexGenID,
+                "scope_empty": response.scopeEmpty,
+                "items": itemDicts,
+                "deep_relations": relationDicts,
+            ]
+            if let sid = response.sessionID { payload["session_id"] = sid }
+            if let surface = response.surface { payload["surface"] = surface }
+            return (encodeJSON(payload), false)
+        } catch {
+            return (encodeJSON(["ok": false, "error": "\(error)"]), true)
+        }
+    }
+
+    private func runReadContext(_ args: [String: Any]) -> (String, Bool) {
+        guard let rawItems = args["items"] as? [[String: Any]], !rawItems.isEmpty else {
+            return (encodeJSON(["ok": false, "error": "items array is required"]), true)
+        }
+        var parsedItems: [ObserveReadContextItemRequest] = []
+        for raw in rawItems {
+            guard let path = raw["path"] as? String, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                continue
+            }
+            let segIDs = (raw["segment_ids"] as? [NSNumber])?.map(\.int64Value)
+            var pageRange: ClosedRange<Int>?
+            if let pr = raw["page_range"] as? [NSNumber], pr.count == 2 {
+                let lo = pr[0].intValue
+                let hi = pr[1].intValue
+                if lo <= hi { pageRange = lo...hi }
+            }
+            parsedItems.append(ObserveReadContextItemRequest(path: path, segmentIDs: segIDs, pageRange: pageRange))
+        }
+        guard !parsedItems.isEmpty else {
+            return (encodeJSON(["ok": false, "error": "items must contain at least one entry with a non-empty path"]), true)
+        }
+        let maxCharsPerItem = (args["max_chars_per_item"] as? NSNumber)?.intValue ?? 4_000
+        let maxTotalChars = (args["max_total_chars"] as? NSNumber)?.intValue ?? 32_000
+        let expectedGen: UInt64?
+        if let rawExpectedGen = args["expected_index_gen_id"], !(rawExpectedGen is NSNull) {
+            guard let parsed = Self.parseExpectedIndexGenID(rawExpectedGen) else {
+                return (encodeJSON([
+                    "ok": false,
+                    "error_code": ControlErrorCode.staleSnapshot.rawValue,
+                    "error": "Invalid expected_index_gen_id; expected non-negative integer",
+                ]), true)
+            }
+            expectedGen = parsed
+        } else {
+            expectedGen = nil
+        }
+
+        let req = ObserveReadContextRequest(
+            items: parsedItems,
+            maxCharsPerItem: maxCharsPerItem,
+            maxTotalChars: maxTotalChars,
+            expectedIndexGenID: expectedGen
+        )
+        do {
+            let response = try observeService.readContext(req)
+            if !response.ok {
+                var errPayload: [String: Any] = [
+                    "ok": false,
+                    "error_code": response.errorCode ?? "read_context_failed",
+                    "error": response.errorMessage ?? "Unable to read context",
+                    "index_gen_id": response.indexGenID,
+                ]
+                if let expected = response.expectedIndexGenID {
+                    errPayload["expected_index_gen_id"] = expected
+                }
+                return (encodeJSON(errPayload), true)
+            }
+            let passageDicts: [[String: Any]] = response.passages.map { p in
+                var d: [String: Any] = [
+                    "path": p.path,
+                    "file_kind": p.fileKind,
+                    "segment_id": p.segmentID,
+                    "modified": p.modified,
+                    "size": p.size,
+                    "text": p.text,
+                    "text_truncated": p.textTruncated,
+                ]
+                if let loc = p.loc { d["page_or_loc"] = loc }
+                if let locEnd = p.locEnd { d["loc_end"] = locEnd }
+                if let excerpt = p.excerpt { d["excerpt"] = excerpt }
+                return d
+            }
+            return (encodeJSON([
+                "ok": true,
+                "index_gen_id": response.indexGenID,
+                "scope_empty": response.scopeEmpty,
+                "passages": passageDicts,
             ]), false)
         } catch {
             return (encodeJSON(["ok": false, "error": "\(error)"]), true)
@@ -714,6 +891,7 @@ final class PerglassesMCPServer: @unchecked Sendable {
                     "per_segment": ["type": "boolean"],
                     "expected_index_gen_id": ["type": "integer", "description": "Optional monotonic index_gen_id freshness guard; returns stale on mismatch."],
                     "roots": ["type": "array", "items": ["type": "string"], "description": "Optional subset of approved roots to narrow search scope."],
+                    "ai_folder_id": ["type": "string", "description": "Optional saved AI Folder ID or name to scope results."],
                 ],
                 "required": ["query"],
             ],
@@ -729,10 +907,51 @@ final class PerglassesMCPServer: @unchecked Sendable {
                     "include_code": ["type": "boolean"],
                     "reranker": ["type": "string", "enum": ["none", "minilm", "m3"]],
                     "first_only": ["type": "boolean"],
+                    "ai_folder_id": ["type": "string", "description": "Optional saved AI Folder ID or name to scope research."],
                     "expected_index_gen_id": ["type": "integer"],
                     "expected_index_scope": ["type": "string", "enum": ["main", "code"]],
                 ],
                 "required": ["question"],
+            ],
+        ],
+        [
+            "name": "perglasses_get_selection",
+            "description": "Read-only retrieval of the currently selected (or all visible) search/Deep Search results from Perglasses.app with bounded grounded text (fail-closed root-scoped).",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "scope": ["type": "string", "enum": ["selected", "all"], "description": "Return only selected items (default) or all visible results."],
+                    "session_id": ["type": "string", "description": "Optional active session ID guard."],
+                    "include_text": ["type": "boolean", "description": "Include bounded segment text (default true)."],
+                    "max_chars_per_item": ["type": "integer", "description": "Max characters per item (default 4000, cap 8000)."],
+                    "max_total_chars": ["type": "integer", "description": "Max total characters across all items (default 32000, cap 64000)."],
+                    "expected_index_gen_id": ["type": "integer", "description": "Optional monotonic index_gen_id freshness guard."],
+                ],
+            ],
+        ],
+        [
+            "name": "perglasses_read_context",
+            "description": "Read-only drill-down retrieval of exact segments or page ranges from approved indexed files without re-running fuzzy search.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "items": [
+                        "type": "array",
+                        "items": [
+                            "type": "object",
+                            "properties": [
+                                "path": ["type": "string"],
+                                "segment_ids": ["type": "array", "items": ["type": "integer"]],
+                                "page_range": ["type": "array", "items": ["type": "integer"], "minItems": 2, "maxItems": 2],
+                            ],
+                            "required": ["path"],
+                        ],
+                    ],
+                    "max_chars_per_item": ["type": "integer", "description": "Max characters per item (default 4000, cap 8000)."],
+                    "max_total_chars": ["type": "integer", "description": "Max total characters across all passages (default 32000, cap 64000)."],
+                    "expected_index_gen_id": ["type": "integer", "description": "Optional monotonic index_gen_id freshness guard."],
+                ],
+                "required": ["items"],
             ],
         ],
         [

@@ -675,6 +675,10 @@ final class AppController {
         searchWindow.show(query: query, kind: kind)
     }
 
+    func showDeepSearchWindow(query: String) {
+        searchWindow.showDeepSearch(query: query)
+    }
+
     func showSettings(_ tab: SettingsTab = .general) {
         settingsWindow.show(tab)
     }

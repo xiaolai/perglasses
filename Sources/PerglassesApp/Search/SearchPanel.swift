@@ -580,6 +580,61 @@ final class SearchPanelController {
         return raw
     }
 
+    static func stripDeepPrefix(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("??") {
+            let body = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return body.isEmpty ? nil : body
+        }
+        if trimmed.lowercased().hasPrefix("deep:") {
+            let body = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return body.isEmpty ? nil : body
+        }
+        return nil
+    }
+
+    /// Quietly suggests Deep Search in the Quick Access footer for natural-language questions or weak instant hits.
+    var shouldSuggestDeepSearch: Bool {
+        guard mode == .unified, quickBrowseMode == nil else { return false }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !Self.isDedicatedInstantPrefix(trimmed) else { return false }
+        if Self.stripDeepPrefix(trimmed) != nil { return true }
+        let words = trimmed.split(whereSeparator: \.isWhitespace)
+        if words.count >= 4 || trimmed.contains("?") || trimmed.contains("？") { return true }
+        return results.ranked.isEmpty && phase != .words && trimmed.count >= 6
+    }
+
+    /// Promotes the current Quick Access query straight into `SearchWindow` Deep Search.
+    func promoteToDeepSearch() {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let question = Self.stripDeepPrefix(trimmed) ?? trimmed
+        hide()
+        app.showDeepSearchWindow(query: question)
+    }
+
+    func talkToSelectedResultInGravitas() {
+        let targetRow = selectedEntry?.resultRow ?? results.ranked.first
+        guard let targetRow else { return }
+        let allRows = results.ranked
+        let currentQuery = query
+        let indexDir = engine.indexDirectory
+        let sid = UUID().uuidString
+        Task {
+            let gen = await engine.currentIndexGenID()
+            let notice = GravitasHandoff.handoffToGravitas(
+                indexDirectory: indexDir,
+                sessionID: sid,
+                surface: "panel",
+                query: currentQuery,
+                indexGenID: gen,
+                selectedRows: [targetRow],
+                allRows: allRows.isEmpty ? [targetRow] : allRows
+            )
+            flash(notice)
+        }
+        hide()
+    }
+
     var isVoiceListening: Bool { launcher.voiceInput.isListening }
 
     func toggleVoiceWorkflow() {
@@ -1332,7 +1387,11 @@ final class SearchPanelController {
                     enterSynthesisMode()
                 }
             } else if modifiers.isEmpty {
-                openSelected()
+                if Self.stripDeepPrefix(query) != nil {
+                    promoteToDeepSearch()
+                } else {
+                    openSelected()
+                }
             } else {
                 return false
             }
@@ -1421,6 +1480,12 @@ final class SearchPanelController {
             return true
         case 31 where modifiers == .command:  // ⌘O
             openInWindow()
+            return true
+        case 2 where modifiers == [.command, .option]:  // ⌥⌘D: Deep Search
+            promoteToDeepSearch()
+            return true
+        case 17 where modifiers == .command && selectedEntry?.resultRow != nil:  // ⌘T: Talk to Result in Gravitas
+            talkToSelectedResultInGravitas()
             return true
         case 8 where modifiers == .command:
             let editor = activeTextEditor()
@@ -1805,6 +1870,9 @@ final class SearchPanelController {
         case .open:
             mode = .unified
             openSelected()
+        case .talkInGravitas:
+            mode = .unified
+            talkToSelectedResultInGravitas()
         case .reveal:
             if let url = target.fileURL {
                 NSWorkspace.shared.activateFileViewerSelecting([url])

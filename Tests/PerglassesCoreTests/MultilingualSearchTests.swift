@@ -249,7 +249,7 @@ import Vision
         let store = try IndexStore(directory: dir)
         var version: Int64 = 0
         try store.db.query("PRAGMA user_version") { version = $0.int(0) }
-        #expect(version == 6)
+        #expect(version == IndexStore.schemaVersion)
 
         // All 3 vectors must survive byte-for-byte untouched!
         var preservedBlobs: [Data] = []

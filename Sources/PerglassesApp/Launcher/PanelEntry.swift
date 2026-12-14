@@ -60,6 +60,7 @@ struct PanelAction: Identifiable, Equatable, Sendable {
         case switchToTab
         case copyURL
         case openURL
+        case talkInGravitas
     }
 
     let kind: Kind
@@ -521,6 +522,8 @@ enum PanelEntry: Identifiable, Equatable {
             return [
                 PanelAction(kind: .open, title: row.openTitle, subtitle: row.name,
                             symbol: "arrow.up.forward.square", shortcutHint: "↩", requiresConfirm: false),
+                PanelAction(kind: .talkInGravitas, title: L10n.tr("Talk to Result in Gravitas"), subtitle: L10n.tr("Hand off grounded file context via MCP"),
+                            symbol: "bubble.left.and.text.bubble.right", shortcutHint: "⌘T", requiresConfirm: false),
                 PanelAction(kind: .reveal, title: L10n.tr("Show in Finder"), subtitle: row.folder,
                             symbol: "folder", shortcutHint: "⌘R", requiresConfirm: false),
                 PanelAction(kind: .copyFile, title: L10n.tr("Copy File"), subtitle: L10n.tr("Copy file reference to clipboard"),
