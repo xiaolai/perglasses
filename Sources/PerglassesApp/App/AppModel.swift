@@ -18,10 +18,12 @@ final class AppModel {
     /// Calm, debounced indexing percentages (`1...99`) emitted only for sustained bulk indexing (`>= 10` files, `>= 2.5s`).
     private(set) var sustainedIndexingPercent: Int?
     private(set) var sustainedCodeIndexingPercent: Int?
-    /// Dev/snapshot-only override for `-debugSustainedIndexing <1..99>`.
+    /// Dev/snapshot-only overrides for `-debugSustainedIndexing <1..99>` and menu header snapshots.
     var debugSustainedIndexingPercent: Int? {
         didSet { evaluateIndexingGates() }
     }
+    var debugSustainedIndexingCounts: (done: Int, total: Int)?
+    var debugSearchableOverride: Int?
 
     @ObservationIgnored private var mainIndexingGate = IndexingProgressGate()
     @ObservationIgnored private var codeIndexingGate = IndexingProgressGate()
@@ -296,5 +298,87 @@ final class AppModel {
                 : L10n.fmt("%@ files aren't indexed yet", status.pending.formatted())
         }
         return nil
+    }
+
+    /// Calm, Apple-HIG menu bar status header presentation wired through `IndexingProgressGate`.
+    var menuStatusPresentation: StatusMenuPresentation {
+        let missing = Set(status.missingRoots)
+        let unreadable = Set(status.unreadableRoots)
+        var folderNames: [String] = []
+        var issueFolderNames: [String] = []
+        for root in settings.roots {
+            if missing.contains(root.path) {
+                let label = "\(root.lastPathComponent) (\(L10n.tr("not connected")))"
+                folderNames.append(label)
+                issueFolderNames.append(label)
+            } else if unreadable.contains(root.path) {
+                let label = "\(root.lastPathComponent) (\(L10n.tr("no access")))"
+                folderNames.append(label)
+                issueFolderNames.append(label)
+            } else {
+                folderNames.append(root.lastPathComponent)
+            }
+        }
+
+        let menuActivity: MenuIndexingActivity = switch status.activity {
+        case .starting: .starting
+        case .idle: .idle
+        case .syncing: .syncing
+        case .indexing(let done, let total): .indexing(done: done, total: total)
+        case .finishing(let done, let total, let files): .finishing(done: done, total: total, files: files)
+        case .failed(let problem): .failed(problem)
+        }
+
+        let menuDownload: MenuDownloadState = switch download.phase {
+        case .ready: .ready
+        case .downloading: .downloading(fraction: download.fraction, detail: download.progressText)
+        case .verifying: .verifying(detail: download.progressText)
+        case .retrying: .retrying
+        case .failed(let message): .failed(message)
+        case .needed: .needed
+        }
+
+        let input = StatusMenuInput(
+            hasFolders: hasFolders,
+            activity: menuActivity,
+            sustainedIndexingPercent: sustainedIndexingPercent,
+            sustainedCodeIndexingPercent: sustainedCodeIndexingPercent,
+            debugSustainedIndexingActive: debugSustainedIndexingPercent != nil,
+            debugSustainedCounts: debugSustainedIndexingCounts,
+            codeIndexing: status.code.indexing.map { ($0.done, $0.total) },
+            searchableCount: debugSearchableOverride ?? status.searchable,
+            paused: status.paused,
+            pendingCount: status.pending,
+            unfinishedCount: status.unfinished,
+            waitingFor: status.waitingFor,
+            heldUntilText: status.heldUntil?.formatted(date: .omitted, time: .shortened),
+            download: menuDownload,
+            folderNames: folderNames,
+            issueFolderNames: issueFolderNames
+        )
+
+        let strings = StatusMenuStrings(
+            noFoldersTitle: { L10n.tr("No folders chosen yet") },
+            noFoldersDetail: { L10n.tr("Pick the folders it should search.") },
+            startingTitle: { L10n.tr("Starting…") },
+            upToDateTitle: { L10n.tr("Up to Date") },
+            indexingPausedTitle: { L10n.tr("Indexing Paused") },
+            indexingPercentTitle: { L10n.fmt("Indexing %lld%%", $0) },
+            indexingCodePercentTitle: { L10n.fmt("Indexing Code %lld%%", $0) },
+            filesProgressSubtitle: { L10n.fmt("%@ of %@ files", $0, $1) },
+            oneItemIndexed: { L10n.tr("1 item indexed") },
+            itemsIndexed: { L10n.fmt("%@ items indexed", $0) },
+            oneFileWaiting: { L10n.tr("1 file waiting") },
+            filesWaiting: { L10n.fmt("%@ files waiting", $0) },
+            indexingFrom: { L10n.fmt("indexing from %@", $0) },
+            downloadingModelPercent: { L10n.fmt("Downloading the model · %lld%%", $0) },
+            checkingModelDownload: { L10n.tr("Checking the model download…") },
+            waitingForNetwork: { L10n.tr("Model download: waiting for the network") },
+            modelDownloadStopped: { L10n.tr("⚠︎ The model download stopped") },
+            modelNotDownloadedYet: { L10n.tr("The model isn't downloaded yet") },
+            folderOverflow: { L10n.fmt("%@ +%lld", $0, $1) }
+        )
+
+        return StatusMenuPresentation.resolve(input, strings: strings)
     }
 }

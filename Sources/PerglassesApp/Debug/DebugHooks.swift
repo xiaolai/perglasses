@@ -96,6 +96,16 @@ enum DebugHooks {
                 IndexingProgressGate.maxDisplayPercent,
                 max(IndexingProgressGate.minDisplayPercent, raw)
             )
+            if defaults.object(forKey: "debugSustainedIndexingTotal") != nil {
+                let done = defaults.integer(forKey: "debugSustainedIndexingDone")
+                let total = defaults.integer(forKey: "debugSustainedIndexingTotal")
+                if total > 0 {
+                    app.model.debugSustainedIndexingCounts = (done: done, total: total)
+                }
+            }
+        }
+        if isSnapshotRun, defaults.object(forKey: "debugSearchableCount") != nil {
+            app.model.debugSearchableOverride = max(0, defaults.integer(forKey: "debugSearchableCount"))
         }
         if let handoffMode = defaults.string(forKey: "debugHandoffStatus"), isSnapshotRun {
             switch handoffMode.lowercased() {

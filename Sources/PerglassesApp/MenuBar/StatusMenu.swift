@@ -197,7 +197,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         menuNeedsUpdate(menu)
         return menu.items.map { item in
             if item.isSeparatorItem { return "—" }
-            if item.view != nil { return "[\(model.statusLine)]" }
+            if item.view != nil { return "[\(model.menuStatusPresentation.title)]" }
             return item.title + (item.isEnabled ? "" : " (disabled)")
         }.joined(separator: " | ")
     }
@@ -211,12 +211,13 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     }
 }
 
-/// The top of the menu: the status line, a detail (where, or how long), and progress while there is some.
+/// The top of the menu: calm status title, concise secondary metadata, and progress only during sustained indexing or model download.
 struct MenuStatusView: View {
     let model: AppModel
     var activeGrant: ControlGrant? = nil
 
     var body: some View {
+        let presentation = model.menuStatusPresentation
         VStack(alignment: .leading, spacing: PerglassesTokens.menuStatusSpacing) {
             if let grant = activeGrant {
                 let isPaused = grant.pausedReason != nil
@@ -232,36 +233,34 @@ struct MenuStatusView: View {
                         .lineLimit(1)
                 }
             }
-            Text(model.statusLine)
+            Text(presentation.title)
                 .font(.system(size: PerglassesTokens.fontBody, weight: .semibold))
+                .monospacedDigit()
                 .lineLimit(1)
-            if let detail {
-                Text(detail)
+            if let subtitle = presentation.subtitle {
+                Text(subtitle)
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            if let progress = model.progress {
+            if let progress = presentation.progress {
                 ProgressView(value: progress)
                     .controlSize(.small)
                     .padding(.top, PerglassesTokens.menuStatusProgressTopPadding)
+            }
+            if let folderLine = presentation.folderLine {
+                Text(folderLine)
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
         .padding(.horizontal, PerglassesTokens.menuStatusHorizontalPadding)
         .padding(.vertical, PerglassesTokens.menuStatusVerticalPadding)
         .frame(width: PerglassesTokens.menuStatusWidth, alignment: .leading)
-    }
-
-    private var detail: String? {
-        if model.download.isActive { return model.download.progressText }
-        if case .failed(let message) = model.download.phase { return message }
-        guard model.hasFolders else { return L10n.tr("Pick the folders it should search.") }
-        let missing = Set(model.status.missingRoots), unreadable = Set(model.status.unreadableRoots)
-        let names = model.settings.roots.map { root in
-            root.lastPathComponent + (missing.contains(root.path) ? " (\(L10n.tr("not connected")))"
-                                      : unreadable.contains(root.path) ? " (\(L10n.tr("no access")))" : "")
-        }
-        return L10n.fmt("In %@", names.joined(separator: ", "))
     }
 }
 
