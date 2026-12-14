@@ -107,32 +107,47 @@ public struct ContactRecord: Identifiable, Equatable, Sendable {
         return parts.joined(separator: " · ")
     }
 
+    private static let deepLinkSegmentAllowed: CharacterSet = {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#%:@[]")
+        return allowed
+    }()
+
     public var contactsAppURL: URL? {
-        guard !id.isEmpty, !id.hasPrefix("fixture:") else { return nil }
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("fixture:") else { return nil }
+        guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: Self.deepLinkSegmentAllowed) else {
+            return nil
+        }
         return URL(string: "addressbook://\(encoded)")
     }
 
     public var mailtoURL: URL? {
-        guard let email = primaryEmail, !email.isEmpty else { return nil }
+        guard let raw = primaryEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         var comps = URLComponents()
         comps.scheme = "mailto"
-        comps.path = email
+        comps.path = raw
         return comps.url
     }
 
     public var faceTimeURL: URL? {
-        guard let target = primaryPhone ?? primaryEmail, !target.isEmpty else { return nil }
-        let cleaned = target.replacingOccurrences(of: " ", with: "")
-        let encoded = cleaned.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? cleaned
-        return URL(string: "facetime://\(encoded)")
+        guard let target = primaryPhone ?? primaryEmail else { return nil }
+        let cleaned = String(target.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) })
+        guard !cleaned.isEmpty else { return nil }
+        var comps = URLComponents()
+        comps.scheme = "facetime"
+        comps.path = cleaned
+        return comps.url
     }
 
     public var messagesURL: URL? {
-        guard let target = primaryPhone ?? primaryEmail, !target.isEmpty else { return nil }
-        let cleaned = target.replacingOccurrences(of: " ", with: "")
-        let encoded = cleaned.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? cleaned
-        return URL(string: "sms://\(encoded)")
+        guard let target = primaryPhone ?? primaryEmail else { return nil }
+        let cleaned = String(target.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) })
+        guard !cleaned.isEmpty else { return nil }
+        var comps = URLComponents()
+        comps.scheme = "sms"
+        comps.path = cleaned
+        return comps.url
     }
 
     public init(

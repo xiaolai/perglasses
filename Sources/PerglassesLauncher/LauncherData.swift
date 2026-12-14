@@ -223,7 +223,34 @@ public struct WebSearchTemplate: Identifiable, Codable, Equatable, Sendable {
         return aliases.contains { $0.lowercased() == lower }
     }
 
-    /// Detects a direct http/https URL or bare domain (e.g. `claviger.pro`, `docs.swift.org/swift-book`).
+    /// Safely parses an `http`/`https` URL string, percent-encoding non-ASCII characters (such as CJK paths/queries)
+    /// while preserving valid URL delimiters and existing `%XX` escapes.
+    public static func parseSafeHTTPURL(_ rawString: String) -> URL? {
+        let trimmed = rawString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let candidate: URL?
+        if let direct = URL(string: trimmed) {
+            candidate = direct
+        } else {
+            var allowed = CharacterSet.urlQueryAllowed
+            allowed.insert(charactersIn: ":/?#[]@!$&'()*+,;=%-._~")
+            if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: allowed) {
+                candidate = URL(string: encoded)
+            } else {
+                candidate = nil
+            }
+        }
+        guard let url = candidate,
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else {
+            return nil
+        }
+        return url
+    }
+
+    /// Detects a direct http/https URL or bare domain (e.g. `claviger.pro`, `docs.swift.org/swift-book`,
+    /// or Unicode paths like `https://zh.wikipedia.org/wiki/多才多艺`).
     /// Strictly rejects non-http/https schemes (`javascript:`, `file:`, `data:`) and local paths.
     public static func directURL(from rawQuery: String) -> URL? {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -235,9 +262,7 @@ public struct WebSearchTemplate: Identifiable, Codable, Equatable, Sendable {
             return nil
         }
         if trimmed.contains("://") {
-            guard let url = URL(string: trimmed),
-                  let scheme = url.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https",
+            guard let url = parseSafeHTTPURL(trimmed),
                   let host = url.host, host.contains("."), !host.hasPrefix("."), !host.hasSuffix(".") else {
                 return nil
             }
@@ -253,12 +278,7 @@ public struct WebSearchTemplate: Identifiable, Codable, Equatable, Sendable {
               labels.allSatisfy({ !$0.isEmpty && $0.allSatisfy { ch in ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-") } }) else {
             return nil
         }
-        guard let url = URL(string: "https://\(trimmed)"),
-              let scheme = url.scheme?.lowercased(), scheme == "https",
-              let host = url.host, !host.isEmpty else {
-            return nil
-        }
-        return url
+        return parseSafeHTTPURL("https://\(trimmed)")
     }
 
     /// Strict http/https scheme validation (rejects javascript:, file:, data:, etc.).
@@ -279,8 +299,13 @@ public struct WebSearchTemplate: Identifiable, Codable, Equatable, Sendable {
         return allowed
     }()
 
+    /// Strictly encodes a single query parameter value (escaping `&`, `+`, `=`, `#`, `?`, `/`, `%`, spaces, and CJK).
+    public static func encodeQueryValue(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? value
+    }
+
     public func resolvedURL(for query: String) -> URL? {
-        let encoded = query.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? query
+        let encoded = Self.encodeQueryValue(query)
         let raw = urlTemplate.replacingOccurrences(of: "{query}", with: encoded)
         guard let url = URL(string: raw),
               let scheme = url.scheme?.lowercased(),
@@ -696,7 +721,7 @@ public nonisolated enum TextTransformer {
                   let out = String(data: data, encoding: .utf8) else { return nil }
             return TextTransformResult(title: "Base64 Decode", input: arg, output: out)
         case "url", "urlencode":
-            guard let out = arg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+            let out = WebSearchTemplate.encodeQueryValue(arg)
             return TextTransformResult(title: "URL Encode", input: arg, output: out)
         case "urld", "urldecode":
             guard let out = arg.removingPercentEncoding else { return nil }

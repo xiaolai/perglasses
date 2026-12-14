@@ -85,8 +85,10 @@ nonisolated struct CodeEditor: Identifiable, Hashable, Sendable {
         var command: (URL, [String])?
         switch method {
         case .fileURL(let scheme):
-            // The path as a URL path: spaces and other characters escaped, slashes kept.
-            link = URL(string: "\(scheme)://file\(url.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? url.path):\(line):1")
+            // The path as a URL path: spaces, #, ?, % and non-ASCII escaped, slashes kept.
+            var allowed = CharacterSet.urlPathAllowed
+            allowed.remove(charactersIn: "?#%")
+            link = URL(string: "\(scheme)://file\(url.path.addingPercentEncoding(withAllowedCharacters: allowed) ?? url.path):\(line):1")
             how = link?.absoluteString ?? "?"
         case .openURL(let scheme):
             var components = URLComponents(string: "\(scheme)://open")

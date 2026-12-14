@@ -414,7 +414,7 @@ public nonisolated enum OfflineIntentCompiler {
                 .replacingOccurrences(of: "with google ai", with: "", options: .caseInsensitive)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let q = cleaned.isEmpty ? "{query}" : cleaned
-            let encoded = q == "{query}" ? "{query}" : (q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q)
+            let encoded = q == "{query}" ? "{query}" : WebSearchTemplate.encodeQueryValue(q)
             return ("Ask Google AI: \(q == "{query}" ? "Query" : String(q.prefix(32)))",
                     "https://www.google.com/search?q=\(encoded)&udm=50")
         }
@@ -425,7 +425,7 @@ public nonisolated enum OfflineIntentCompiler {
                 .replacingOccurrences(of: "google ", with: "", options: .caseInsensitive)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let q = cleaned.isEmpty ? "{query}" : cleaned
-            let encoded = q == "{query}" ? "{query}" : (q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q)
+            let encoded = q == "{query}" ? "{query}" : WebSearchTemplate.encodeQueryValue(q)
             return ("Search Google: \(q == "{query}" ? "Query" : String(q.prefix(32)))",
                     "https://www.google.com/search?q=\(encoded)")
         }

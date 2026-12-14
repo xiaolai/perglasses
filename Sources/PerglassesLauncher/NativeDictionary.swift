@@ -90,16 +90,21 @@ public enum NativeDictionary {
         cache.clear()
     }
 
-    /// Builds a `dict://<word>` URL to open the definition in Apple's Dictionary.app.
+    private static let dictionaryWordAllowed: CharacterSet = {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#%:@[]&+=")
+        return allowed
+    }()
+
+    /// Builds a `dict:///<word>` URL (empty authority + UTF-8 percent-encoded path segment)
+    /// to open the definition cleanly in Apple's Dictionary.app for ASCII, CJK, spaces, and punctuation.
     public static func dictionaryAppURL(for word: String) -> URL? {
         let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/?#")
-        guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: allowed) else {
+        guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: Self.dictionaryWordAllowed) else {
             return nil
         }
-        return URL(string: "dict://\(encoded)")
+        return URL(string: "dict:///\(encoded)")
     }
 
     /// True when `rawQuery` is a clean single word or short lexical phrase suitable for zero-prefix inline lookup.

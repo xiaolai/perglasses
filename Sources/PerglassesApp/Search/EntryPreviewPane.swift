@@ -36,14 +36,21 @@ struct EntryPreviewPane: View {
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
                 HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
                     if item.isSystemSetting {
-                        Image(systemName: item.symbolName ?? "gearshape.fill")
-                            .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
-                            .background(
-                                RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
-                                    .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
-                            )
+                        if let settingsIcon = SystemAppIconCache.systemSettings {
+                            Image(nsImage: settingsIcon)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                        } else {
+                            Image(systemName: item.symbolName ?? "gearshape.fill")
+                                .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                                .background(
+                                    RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                                        .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                                )
+                        }
                     } else {
                         Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                             .resizable()
@@ -177,23 +184,30 @@ struct EntryPreviewPane: View {
         case let .shortcut(match):
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
                 HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color.pink.opacity(PerglassesTokens.shortcutsBadgeGradientTopOpacity),
-                                        Color.indigo.opacity(PerglassesTokens.shortcutsBadgeGradientBottomOpacity),
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
+                    if let shortcutsIcon = SystemAppIconCache.shortcuts {
+                        Image(nsImage: shortcutsIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: PerglassesTokens.panelRowCornerRadius, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.pink.opacity(PerglassesTokens.shortcutsBadgeGradientTopOpacity),
+                                            Color.indigo.opacity(PerglassesTokens.shortcutsBadgeGradientBottomOpacity),
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
                                 )
-                            )
-                        Image(systemName: "square.2.layers.3d.top.filled")
-                            .font(.system(size: PerglassesTokens.fontAudioSymbol, weight: .semibold))
-                            .foregroundStyle(.white)
+                            Image(systemName: "square.2.layers.3d.top.filled")
+                                .font(.system(size: PerglassesTokens.fontAudioSymbol, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                        .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
                     }
-                    .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
                     VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
                         Text(match.item.name)
                             .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
@@ -245,10 +259,19 @@ struct EntryPreviewPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .calculation(calc):
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
-                Text(verbatim: calc.expression)
-                    .font(.system(size: PerglassesTokens.fontBody, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .ltrPinned()
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if let calcIcon = SystemAppIconCache.calculator {
+                        Image(nsImage: calcIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.personalPreviewAvatarSize, height: PerglassesTokens.personalPreviewAvatarSize)
+                    }
+                    Text(verbatim: calc.expression)
+                        .font(.system(size: PerglassesTokens.fontBody, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .ltrPinned()
+                }
                 Text(verbatim: calc.formattedValue)
                     .font(.system(size: PerglassesTokens.launcherCalcResultSize, weight: .bold).monospacedDigit())
                     .textSelection(.enabled)
@@ -607,28 +630,36 @@ struct EntryPreviewPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         case let .dictionary(dict):
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
-                VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
-                    HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.panelRowTitleMetaSpacing) {
-                        Text(dict.headword)
-                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .bold))
-                            .textSelection(.enabled)
+                HStack(alignment: .center, spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if let dictIcon = SystemAppIconCache.dictionary {
+                        Image(nsImage: dictIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
+                    }
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.panelRowTitleMetaSpacing) {
+                            Text(dict.headword)
+                                .font(.system(size: PerglassesTokens.fontTitle2, weight: .bold))
+                                .textSelection(.enabled)
+                            Spacer(minLength: 0)
+                            if let pos = dict.partOfSpeech, !pos.isEmpty {
+                                Text(pos)
+                                    .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, PerglassesTokens.launcherBadgeHorizontalPadding)
+                                    .padding(.vertical, PerglassesTokens.launcherBadgeVerticalPadding)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: PerglassesTokens.launcherBadgeCornerRadius, style: .continuous)
+                                            .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
+                                    )
+                            }
+                        }
                         if let pron = dict.pronunciation, !pron.isEmpty {
                             Text("/\(pron)/")
                                 .font(.system(size: PerglassesTokens.fontSubhead))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        if let pos = dict.partOfSpeech, !pos.isEmpty {
-                            Text(pos)
-                                .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
-                                .padding(.horizontal, PerglassesTokens.launcherBadgeHorizontalPadding)
-                                .padding(.vertical, PerglassesTokens.launcherBadgeVerticalPadding)
-                                .background(
-                                    RoundedRectangle(cornerRadius: PerglassesTokens.launcherBadgeCornerRadius, style: .continuous)
-                                        .fill(Color.accentColor.opacity(PerglassesTokens.launcherBadgeFillOpacity))
-                                )
                         }
                     }
                 }
@@ -650,7 +681,7 @@ struct EntryPreviewPane: View {
                         symbol: "book.closed",
                         tooltip: L10n.tr("Open in Dictionary (↩)"),
                         prominent: true
-                    ) { controller.openSelected() }
+                    ) { controller.openDictionaryApp(dict) }
                     PreviewIconButton(
                         symbol: "doc.on.doc",
                         tooltip: L10n.tr("Copy (⌘C)")
@@ -672,6 +703,12 @@ struct EntryPreviewPane: View {
                             .frame(width: PerglassesTokens.personalPreviewAvatarSize,
                                    height: PerglassesTokens.personalPreviewAvatarSize)
                             .clipShape(Circle())
+                    } else if let contactsIcon = SystemAppIconCache.contacts {
+                        Image(nsImage: contactsIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.personalPreviewAvatarSize,
+                                   height: PerglassesTokens.personalPreviewAvatarSize)
                     } else {
                         Text(person.initials)
                             .font(.system(size: PerglassesTokens.personalPreviewInitialsFontSize, weight: .semibold))
@@ -780,18 +817,28 @@ struct EntryPreviewPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .calendarEvent(ev):
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
-                HStack(spacing: PerglassesTokens.launcherConverterCategorySpacing) {
-                    Image(systemName: ev.meetingLink != nil ? "video.fill" : "calendar")
-                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
-                        .foregroundStyle(ev.meetingLink != nil ? Color.green : Color.accentColor)
-                    Text(ev.meetingLink != nil ? L10n.fmt("%@ Meeting", ev.meetingLink!.providerName) : ev.calendarTitle)
-                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
-                        .foregroundStyle(ev.meetingLink != nil ? Color.green : Color.accentColor)
-                    Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if let calIcon = SystemAppIconCache.calendar {
+                        Image(nsImage: calIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
+                    }
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        HStack(spacing: PerglassesTokens.launcherConverterCategorySpacing) {
+                            Image(systemName: ev.meetingLink != nil ? "video.fill" : "calendar")
+                                .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                                .foregroundStyle(ev.meetingLink != nil ? Color.green : Color.accentColor)
+                            Text(ev.meetingLink != nil ? L10n.fmt("%@ Meeting", ev.meetingLink!.providerName) : ev.calendarTitle)
+                                .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                                .foregroundStyle(ev.meetingLink != nil ? Color.green : Color.accentColor)
+                            Spacer(minLength: 0)
+                        }
+                        Text(ev.title)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                            .lineLimit(2)
+                    }
                 }
-                Text(ev.title)
-                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
-                    .lineLimit(2)
                 VStack(alignment: .leading, spacing: PerglassesTokens.personalDetailSpacing) {
                     HStack(alignment: .firstTextBaseline, spacing: PerglassesTokens.personalDetailSpacing) {
                         Text(L10n.tr("When"))
@@ -882,17 +929,27 @@ struct EntryPreviewPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .reminder(rem):
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
-                HStack(spacing: PerglassesTokens.launcherConverterCategorySpacing) {
-                    Image(systemName: rem.isCompleted ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
-                        .foregroundStyle(rem.isCompleted ? Color.green : Color.accentColor)
-                    Text(rem.listTitle)
-                        .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
+                HStack(spacing: PerglassesTokens.panelPreviewSpacing) {
+                    if let remIcon = SystemAppIconCache.reminders {
+                        Image(nsImage: remIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
+                    }
+                    VStack(alignment: .leading, spacing: PerglassesTokens.previewTitleSpacing) {
+                        HStack(spacing: PerglassesTokens.launcherConverterCategorySpacing) {
+                            Image(systemName: rem.isCompleted ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                                .foregroundStyle(rem.isCompleted ? Color.green : Color.accentColor)
+                            Text(rem.listTitle)
+                                .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        Text(rem.title)
+                            .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
+                    }
                 }
-                Text(rem.title)
-                    .font(.system(size: PerglassesTokens.fontTitle2, weight: .semibold))
                 Text(rem.rowSubtitle())
                     .font(.system(size: PerglassesTokens.fontSubhead))
                     .foregroundStyle(.secondary)
@@ -926,9 +983,16 @@ struct EntryPreviewPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case let .createReminder(cmd):
             VStack(alignment: .leading, spacing: PerglassesTokens.panelPreviewSpacing) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
+                if let remIcon = SystemAppIconCache.reminders {
+                    Image(nsImage: remIcon)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: PerglassesTokens.launcherPreviewIconSize, height: PerglassesTokens.launcherPreviewIconSize)
+                } else {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: PerglassesTokens.fontHeroSymbol, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                }
                 Text(L10n.tr("New Reminder"))
                     .font(.system(size: PerglassesTokens.fontCaption, weight: .semibold))
                     .foregroundStyle(Color.accentColor)

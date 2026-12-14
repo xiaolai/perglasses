@@ -1581,7 +1581,7 @@ final class SearchPanelController {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         guard let resolved = launcher.dataStore.quickWebSearchURL(for: trimmed, aiMode: aiMode) else { return }
-        NSWorkspace.shared.open(resolved.url)
+        openURLActivating(resolved.url)
         hide()
     }
 
@@ -1593,9 +1593,15 @@ final class SearchPanelController {
         case let .app(item, _):
             launcher.frecency?.recordUse(of: item.id, query: frecencyQuery)
             if item.isSystemSetting {
-                NSWorkspace.shared.open(item.url)
+                openURLActivating(
+                    item.url,
+                    preferredBundleID: "com.apple.systempreferences",
+                    fallbackAppPath: "/System/Applications/System Settings.app"
+                )
             } else {
-                NSWorkspace.shared.openApplication(at: item.url, configuration: NSWorkspace.OpenConfiguration())
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = true
+                NSWorkspace.shared.openApplication(at: item.url, configuration: config)
             }
             hide()
         case let .menuCommand(cmd):
@@ -1735,7 +1741,7 @@ final class SearchPanelController {
                 hide()
             }
         case let .webSearch(match):
-            NSWorkspace.shared.open(match.url)
+            openURLActivating(match.url)
             hide()
         case let .dictionary(dict):
             openDictionaryApp(dict)
@@ -1757,7 +1763,7 @@ final class SearchPanelController {
             activateBrowserTab(tab)
         case let .browserBookmark(bm):
             launcher.frecency?.recordUse(of: "bm:\(bm.normalizedURLKey)", query: frecencyQuery)
-            NSWorkspace.shared.open(bm.url)
+            openURLActivating(bm.url, preferredBundleID: bm.browser.bundleID)
             hide()
         case let .path(pathEntry):
             if pathEntry.isDirectory {
@@ -1941,36 +1947,97 @@ final class SearchPanelController {
         flash(label)
     }
 
+    /// Opens a URL via modern LaunchServices with explicit foreground activation, preventing
+    /// silent background-only or dropped opens when triggered from a non-activating LSUIElement panel.
+    private func openURLActivating(
+        _ url: URL,
+        preferredBundleID: String? = nil,
+        fallbackAppPath: String? = nil
+    ) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+
+        var targetAppURL: URL?
+        if let preferredBundleID, !preferredBundleID.isEmpty {
+            targetAppURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: preferredBundleID)
+        }
+        if targetAppURL == nil, let fallbackAppPath, FileManager.default.fileExists(atPath: fallbackAppPath) {
+            targetAppURL = URL(fileURLWithPath: fallbackAppPath)
+        }
+
+        if let appURL = targetAppURL {
+            NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config) { runningApp, error in
+                if let error {
+                    log("openURLActivating(\(url.scheme ?? "url")) via \(appURL.lastPathComponent) failed: \(error.localizedDescription); falling back")
+                    DispatchQueue.main.async {
+                        let fallbackConfig = NSWorkspace.OpenConfiguration()
+                        fallbackConfig.activates = true
+                        NSWorkspace.shared.open(url, configuration: fallbackConfig) { fallbackApp, fallbackErr in
+                            if let fallbackErr {
+                                log("openURLActivating fallback failed: \(fallbackErr.localizedDescription)")
+                            } else {
+                                fallbackApp?.activate()
+                            }
+                        }
+                    }
+                } else {
+                    runningApp?.activate()
+                }
+            }
+            return
+        }
+
+        NSWorkspace.shared.open(url, configuration: config) { runningApp, error in
+            if let error {
+                log("openURLActivating(\(url.scheme ?? "url")) failed: \(error.localizedDescription)")
+            } else {
+                runningApp?.activate()
+            }
+        }
+    }
+
     func openExternalURL(_ url: URL) {
-        NSWorkspace.shared.open(url)
+        openURLActivating(url)
         hide()
     }
 
     func openContact(_ person: ContactRecord) {
         if let url = person.contactsAppURL {
-            NSWorkspace.shared.open(url)
+            openURLActivating(
+                url,
+                preferredBundleID: "com.apple.AddressBook",
+                fallbackAppPath: "/System/Applications/Contacts.app"
+            )
             hide()
         } else if let primary = person.primaryPhone ?? person.primaryEmail {
             writeTextToPasteboard(primary)
             flash(L10n.fmt("Copied %@", L10n.ltr(primary)))
         } else if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.AddressBook") {
-            NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: appURL, configuration: config)
             hide()
         }
     }
 
     func joinMeeting(_ meeting: MeetingJoinLink) {
-        NSWorkspace.shared.open(meeting.url)
+        openURLActivating(meeting.url)
         flash(L10n.fmt("Joining %@…", meeting.providerName))
         hide()
     }
 
     func openCalendarApp(_ ev: CalendarEventRecord) {
         if let url = ev.eventURL {
-            NSWorkspace.shared.open(url)
+            openURLActivating(
+                url,
+                preferredBundleID: "com.apple.iCal",
+                fallbackAppPath: "/System/Applications/Calendar.app"
+            )
             hide()
         } else if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
-            NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: appURL, configuration: config)
             hide()
         }
     }
@@ -2017,27 +2084,38 @@ final class SearchPanelController {
 
     func openRemindersApp() {
         if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.reminders") {
-            NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: appURL, configuration: config)
             hide()
         }
     }
 
     func activateBrowserTab(_ tab: BrowserTab) {
         let index = launcher.browserIndex
+        let fallbackURL = tab.url
+        let bundleID = tab.browser.bundleID
         hide()
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let switched = index.activateTab(tab)
             if !switched {
                 DispatchQueue.main.async {
-                    NSWorkspace.shared.open(tab.url)
+                    self?.openURLActivating(fallbackURL, preferredBundleID: bundleID)
                 }
             }
         }
     }
 
     func openDictionaryApp(_ dict: DictionaryEntry) {
-        if let url = dict.dictionaryAppURL ?? NativeDictionary.dictionaryAppURL(for: dict.word) {
-            NSWorkspace.shared.open(url)
+        let resolvedURL = NativeDictionary.dictionaryAppURL(for: dict.headword)
+            ?? NativeDictionary.dictionaryAppURL(for: dict.word)
+            ?? dict.dictionaryAppURL
+        if let url = resolvedURL {
+            openURLActivating(
+                url,
+                preferredBundleID: "com.apple.Dictionary",
+                fallbackAppPath: "/System/Applications/Dictionary.app"
+            )
             hide()
         } else {
             writeTextToPasteboard(dict.definition)

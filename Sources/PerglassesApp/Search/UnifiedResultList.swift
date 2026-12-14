@@ -109,18 +109,7 @@ struct UnifiedResultList: View {
     }
 }
 
-enum BundleIconCache {
-    @MainActor private static var cache: [String: NSImage] = [:]
-
-    @MainActor static func icon(for bundleID: String?) -> NSImage? {
-        guard let bundleID, !bundleID.isEmpty else { return nil }
-        if let cached = cache[bundleID] { return cached }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
-        cache[bundleID] = icon
-        return icon
-    }
-}
+typealias BundleIconCache = SystemAppIconCache
 
 private struct InstantEntryRow: View {
     let entry: PanelEntry
@@ -269,46 +258,52 @@ private struct InstantEntryRow: View {
     }
 
     @ViewBuilder
+    private func systemIcon(_ image: NSImage?, fallbackSymbol: String) -> some View {
+        if let image {
+            Image(nsImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
+        } else {
+            symbolBox(fallbackSymbol)
+        }
+    }
+
+    @ViewBuilder
     private var rowIcon: some View {
         switch entry {
         case let .app(item, _):
             if item.isSystemSetting {
-                symbolBox(item.symbolName ?? "gearshape.fill")
+                systemIcon(SystemAppIconCache.systemSettings, fallbackSymbol: item.symbolName ?? "gearshape.fill")
             } else {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
             }
+        case .dictionary:
+            systemIcon(SystemAppIconCache.dictionary, fallbackSymbol: entry.symbolName)
+        case .calculation:
+            systemIcon(SystemAppIconCache.calculator, fallbackSymbol: entry.symbolName)
+        case .calendarEvent:
+            systemIcon(SystemAppIconCache.calendar, fallbackSymbol: entry.symbolName)
+        case .reminder, .createReminder:
+            systemIcon(SystemAppIconCache.reminders, fallbackSymbol: entry.symbolName)
         case let .menuCommand(cmd):
-            if let appIcon = BundleIconCache.icon(for: cmd.appBundleID) {
-                Image(nsImage: appIcon)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
-            } else {
-                symbolBox(entry.symbolName)
-            }
+            systemIcon(SystemAppIconCache.icon(for: cmd.appBundleID), fallbackSymbol: entry.symbolName)
         case let .openWindow(win):
-            if let appIcon = BundleIconCache.icon(for: win.appBundleID) {
-                Image(nsImage: appIcon)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
-            } else {
-                symbolBox(entry.symbolName)
-            }
+            systemIcon(SystemAppIconCache.icon(for: win.appBundleID), fallbackSymbol: entry.symbolName)
         case .shortcut:
-            shortcutsIconBox(size: PerglassesTokens.panelRowIconSide, cornerRadius: PerglassesTokens.panelRowIconCornerRadius, symbolSize: PerglassesTokens.launcherRowIconFontSize)
-        case let .clipboard(item):
-            if let appIcon = BundleIconCache.icon(for: item.sourceBundleID) {
+            if let appIcon = SystemAppIconCache.shortcuts {
                 Image(nsImage: appIcon)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
             } else {
-                symbolBox(entry.symbolName)
+                shortcutsIconBox(size: PerglassesTokens.panelRowIconSide, cornerRadius: PerglassesTokens.panelRowIconCornerRadius, symbolSize: PerglassesTokens.launcherRowIconFontSize)
             }
+        case let .clipboard(item):
+            systemIcon(SystemAppIconCache.icon(for: item.sourceBundleID), fallbackSymbol: entry.symbolName)
         case let .symbol(sym):
             Text(sym.glyph)
                 .font(.system(size: PerglassesTokens.launcherRowGlyphFontSize, weight: .medium))
@@ -318,25 +313,20 @@ private struct InstantEntryRow: View {
                         .fill(Color.primary.opacity(PerglassesTokens.launcherBadgeFillOpacity))
                 )
         case let .contact(person):
-            contactAvatar(person, side: PerglassesTokens.panelRowIconSide, fontSize: PerglassesTokens.personalContactInitialsFontSize)
+            if person.thumbnailData != nil {
+                contactAvatar(person, side: PerglassesTokens.panelRowIconSide, fontSize: PerglassesTokens.personalContactInitialsFontSize)
+            } else if let appIcon = SystemAppIconCache.contacts {
+                Image(nsImage: appIcon)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
+            } else {
+                contactAvatar(person, side: PerglassesTokens.panelRowIconSide, fontSize: PerglassesTokens.personalContactInitialsFontSize)
+            }
         case let .browserTab(tab):
-            if let appIcon = BundleIconCache.icon(for: tab.browser.bundleID) {
-                Image(nsImage: appIcon)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
-            } else {
-                symbolBox(tab.browser.symbolName)
-            }
+            systemIcon(SystemAppIconCache.icon(for: tab.browser.bundleID), fallbackSymbol: tab.browser.symbolName)
         case let .browserBookmark(bm):
-            if let appIcon = BundleIconCache.icon(for: bm.browser.bundleID) {
-                Image(nsImage: appIcon)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: PerglassesTokens.panelRowIconSide, height: PerglassesTokens.panelRowIconSide)
-            } else {
-                symbolBox(bm.browser.symbolName)
-            }
+            systemIcon(SystemAppIconCache.icon(for: bm.browser.bundleID), fallbackSymbol: bm.browser.symbolName)
         case let .path(p):
             Image(nsImage: NSWorkspace.shared.icon(forFile: p.url.path))
                 .resizable()

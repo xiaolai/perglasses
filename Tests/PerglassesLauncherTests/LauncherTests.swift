@@ -618,7 +618,7 @@ import PerglassesCore
         #expect(noad.partOfSpeech == "adjective")
         #expect(noad.summary.hasPrefix("adjective · lasting for a very short time"))
         #expect(!noad.formattedBody.contains("e·phem·er·al"))
-        #expect(noad.dictionaryAppURL?.absoluteString == "dict://ephemeral")
+        #expect(noad.dictionaryAppURL?.absoluteString == "dict:///ephemeral")
 
         // 3. Parser strips tripled headword & Longman/LDOCE noisy origin banners
         let ldoceRaw = "ephemeralephemeralephemeral /ɪˈfemərəl/ adjective Word OriginWORD ORIGINephemeralOrigin:1500-1600 Greek ephemeros ExamplesEXAMPLES FROM OTHER DICTIONARIESHopes proved ephemeral. ThesaurusTHESAURUS► ephemeral formal lasting only for a short time, and ending quickly."
@@ -654,7 +654,7 @@ import PerglassesCore
         let entry = try #require(live)
         #expect(entry.headword.lowercased() == "ephemeral")
         #expect(!entry.summary.isEmpty)
-        #expect(entry.dictionaryAppURL?.absoluteString == "dict://ephemeral")
+        #expect(entry.dictionaryAppURL?.absoluteString == "dict:///ephemeral")
 
         let t0 = CFAbsoluteTimeGetCurrent()
         let cachedHit = NativeDictionary.cachedLookup("EPHEMERAL")

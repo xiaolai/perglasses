@@ -274,7 +274,7 @@ public enum ChromiumBookmarksParser {
 
         if type == "url" {
             guard let rawURL = node["url"] as? String,
-                  let url = URL(string: rawURL),
+                  let url = WebSearchTemplate.parseSafeHTTPURL(rawURL),
                   let scheme = url.scheme?.lowercased(),
                   allowedSchemes.contains(scheme),
                   let host = url.host, !host.isEmpty else { return }
@@ -329,7 +329,7 @@ public enum SafariBookmarksParser {
         let bookmarkType = node["WebBookmarkType"] as? String ?? ""
         if bookmarkType == "WebBookmarkTypeLeaf" {
             guard let rawURL = node["URLString"] as? String,
-                  let url = URL(string: rawURL),
+                  let url = WebSearchTemplate.parseSafeHTTPURL(rawURL),
                   let scheme = url.scheme?.lowercased(),
                   allowedSchemes.contains(scheme),
                   let host = url.host, !host.isEmpty else { return }
@@ -382,7 +382,7 @@ public enum BrowserTabScriptParser {
             let urlStr = String(rawParts[rawParts.count - 1]).trimmingCharacters(in: .whitespacesAndNewlines)
             let titleSlice = rawParts[2..<(rawParts.count - 1)].joined(separator: String(delimiter))
             let title = titleSlice.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let url = URL(string: urlStr),
+            guard let url = WebSearchTemplate.parseSafeHTTPURL(urlStr),
                   let scheme = url.scheme?.lowercased(),
                   scheme == "http" || scheme == "https",
                   let host = url.host, !host.isEmpty else { continue }
