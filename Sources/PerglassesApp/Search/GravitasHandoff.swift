@@ -125,16 +125,21 @@ enum GravitasHandoff {
         NSPasteboard.general.setString(prompt, forType: .string)
 
         // If Gravitas.app is installed locally, bring it forward cleanly.
-        if let gravitasURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.lixiaolai.gravitas")
-            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.lixiaolai.Gravitas")
-            ?? (FileManager.default.fileExists(atPath: "/Applications/Gravitas.app")
-                ? URL(fileURLWithPath: "/Applications/Gravitas.app")
-                : nil) {
+        let gravitasURL = GravitasBundleResolver.resolveApplicationURL(
+            lookup: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+        )
+        let openedGravitas: Bool
+        if let gravitasURL {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
             NSWorkspace.shared.openApplication(at: gravitasURL, configuration: config)
+            openedGravitas = true
+        } else {
+            openedGravitas = false
         }
-        return L10n.fmt("Ready for Gravitas (%@ items · gen #%@)", count.formatted(), indexGenID.formatted())
+        return openedGravitas
+            ? L10n.tr("Opened Gravitas — paste (⌘V) to chat")
+            : L10n.tr("Copied selection prompt — paste (⌘V) in Gravitas")
     }
 
     private static func item(from row: ResultRow) -> ActiveSearchItem {

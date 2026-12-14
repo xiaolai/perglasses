@@ -704,6 +704,19 @@ nonisolated enum PerglassesTokens {
     static let aiFolderChipPaddingV: CGFloat = 4
     static let aiFolderChipCornerRadius: CGFloat = 8
     static let aiFolderChipFillOpacity: Double = 0.12
+
+    // MARK: Model Download Progress & Handoff Toast
+    static let onboardingDownloadBarWidth: CGFloat = 96
+    static let settingsDownloadBarWidth: CGFloat = 140
+    static let handoffToastPaddingH: CGFloat = 14
+    static let handoffToastPaddingV: CGFloat = 9
+    static let handoffToastCornerRadius: CGFloat = 12
+    static let handoffToastSpacing: CGFloat = 8
+    static let handoffToastBottomPadding: CGFloat = 40
+    static let handoffToastShadowRadius: CGFloat = 12
+    static let handoffToastShadowY: CGFloat = 4
+    static let handoffToastShadowOpacity: Double = 0.16
+    static let handoffToastStrokeOpacity: Double = 0.14
 }
 
 typealias SearchTokens = PerglassesTokens

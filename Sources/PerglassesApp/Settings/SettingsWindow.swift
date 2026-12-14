@@ -94,6 +94,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func makeWindow() -> NSWindow {
         let hosting = NSHostingController(rootView: SettingsRootView(state: state).appLayoutDirection())
+        hosting.sizingOptions = []
         hosting.view.userInterfaceLayoutDirection = L10n.appKitLayoutDirection
         let window = NSWindow(
             contentRect: NSRect(
@@ -116,7 +117,22 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         )
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.center()
+
+        let autosaveName = NSWindow.FrameAutosaveName("PerglassesSettingsWindow")
+        let visibleFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: PerglassesTokens.fallbackScreenWidth, height: PerglassesTokens.fallbackScreenHeight)
+        let restored = window.setFrameUsingName(autosaveName)
+        if restored {
+            let clamped = WindowFramePlacer.clampedFrame(window.frame, in: visibleFrame)
+            if clamped != window.frame {
+                window.setFrame(clamped, display: false)
+            }
+        } else {
+            let centered = WindowFramePlacer.centeredFrame(size: window.frame.size, in: visibleFrame)
+            window.setFrame(centered, display: false)
+        }
+        window.setFrameAutosaveName(autosaveName)
+
         self.window = window
         state.selectTab = { [weak self] tab in
             self?.state.tab = tab
@@ -766,9 +782,57 @@ struct SynthesisRecipesSettings: View {
     @State private var showingImportRecipe = false
     @State private var apiKeyInput = ""
     @State private var apiKeyStatus: String?
+    @State private var mcpInstalled = GravitasMCPInstaller.isInstalled()
+    @State private var mcpStatusMessage: String?
 
     var body: some View {
         Form {
+            Section {
+                HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
+                        Text(L10n.tr("Gravitas MCP Server"))
+                            .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                        SettingsStatusIndicator(
+                            label: mcpInstalled ? L10n.tr("Installed") : L10n.tr("Not configured"),
+                            tint: mcpInstalled ? .green : .orange
+                        )
+                    }
+                    Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
+                    HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                        Button(mcpInstalled ? L10n.tr("Reinstall MCP") : L10n.tr("Install Perglasses MCP in Gravitas")) {
+                            let helperPath = GravitasMCPInstaller.resolvedHelperPath()
+                            do {
+                                try GravitasMCPInstaller.install(helperPath: helperPath)
+                                mcpInstalled = GravitasMCPInstaller.isInstalled()
+                                mcpStatusMessage = L10n.tr("Registered Perglasses MCP in Gravitas config")
+                            } catch {
+                                mcpStatusMessage = L10n.fmt("Could not update MCP config: %@", error.localizedDescription)
+                            }
+                        }
+                        .controlSize(.small)
+                        Button(L10n.tr("Copy Config")) {
+                            let snippet = GravitasMCPInstaller.configSnippet(helperPath: GravitasMCPInstaller.resolvedHelperPath())
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(snippet, forType: .string)
+                            mcpStatusMessage = L10n.tr("Copied MCP JSON snippet to clipboard")
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
+                if let mcpStatusMessage {
+                    Text(mcpStatusMessage)
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text(L10n.tr("Integrations & MCP"))
+            } footer: {
+                Text(L10n.tr("Registers Perglasses in ~/.gemini/antigravity/mcp_config.json so Talk to Result (⌘T) works in Gravitas without editing JSON manually."))
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+            }
+
             Section {
                 Picker(L10n.tr("Provider"), selection: Binding(
                     get: { state.synthesisConfig.provider },
@@ -1529,13 +1593,29 @@ struct StorageSettings: View {
                 }
                 LabeledContent(L10n.tr("Status")) {
                     HStack(spacing: PerglassesTokens.settingsStorageSpacing) {
-                        SettingsStatusIndicator(
-                            label: state.model.download.isReady ? L10n.tr("Downloaded") : state.model.download.progressText,
-                            tint: state.model.download.isReady ? .green : .orange
-                        )
+                        if state.model.download.isActive {
+                            if state.model.download.isIndeterminate || state.model.download.phase == .verifying {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                ProgressView(value: state.model.download.fraction)
+                                    .controlSize(.small)
+                                    .frame(width: PerglassesTokens.settingsDownloadBarWidth)
+                            }
+                            Text(state.model.download.progressText)
+                                .font(.system(size: PerglassesTokens.fontCaption).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        } else {
+                            SettingsStatusIndicator(
+                                label: state.model.download.isReady ? L10n.tr("Downloaded") : state.model.download.progressText,
+                                tint: state.model.download.isReady ? .green : .orange
+                            )
+                        }
                         switch state.model.download.phase {
                         case .needed, .failed:
-                            Button(L10n.tr("Download")) { state.model.download.start() }.controlSize(.small)
+                            Button(L10n.tr("Download Model")) { state.model.download.start() }
+                                .controlSize(.small)
                             Button(L10n.tr("Use Files…")) { state.model.download.chooseFiles(for: NSApp.keyWindow) }
                                 .controlSize(.small)
                         default:

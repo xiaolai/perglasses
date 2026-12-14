@@ -107,6 +107,16 @@ enum DebugHooks {
         if isSnapshotRun, defaults.object(forKey: "debugSearchableCount") != nil {
             app.model.debugSearchableOverride = max(0, defaults.integer(forKey: "debugSearchableCount"))
         }
+        if isSnapshotRun, defaults.object(forKey: "debugModelDownloadProgress") != nil {
+            let pct = defaults.integer(forKey: "debugModelDownloadProgress")
+            let speed = defaults.object(forKey: "debugModelDownloadSpeed") != nil
+                ? defaults.double(forKey: "debugModelDownloadSpeed")
+                : 18.4
+            app.download.applyDebugDownloadOverride(percent: pct, speedMBps: speed)
+        }
+        if isSnapshotRun, let toastText = defaults.string(forKey: "debugHandoffToast"), !toastText.isEmpty {
+            app.searchWindow.search.showNotice(toastText)
+        }
         if let handoffMode = defaults.string(forKey: "debugHandoffStatus"), isSnapshotRun {
             switch handoffMode.lowercased() {
             case "available":

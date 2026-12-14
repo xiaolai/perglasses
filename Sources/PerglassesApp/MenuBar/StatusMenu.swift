@@ -180,7 +180,13 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         switch model.download.phase {
         case .failed, .needed:
             menu.addItem(ActionMenuItem(L10n.tr("Download the Model")) { [weak self] in self?.model.download.start() })
-        default:
+        case .downloading, .verifying, .retrying:
+            if let statusTitle = model.download.menuBarStatusTitle {
+                let item = NSMenuItem(title: statusTitle, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                menu.addItem(item)
+            }
+        case .ready:
             break
         }
         menu.addItem(.separator())

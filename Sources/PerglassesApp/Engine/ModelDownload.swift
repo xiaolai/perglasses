@@ -66,19 +66,41 @@ final class ModelDownload {
         return Double(total - received) / bytesPerSecond
     }
 
-    /// "42% · about 1 min left", "Checking the download…", "Waiting for the network…"
-    var progressText: String {
-        switch phase {
-        case .needed: return "Not downloaded yet"
-        case .downloading:
-            let percent = "\(Int((fraction * 100).rounded(.down)))%"
-            guard let left = secondsLeft else { return percent }
-            return percent + " · " + (left < 50 ? "less than a minute left" : "about \(roughDuration(left)) left")
-        case .verifying: return "Checking the download…"
-        case .retrying: return "Waiting for the network…"
-        case .failed(let message): return message
-        case .ready: return "Ready"
+    var snapshot: ModelDownloadSnapshot {
+        let mappedPhase: ModelDownloadSnapshot.Phase = switch phase {
+        case .needed: .needed
+        case .downloading: .downloading
+        case .verifying: .verifying
+        case .retrying(let message): .retrying(message)
+        case .failed(let message): .failed(message)
+        case .ready: .ready
         }
+        return ModelDownloadSnapshot(
+            phase: mappedPhase,
+            receivedBytes: received,
+            totalBytes: total,
+            bytesPerSecond: bytesPerSecond
+        )
+    }
+
+    var isIndeterminate: Bool { snapshot.isIndeterminate }
+
+    /// "14% · 124 / 865 MB · 18.4 MB/s · 40s left", "Starting download… (0 / 865 MB)", "Checking the download…"
+    var progressText: String {
+        ModelDownloadProgressFormatter.inlineDetail(snapshot)
+    }
+
+    /// Live disabled status item title for the Menu Bar dropdown while downloading/verifying/retrying, or nil when idle.
+    var menuBarStatusTitle: String? {
+        ModelDownloadProgressFormatter.menuBarItemTitle(snapshot)
+    }
+
+    /// Snapshot-only override used by `-debugModelDownloadProgress` during off-machine visual verification.
+    func applyDebugDownloadOverride(percent: Int, speedMBps: Double) {
+        let clamped = min(99, max(0, percent))
+        phase = .downloading
+        received = Int64((Double(total) * Double(clamped) / 100.0).rounded())
+        bytesPerSecond = max(0, speedMBps) * 1_000_000.0
     }
 
     /// Starts, resumes or retries; does nothing while it runs (waiting for the network included) or once it's done.
@@ -90,6 +112,9 @@ final class ModelDownload {
         guard fetcher == nil else { return }   // one download at a time: two would write the same .partial
         retryWork?.cancel()
         failedChecks = 0
+        if !ModelFiles.missing(in: folder).isEmpty {
+            phase = .downloading
+        }
         next()
     }
 

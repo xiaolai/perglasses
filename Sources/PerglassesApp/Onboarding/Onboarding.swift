@@ -318,7 +318,7 @@ private struct StepDots: View {
     }
 }
 
-/// The model download, small: "Downloading the model · 42% · about 1 min left", then "Model ready".
+/// The model download, inline: indeterminate before first bytes, then linear bar with "% · MB · speed · ETA", then "Model ready".
 struct DownloadStatus: View {
     let download: ModelDownload
 
@@ -338,12 +338,33 @@ struct DownloadStatus: View {
             case .needed:
                 Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
                 Text(L10n.tr("Model not downloaded"))
-                Button(L10n.tr("Download")) { download.start() }.controlSize(.small)
-            default:
-                ProgressView(value: download.fraction)
-                    .progressViewStyle(.circular)
+                Button(L10n.tr("Download Model")) { download.start() }
                     .controlSize(.small)
-                Text(L10n.fmt("Downloading the model · %@", download.progressText))
+                    .disabled(download.isActive)
+            case .downloading:
+                if download.isIndeterminate {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(download.progressText)
+                        .font(.system(size: PerglassesTokens.fontCaption))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                } else {
+                    VStack(alignment: .leading, spacing: PerglassesTokens.onboardingFeatureTextSpacing) {
+                        ProgressView(value: download.fraction)
+                            .controlSize(.small)
+                            .frame(width: PerglassesTokens.onboardingDownloadBarWidth)
+                        Text(download.progressText)
+                            .font(.system(size: PerglassesTokens.fontCaption))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+            case .verifying, .retrying:
+                ProgressView()
+                    .controlSize(.small)
+                Text(download.progressText)
                     .lineLimit(1)
             }
         }

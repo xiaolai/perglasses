@@ -366,7 +366,12 @@ final class SearchModel {
         }
     }
 
-    private func showNotice(_ text: String) {
+    func dismissNotice() {
+        noticeClearTask?.cancel()
+        handoffNotice = nil
+    }
+
+    func showNotice(_ text: String) {
         handoffNotice = text
         noticeClearTask?.cancel()
         noticeClearTask = Task {
@@ -611,6 +616,46 @@ struct SearchWindowView: View {
                     }
                 }
                 statusBar
+            }
+            .overlay(alignment: .bottom) {
+                if let notice = search.handoffNotice {
+                    HStack(spacing: PerglassesTokens.handoffToastSpacing) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text(notice)
+                            .font(.system(size: PerglassesTokens.fontSubhead, weight: .medium))
+                            .lineLimit(1)
+                        Button {
+                            search.dismissNotice()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: PerglassesTokens.fontMicro, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.tr("Dismiss"))
+                    }
+                    .padding(.horizontal, PerglassesTokens.handoffToastPaddingH)
+                    .padding(.vertical, PerglassesTokens.handoffToastPaddingV)
+                    .background(
+                        RoundedRectangle(cornerRadius: PerglassesTokens.handoffToastCornerRadius, style: .continuous)
+                            .fill(.regularMaterial)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: PerglassesTokens.handoffToastCornerRadius, style: .continuous)
+                                    .strokeBorder(
+                                        Color.primary.opacity(PerglassesTokens.handoffToastStrokeOpacity),
+                                        lineWidth: PerglassesTokens.hairlineWidth
+                                    )
+                            )
+                            .shadow(
+                                color: Color.black.opacity(PerglassesTokens.handoffToastShadowOpacity),
+                                radius: PerglassesTokens.handoffToastShadowRadius,
+                                y: PerglassesTokens.handoffToastShadowY
+                            )
+                    )
+                    .padding(.bottom, PerglassesTokens.handoffToastBottomPadding)
+                    .accessibilityElement(children: .combine)
+                }
             }
             .frame(minWidth: PerglassesTokens.windowMinWidth, minHeight: PerglassesTokens.windowMinHeight)
             .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
