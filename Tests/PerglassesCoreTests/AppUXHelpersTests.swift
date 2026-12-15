@@ -46,6 +46,103 @@ struct AppUXHelpersTests {
         #expect(clamped2.minY == visibleFrame.minY)
     }
 
+    // MARK: - Issue #6: Guard Degenerate 1×1 Frame Persistence & Self-Heal on Restore
+
+    @Test("Rejects persisting degenerate 1x1, 0x0, and sub-minimum Settings frames")
+    func rejectsPersistingDegenerateFrames() {
+        let minSize = CGSize(width: 760, height: 580)
+        let visibleFrame = CGRect(x: 0, y: 0, width: 1512, height: 949)
+        let suiteName = "com.perglasses.tests.issue6.reject.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Seed a valid user-positioned frame first.
+        let validFrame = CGRect(x: 200, y: 120, width: 920, height: 680)
+        #expect(WindowFramePlacer.shouldPersistFrame(validFrame, minimumSize: minSize))
+        #expect(WindowFramePlacer.saveFrameIfValid(validFrame, screenFrame: visibleFrame, minimumSize: minSize, defaults: defaults))
+        let savedValid = defaults.string(forKey: WindowFramePlacer.settingsAutosaveDefaultsKey)
+        #expect(savedValid != nil)
+
+        // Degenerate frames (exact v0.5.3/v0.5.4 1x1 regression, 0x0, below minSize, NaN) must be rejected.
+        let degenerateFrames: [CGRect] = [
+            CGRect(x: 755, y: 505, width: 1, height: 1),
+            CGRect(x: 0, y: 0, width: 0, height: 0),
+            CGRect(x: 100, y: 100, width: 759, height: 580),
+            CGRect(x: 100, y: 100, width: 760, height: 579),
+            CGRect(x: CGFloat.nan, y: 100, width: 820, height: 640),
+        ]
+        for bad in degenerateFrames {
+            #expect(!WindowFramePlacer.shouldPersistFrame(bad, minimumSize: minSize))
+            #expect(!WindowFramePlacer.saveFrameIfValid(bad, screenFrame: visibleFrame, minimumSize: minSize, defaults: defaults))
+        }
+
+        // Previously persisted valid frame must remain intact.
+        #expect(defaults.string(forKey: WindowFramePlacer.settingsAutosaveDefaultsKey) == savedValid)
+    }
+
+    @Test("Automatically recovers and heals a pre-existing 1x1 persisted Settings frame on restore")
+    func recoversCorruptedOneByOnePersistedFrame() {
+        let visibleFrame = CGRect(x: 0, y: 0, width: 1512, height: 949)
+        let defaultSize = CGSize(width: 820, height: 640)
+        let minSize = CGSize(width: 760, height: 580)
+        let suiteName = "com.perglasses.tests.issue6.recover.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Exact corrupted UserDefaults value reported in xiaolai/perglasses#6.
+        defaults.set("755 505 1 1 0 0 1512 949 ", forKey: WindowFramePlacer.settingsAutosaveDefaultsKey)
+
+        let parsed = WindowFramePlacer.parseAutosaveFrame(defaults.string(forKey: WindowFramePlacer.settingsAutosaveDefaultsKey))
+        #expect(parsed == CGRect(x: 755, y: 505, width: 1, height: 1))
+
+        let recovered = WindowFramePlacer.loadRestoredOrDefaultFrame(
+            defaults: defaults,
+            defaultSize: defaultSize,
+            minimumSize: minSize,
+            in: visibleFrame
+        )
+        #expect(recovered.didRecover)
+        #expect(recovered.frame.width == defaultSize.width)
+        #expect(recovered.frame.height == defaultSize.height)
+        #expect(recovered.frame.minX == 346) // (1512 - 820) / 2
+        #expect(recovered.frame.minY == 154) // (949 - 640) / 2 = 154.5 -> 154
+
+        // Corrupted defaults entry must now be healed so subsequent opens restore cleanly without recovery.
+        let secondLoad = WindowFramePlacer.loadRestoredOrDefaultFrame(
+            defaults: defaults,
+            defaultSize: defaultSize,
+            minimumSize: minSize,
+            in: visibleFrame
+        )
+        #expect(!secondLoad.didRecover)
+        #expect(secondLoad.frame == recovered.frame)
+    }
+
+    @Test("Preserves valid persisted Settings frames and clamps them inside visible screen bounds")
+    func preservesValidPersistedFrameAndClampsOffScreen() {
+        let visibleFrame = CGRect(x: 0, y: 68, width: 1512, height: 876)
+        let defaultSize = CGSize(width: 820, height: 640)
+        let minSize = CGSize(width: 760, height: 580)
+        let suiteName = "com.perglasses.tests.issue6.valid.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Valid custom-sized frame that drifted partly off the right/bottom edge.
+        defaults.set("900 -40 900 700 0 0 1512 982 ", forKey: WindowFramePlacer.settingsAutosaveDefaultsKey)
+
+        let restored = WindowFramePlacer.loadRestoredOrDefaultFrame(
+            defaults: defaults,
+            defaultSize: defaultSize,
+            minimumSize: minSize,
+            in: visibleFrame
+        )
+        #expect(!restored.didRecover)
+        #expect(restored.frame.width == 900)
+        #expect(restored.frame.height == 700)
+        #expect(restored.frame.minX == 612) // 1512 - 900
+        #expect(restored.frame.minY == 68)
+    }
+
     // MARK: - Issue #4: Gravitas Bundle ID Resolution, Handoff Toast & MCP Installer
 
     @Test("Resolves com.lixiaolai.gravitas.app first and preserves legacy fallbacks")

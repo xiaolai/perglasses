@@ -80,11 +80,22 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         codeSheet.begin(on: window)
     }
 
+    private static let autosaveName = NSWindow.FrameAutosaveName(WindowFramePlacer.settingsAutosaveName)
+    private static let defaultWindowSize = CGSize(
+        width: PerglassesTokens.settingsWindowDefaultWidth,
+        height: PerglassesTokens.settingsWindowDefaultHeight
+    )
+    private static let minWindowSize = CGSize(
+        width: PerglassesTokens.settingsWindowMinWidth,
+        height: PerglassesTokens.settingsWindowMinHeight
+    )
+
     var isVisible: Bool { window?.isVisible == true }
     var liveWindow: NSWindow? { window }
 
     func show(_ tab: SettingsTab = .general) {
         let window = self.window ?? makeWindow()
+        ensureValidFrame(for: window)
         state.tab = tab
         Task { await state.refresh() }
         app.present(window)
@@ -96,42 +107,44 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(rootView: SettingsRootView(state: state).appLayoutDirection())
         hosting.sizingOptions = []
         hosting.view.userInterfaceLayoutDirection = L10n.appKitLayoutDirection
+        hosting.view.frame = NSRect(origin: .zero, size: Self.defaultWindowSize)
+
         let window = NSWindow(
-            contentRect: NSRect(
-                x: 0,
-                y: 0,
-                width: PerglassesTokens.settingsWindowDefaultWidth,
-                height: PerglassesTokens.settingsWindowDefaultHeight
-            ),
+            contentRect: NSRect(origin: .zero, size: Self.defaultWindowSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.contentViewController = hosting
         window.title = L10n.tr("Settings")
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .automatic
-        window.minSize = NSSize(
-            width: PerglassesTokens.settingsWindowMinWidth,
-            height: PerglassesTokens.settingsWindowMinHeight
-        )
+        window.minSize = Self.minWindowSize
         window.isReleasedWhenClosed = false
         window.delegate = self
+        window.contentViewController = hosting
 
-        let autosaveName = NSWindow.FrameAutosaveName("PerglassesSettingsWindow")
-        let visibleFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: PerglassesTokens.fallbackScreenWidth, height: PerglassesTokens.fallbackScreenHeight)
-        let restored = window.setFrameUsingName(autosaveName)
-        if restored {
-            let clamped = WindowFramePlacer.clampedFrame(window.frame, in: visibleFrame)
-            if clamped != window.frame {
-                window.setFrame(clamped, display: false)
+        let visibleFrame = currentVisibleFrame(for: window)
+        let effectiveMin = WindowFramePlacer.effectiveMinimumSize(Self.minWindowSize, in: visibleFrame)
+        let savedFrame = WindowFramePlacer.parseAutosaveFrame(
+            UserDefaults.standard.string(forKey: WindowFramePlacer.settingsAutosaveDefaultsKey)
+        )
+
+        if let savedFrame, WindowFramePlacer.isValidFrame(savedFrame, minimumSize: effectiveMin),
+           window.setFrameUsingName(Self.autosaveName) {
+            let resolved = WindowFramePlacer.restoredOrDefaultFrame(
+                restoredFrame: window.frame,
+                defaultSize: Self.defaultWindowSize,
+                minimumSize: Self.minWindowSize,
+                in: visibleFrame
+            )
+            if resolved.frame != window.frame {
+                window.setFrame(resolved.frame, display: false)
             }
         } else {
-            let centered = WindowFramePlacer.centeredFrame(size: window.frame.size, in: visibleFrame)
+            let centered = WindowFramePlacer.centeredFrame(size: Self.defaultWindowSize, in: visibleFrame)
             window.setFrame(centered, display: false)
         }
-        window.setFrameAutosaveName(autosaveName)
+        persistFrameIfValid(window)
 
         self.window = window
         state.selectTab = { [weak self] tab in
@@ -140,7 +153,55 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         return window
     }
 
+    private func currentVisibleFrame(for window: NSWindow? = nil) -> NSRect {
+        (window?.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(
+                x: 0,
+                y: 0,
+                width: PerglassesTokens.fallbackScreenWidth,
+                height: PerglassesTokens.fallbackScreenHeight
+            )
+    }
+
+    private func ensureValidFrame(for window: NSWindow) {
+        let visibleFrame = currentVisibleFrame(for: window)
+        let resolved = WindowFramePlacer.restoredOrDefaultFrame(
+            restoredFrame: window.frame,
+            defaultSize: Self.defaultWindowSize,
+            minimumSize: Self.minWindowSize,
+            in: visibleFrame
+        )
+        if resolved.frame != window.frame {
+            window.setFrame(resolved.frame, display: false)
+            persistFrameIfValid(window)
+        }
+    }
+
+    private func persistFrameIfValid(_ window: NSWindow) {
+        let visibleFrame = currentVisibleFrame(for: window)
+        let effectiveMin = WindowFramePlacer.effectiveMinimumSize(Self.minWindowSize, in: visibleFrame)
+        guard WindowFramePlacer.shouldPersistFrame(window.frame, minimumSize: effectiveMin) else {
+            return
+        }
+        window.saveFrame(usingName: Self.autosaveName)
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        if let window = notification.object as? NSWindow {
+            persistFrameIfValid(window)
+        }
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        if let window = notification.object as? NSWindow {
+            persistFrameIfValid(window)
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        if let window {
+            persistFrameIfValid(window)
+        }
         state.waitingForSpotlightHandoff = false
         addSheet.end()
         codeSheet.end()

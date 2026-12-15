@@ -1,10 +1,40 @@
 import CoreGraphics
 import Foundation
 
-// MARK: - Issue #3: Settings Window Centering & Clamping
+// MARK: - Issues #3 & #6: Settings Window Centering, Clamping & Safe Frame Persistence
 
-/// Pure geometry helpers for centering and clamping macOS windows inside a display's visible frame.
+/// Pure geometry and persistence helpers for centering, clamping, and safely restoring macOS window frames.
 public enum WindowFramePlacer {
+    /// Canonical AppKit autosave name for the Perglasses Settings window.
+    public static let settingsAutosaveName = "PerglassesSettingsWindow"
+    /// Corresponding `UserDefaults` key written by `NSWindow.saveFrame(usingName:)`.
+    public static var settingsAutosaveDefaultsKey: String { "NSWindow Frame \(settingsAutosaveName)" }
+
+    /// Effective minimum size capped to `visibleFrame.size` so very small displays never force off-screen overflow.
+    public static func effectiveMinimumSize(_ minimumSize: CGSize, in visibleFrame: CGRect) -> CGSize {
+        CGSize(
+            width: min(max(0, minimumSize.width), max(0, visibleFrame.width)),
+            height: min(max(0, minimumSize.height), max(0, visibleFrame.height))
+        )
+    }
+
+    /// Returns `true` iff `frame` has finite coordinates and meets or exceeds `minimumSize`.
+    public static func isValidFrame(_ frame: CGRect, minimumSize: CGSize) -> Bool {
+        guard frame.minX.isFinite, frame.minY.isFinite,
+              frame.width.isFinite, frame.height.isFinite,
+              minimumSize.width.isFinite, minimumSize.height.isFinite,
+              minimumSize.width > 0, minimumSize.height > 0
+        else {
+            return false
+        }
+        return frame.width >= minimumSize.width && frame.height >= minimumSize.height
+    }
+
+    /// Guard for frame persistence: rejects degenerate frames (e.g. `1×1` pre-layout collapse) below `minimumSize`.
+    public static func shouldPersistFrame(_ frame: CGRect, minimumSize: CGSize) -> Bool {
+        isValidFrame(frame, minimumSize: minimumSize)
+    }
+
     /// Centers `size` within `visibleFrame` and clamps both size and origin so no edge clips past `visibleFrame`.
     public static func centeredFrame(size: CGSize, in visibleFrame: CGRect) -> CGRect {
         let clampedWidth = min(max(0, size.width), visibleFrame.width)
@@ -23,8 +53,14 @@ public enum WindowFramePlacer {
 
     /// Clamps a restored or moved `frame` inside `visibleFrame` so no edge is clipped off-screen.
     public static func clampedFrame(_ frame: CGRect, in visibleFrame: CGRect) -> CGRect {
-        let clampedWidth = min(max(0, frame.width), visibleFrame.width)
-        let clampedHeight = min(max(0, frame.height), visibleFrame.height)
+        clampedFrame(frame, minimumSize: .zero, in: visibleFrame)
+    }
+
+    /// Clamps `frame` inside `visibleFrame` while also enforcing `minimumSize` (capped to `visibleFrame.size`).
+    public static func clampedFrame(_ frame: CGRect, minimumSize: CGSize, in visibleFrame: CGRect) -> CGRect {
+        let effectiveMin = effectiveMinimumSize(minimumSize, in: visibleFrame)
+        let clampedWidth = min(max(effectiveMin.width, frame.width), visibleFrame.width)
+        let clampedHeight = min(max(effectiveMin.height, frame.height), visibleFrame.height)
         let clampedX = min(max(frame.minX, visibleFrame.minX), visibleFrame.maxX - clampedWidth)
         let clampedY = min(max(frame.minY, visibleFrame.minY), visibleFrame.maxY - clampedHeight)
         return CGRect(
@@ -33,6 +69,94 @@ public enum WindowFramePlacer {
             width: clampedWidth.rounded(.down),
             height: clampedHeight.rounded(.down)
         )
+    }
+
+    /// Resolves a restored frame against `minimumSize` and `visibleFrame`.
+    /// If `restoredFrame` is `nil` or degenerate (e.g. `1×1` persisted by v0.5.3/v0.5.4), recovers to a centered `defaultSize` frame.
+    public static func restoredOrDefaultFrame(
+        restoredFrame: CGRect?,
+        defaultSize: CGSize,
+        minimumSize: CGSize,
+        in visibleFrame: CGRect
+    ) -> (frame: CGRect, didRecover: Bool) {
+        let effectiveMin = effectiveMinimumSize(minimumSize, in: visibleFrame)
+        if let restoredFrame, isValidFrame(restoredFrame, minimumSize: effectiveMin) {
+            return (clampedFrame(restoredFrame, minimumSize: effectiveMin, in: visibleFrame), false)
+        }
+        return (centeredFrame(size: defaultSize, in: visibleFrame), restoredFrame != nil)
+    }
+
+    /// Parses an AppKit `NSWindow Frame <name>` string (`"x y w h [screenX screenY screenW screenH]"`).
+    public static func parseAutosaveFrame(_ raw: String?) -> CGRect? {
+        guard let raw else { return nil }
+        let parts = raw.split(whereSeparator: \.isWhitespace)
+        guard parts.count >= 4,
+              let x = Double(parts[0]), x.isFinite,
+              let y = Double(parts[1]), y.isFinite,
+              let width = Double(parts[2]), width.isFinite,
+              let height = Double(parts[3]), height.isFinite
+        else {
+            return nil
+        }
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    /// Formats a frame using AppKit's `NSWindow Frame` string layout.
+    public static func formatAutosaveFrame(_ frame: CGRect, screenFrame: CGRect) -> String {
+        let values: [Int] = [
+            Int(frame.minX.rounded(.down)),
+            Int(frame.minY.rounded(.down)),
+            Int(frame.width.rounded(.down)),
+            Int(frame.height.rounded(.down)),
+            Int(screenFrame.minX.rounded(.down)),
+            Int(screenFrame.minY.rounded(.down)),
+            Int(screenFrame.width.rounded(.down)),
+            Int(screenFrame.height.rounded(.down)),
+        ]
+        return values.map(String.init).joined(separator: " ") + " "
+    }
+
+    /// Persists `frame` to `defaults[key]` only when `shouldPersistFrame` passes; returns `true` if saved.
+    @discardableResult
+    public static func saveFrameIfValid(
+        _ frame: CGRect,
+        screenFrame: CGRect,
+        minimumSize: CGSize,
+        forKey key: String = settingsAutosaveDefaultsKey,
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        guard shouldPersistFrame(frame, minimumSize: minimumSize) else {
+            return false
+        }
+        defaults.set(formatAutosaveFrame(frame, screenFrame: screenFrame), forKey: key)
+        return true
+    }
+
+    /// Loads and validates a persisted frame from `defaults[key]`, automatically healing corrupted/degenerate entries.
+    public static func loadRestoredOrDefaultFrame(
+        forKey key: String = settingsAutosaveDefaultsKey,
+        defaults: UserDefaults = .standard,
+        defaultSize: CGSize,
+        minimumSize: CGSize,
+        in visibleFrame: CGRect
+    ) -> (frame: CGRect, didRecover: Bool) {
+        let parsed = parseAutosaveFrame(defaults.string(forKey: key))
+        let resolved = restoredOrDefaultFrame(
+            restoredFrame: parsed,
+            defaultSize: defaultSize,
+            minimumSize: minimumSize,
+            in: visibleFrame
+        )
+        if resolved.didRecover {
+            _ = saveFrameIfValid(
+                resolved.frame,
+                screenFrame: visibleFrame,
+                minimumSize: effectiveMinimumSize(minimumSize, in: visibleFrame),
+                forKey: key,
+                defaults: defaults
+            )
+        }
+        return resolved
     }
 }
 
