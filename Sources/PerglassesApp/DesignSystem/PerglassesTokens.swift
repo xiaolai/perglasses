@@ -717,6 +717,88 @@ nonisolated enum PerglassesTokens {
     static let handoffToastShadowY: CGFloat = 4
     static let handoffToastShadowOpacity: Double = 0.16
     static let handoffToastStrokeOpacity: Double = 0.14
+
+    // MARK: Guided Permissions Onboarding & Floating Drag-Helper (UX-013)
+    static let permissionsSheetWidth: CGFloat = 520
+    static let permissionsSheetMinHeight: CGFloat = 560
+    static let permissionsSheetIdealHeight: CGFloat = 620
+    static let permissionsHeaderIconSize: CGFloat = 56
+    static let permissionsHeaderTopPadding: CGFloat = 24
+    static let permissionsHeaderHorizontalPadding: CGFloat = 24
+    static let permissionsHeaderBottomPadding: CGFloat = 14
+    static let permissionsHeaderSpacing: CGFloat = 8
+    static let permissionsContentInset: CGFloat = 20
+    static let permissionsSectionSpacing: CGFloat = 16
+    static let permissionsCardListSpacing: CGFloat = 8
+    static let permissionsCardCornerRadius: CGFloat = 12
+    static let permissionsCardPaddingH: CGFloat = 14
+    static let permissionsCardPaddingV: CGFloat = 11
+    static let permissionsCardSpacing: CGFloat = 12
+    static let permissionsCardTextSpacing: CGFloat = 2
+    static let permissionsCardMinHeight: CGFloat = 64
+    static let permissionsCardIconWellSize: CGFloat = 34
+    static let permissionsCardIconGlyphSize: CGFloat = 16
+    static let permissionsCardIconCornerRadius: CGFloat = 8
+    static let permissionsCardIconFillOpacity: Double = 0.08
+    static let permissionsCardBorderOpacity: Double = 0.10
+    static let permissionsCardShadowOpacity: Double = 0.05
+    static let permissionsCardShadowRadius: CGFloat = 4
+    static let permissionsCardShadowY: CGFloat = 1
+    static let permissionsDimmedSiblingOpacity: Double = 0.48
+    static let permissionsAwaitingTracking: CGFloat = 1.1
+    static let permissionsAwaitingSpacing: CGFloat = 6
+    static let permissionsAwaitingActionsSpacing: CGFloat = 14
+    static let permissionsAwaitingBorderOpacity: Double = 0.36
+    static let permissionsDashLength: CGFloat = 5
+    static let permissionsDashGap: CGFloat = 4
+    static let permissionsWarningFillOpacity: Double = 0.10
+    static let permissionsWarningBorderOpacity: Double = 0.35
+    static let permissionsGrantedFillOpacity: Double = 0.12
+    static let permissionsBadgePaddingH: CGFloat = 8
+    static let permissionsBadgePaddingV: CGFloat = 4
+    static let permissionsFooterPaddingV: CGFloat = 12
+    static let permissionsFooterSpacing: CGFloat = 10
+    static let permissionsFooterBackButtonSize: CGFloat = 28
+    static let permissionsEmbeddedSpacing: CGFloat = 12
+
+    // Floating Drag-Helper NSPanel & System Settings Window Tracker
+    static let dragHelperMinWidth: CGFloat = 380
+    static let dragHelperMaxWidth: CGFloat = 440
+    static let dragHelperHeight: CGFloat = 104
+    static let dragHelperFallbackInset: CGFloat = 48
+    static let dragHelperSettingsMinWindowWidth: CGFloat = 480
+    static let dragHelperSettingsMinWindowHeight: CGFloat = 360
+    static let dragHelperSettingsSidebarEstimate: CGFloat = 220
+    static let dragHelperHorizontalMargin: CGFloat = 24
+    static let dragHelperBottomInset: CGFloat = 12
+    static let dragHelperBackButtonSize: CGFloat = 26
+    static let dragHelperArrowSize: CGFloat = 15
+    static let dragHelperPaddingH: CGFloat = 14
+    static let dragHelperPaddingV: CGFloat = 12
+    static let dragHelperSpacing: CGFloat = 10
+    static let dragHelperInnerSpacing: CGFloat = 8
+    static let dragHelperHeaderSpacing: CGFloat = 6
+    static let dragHelperCornerRadius: CGFloat = 16
+    static let dragRowHeight: CGFloat = 48
+    static let dragRowIconSize: CGFloat = 28
+    static let dragRowCornerRadius: CGFloat = 10
+    static let dragRowPaddingLeading: CGFloat = 10
+    static let dragRowPaddingTrailing: CGFloat = 12
+    static let dragRowSpacing: CGFloat = 8
+    static let dragRowTextSpacing: CGFloat = 2
+    static let dragRowGripSize: CGFloat = 16
+    static let dragRowBorderOpacity: Double = 0.28
+    static let dragRowThreshold: CGFloat = 4
+    static let dragRowTitleFontSize: CGFloat = 13
+    static let dragRowCaptionFontSize: CGFloat = 11
+
+    // Permission Polling & Motion Timing
+    static let permissionPollIntervalSeconds: Double = 0.5
+    static let permissionBrokerPollStride: Int = 3
+    static let permissionSettingsIdlePollSeconds: Double = 1.5
+    static let permissionRelaunchHintDelaySeconds: Double = 2.0
+    static let permissionSettingsCloseGraceSeconds: Double = 1.5
+    static let permissionCardMorphDuration: Double = 0.18
 }
 
 typealias SearchTokens = PerglassesTokens

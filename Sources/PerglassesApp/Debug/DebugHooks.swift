@@ -857,6 +857,9 @@ enum DebugHooks {
             case "onboarding":
                 app.showOnboarding()
                 let onboarding = app.onboarding!
+                if let demoSlotRaw = defaults.string(forKey: "debugPermissionsDemoSlot") {
+                    onboarding.state.demoPermissionsActiveSlot = PerglassesPermissionID(rawValue: demoSlotRaw)
+                }
                 if parts.count > 1, let step = OnboardingState.Step.allCases.first(where: { "\($0)" == parts[1] }) {
                     onboarding.state.go(to: step)
                 }
@@ -873,6 +876,60 @@ enum DebugHooks {
                 loaded = { onboarding.state.isLoaded }
                 draw = { try onboarding.snapshot(to: $0) }
                 close = { onboarding.close() }
+            case "permissions":
+                let submode = parts.count > 1 ? parts[1] : "guided"
+                if submode == "draghelper" {
+                    let target = PermissionsDragTarget.resolve(
+                        for: .fullDiskAccess,
+                        appBundleURL: Bundle.main.bundleURL
+                    ) ?? PermissionsDragTarget(
+                        fileURL: Bundle.main.bundleURL,
+                        displayName: "Perglasses",
+                        captionPath: nil,
+                        isAppBundle: true
+                    )
+                    let controller = PermissionsDragHelperPanelController()
+                    controller.show(target: target, onDismiss: {})
+                    loaded = { true }
+                    draw = { url in
+                        if let panel = controller.livePanel {
+                            try Snapshot.write(panel, to: url, cornerRadius: PerglassesTokens.dragHelperCornerRadius)
+                        }
+                    }
+                    close = { controller.dismiss() }
+                } else {
+                    let demoSlot = defaults.string(forKey: "debugPermissionsDemoSlot")
+                        .flatMap(PerglassesPermissionID.init(rawValue:))
+                    let view = GuidedPermissionsView(
+                        permissionCenter: app.permissions,
+                        mode: .settingsSheet,
+                        demoActiveSlot: demoSlot
+                    )
+                    let win = NSWindow(
+                        contentRect: NSRect(
+                            x: 0,
+                            y: 0,
+                            width: PerglassesTokens.permissionsSheetWidth,
+                            height: PerglassesTokens.permissionsSheetIdealHeight
+                        ),
+                        styleMask: [.titled, .closable],
+                        backing: .buffered,
+                        defer: false
+                    )
+                    win.title = L10n.tr("Guided Permissions")
+                    win.contentViewController = NSHostingController(rootView: view.appLayoutDirection())
+                    win.center()
+                    app.present(win)
+                    loaded = { true }
+                    draw = { url in
+                        if defaults.bool(forKey: "debugLiveCapture"), !AppController.offscreen {
+                            try captureLive(win, to: url)
+                        } else {
+                            try Snapshot.write(win, to: url)
+                        }
+                    }
+                    close = { win.close() }
+                }
             default:
                 let initialQuery = defaults.string(forKey: "debugQuery") ?? ""
                 let deepMode = defaults.bool(forKey: "debugDeepMode")

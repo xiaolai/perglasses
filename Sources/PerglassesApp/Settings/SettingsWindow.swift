@@ -231,6 +231,7 @@ final class SettingsState {
         contactsAuthStatus = ContactsIndex.authorizationStatus()
         calendarAuthStatus = CalendarRemindersIndex.calendarAuthorizationStatus()
         remindersAuthStatus = CalendarRemindersIndex.remindersAuthorizationStatus()
+        await app.permissions.refresh(includeBroker: true)
         browserBookmarksEnabled = app.model.settings.browserBookmarksEnabled
         browserOpenTabsEnabled = app.model.settings.browserOpenTabsEnabled
         let loadedBrowsers = Set(app.model.settings.enabledBrowsers.compactMap(BrowserKind.init(rawValue:)))
@@ -318,6 +319,12 @@ final class SettingsState {
                 : L10n.tr("⌘Space is now active for Quick Search.")
         }
         handoffStatus = SpotlightHandoff.status(currentHotkey: app.model.hotkey)
+    }
+
+    func refreshPersonalDataAuthStatuses() {
+        contactsAuthStatus = ContactsIndex.authorizationStatus()
+        calendarAuthStatus = CalendarRemindersIndex.calendarAuthorizationStatus()
+        remindersAuthStatus = CalendarRemindersIndex.remindersAuthorizationStatus()
     }
 
     func toggleContactsSearch(_ enabled: Bool) {

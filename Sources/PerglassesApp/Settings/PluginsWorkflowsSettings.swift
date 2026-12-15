@@ -958,9 +958,58 @@ private struct PGFlowReviewImportSheet: View {
 /// Consolidated Permissions & Trust pane: macOS privacy permissions, local workflow trust, and OS control safeguards.
 struct PermissionsTrustSettings: View {
     @Bindable var state: SettingsState
+    @State private var showGuidedSetup = false
+    @State private var isRestartingBroker = false
+
+    private var permissions: PerglassesPermissionCenter {
+        state.app.permissions
+    }
 
     var body: some View {
         Form {
+            Section {
+                ForEach(PerglassesPermissionID.allCases) { permission in
+                    liveSystemPermissionRow(permission)
+                }
+            } header: {
+                HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+                    Text(L10n.tr("System Permissions"))
+                    Spacer(minLength: 0)
+                    Button {
+                        showGuidedSetup = true
+                    } label: {
+                        Label(L10n.tr("Guided Setup…"), systemImage: "wand.and.stars")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(L10n.tr("Open guided macOS permissions setup with automatic drag-and-drop helper"))
+
+                    Button {
+                        Task {
+                            await permissions.refresh(includeBroker: true)
+                            state.refreshPersonalDataAuthStatuses()
+                        }
+                    } label: {
+                        if permissions.isRefreshing {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Label(L10n.tr("Re-check"), systemImage: "arrow.clockwise")
+                                .font(.caption.weight(.medium))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(permissions.isRefreshing)
+                }
+            } footer: {
+                Text(L10n.tr("Statuses update automatically when you return from System Settings. Full Disk Access, Screen Recording, and Input Monitoring require relaunching Perglasses after granting."))
+                    .font(.system(size: PerglassesTokens.fontCaption))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Section {
                 personalDataToggleRow(
                     symbol: "person.crop.circle.fill",
@@ -1092,38 +1141,6 @@ struct PermissionsTrustSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Section(L10n.tr("System Permissions")) {
-                permissionRow(
-                    symbol: "figure.stand",
-                    tint: .blue,
-                    title: L10n.tr("Accessibility"),
-                    subtitle: L10n.tr("Required for auto-pasting snippets and snapping windows."),
-                    statusLabel: state.app.launcher.autoPaste.isAccessibilityTrusted ? L10n.tr("Granted") : L10n.tr("Not Granted"),
-                    granted: state.app.launcher.autoPaste.isAccessibilityTrusted,
-                    settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-                )
-
-                permissionRow(
-                    symbol: "mic.fill",
-                    tint: .orange,
-                    title: L10n.tr("Microphone"),
-                    subtitle: L10n.tr("Used for on-device voice workflow dictation."),
-                    statusLabel: VoiceInputService.microphoneStatusLabel,
-                    granted: VoiceInputService.microphoneGranted,
-                    settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
-                )
-
-                permissionRow(
-                    symbol: "waveform",
-                    tint: .purple,
-                    title: L10n.tr("Speech Recognition"),
-                    subtitle: L10n.tr("Transcribes spoken workflows locally on your Mac."),
-                    statusLabel: VoiceInputService.speechStatusLabel,
-                    granted: VoiceInputService.speechGranted,
-                    settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
-                )
-            }
-
             Section(L10n.tr("Local Trust")) {
                 let trustedCount = state.workflows.filter { state.app.launcher.pluginStore.isTrusted($0) }.count
                 let allTrusted = trustedCount == state.workflows.count
@@ -1181,6 +1198,28 @@ struct PermissionsTrustSettings: View {
             SovereignVisorSections(state: state)
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showGuidedSetup) {
+            GuidedPermissionsView(
+                permissionCenter: permissions,
+                mode: .settingsSheet
+            ) {
+                showGuidedSetup = false
+                Task {
+                    await permissions.refresh(includeBroker: true)
+                    state.refreshPersonalDataAuthStatuses()
+                }
+            }
+        }
+        .task {
+            await permissions.refresh(includeBroker: true)
+            state.refreshPersonalDataAuthStatuses()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(PerglassesTokens.permissionSettingsIdlePollSeconds))
+                guard !Task.isCancelled else { break }
+                await permissions.refresh(includeBroker: false)
+                state.refreshPersonalDataAuthStatuses()
+            }
+        }
     }
 
     @ViewBuilder
@@ -1256,42 +1295,119 @@ struct PermissionsTrustSettings: View {
     }
 
     @ViewBuilder
-    private func permissionRow(
-        symbol: String,
-        tint: Color,
-        title: String,
-        subtitle: String,
-        statusLabel: String,
-        granted: Bool,
-        settingsURL: String
-    ) -> some View {
+    private func liveSystemPermissionRow(_ permission: PerglassesPermissionID) -> some View {
+        let status = permissions.status(for: permission)
         HStack(alignment: .center, spacing: PerglassesTokens.settingsRowSpacing) {
-            SettingsIconBadge(symbol: symbol, tint: tint, style: .row)
+            SettingsIconBadge(
+                symbol: permission.symbolName,
+                tint: tint(for: permission),
+                style: .row
+            )
             VStack(alignment: .leading, spacing: PerglassesTokens.settingsLeadingTextSpacing) {
-                Text(title)
-                    .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
-                Text(subtitle)
+                HStack(spacing: PerglassesTokens.settingsRowTitleSpacing) {
+                    Text(L10n.tr(permission.title))
+                        .font(.system(size: PerglassesTokens.fontBody, weight: .medium))
+                    SettingsStatusIndicator(
+                        label: L10n.tr(status.badgeLabel),
+                        tint: statusTint(for: status)
+                    )
+                }
+                Text(L10n.tr(permission.benefitCopy))
                     .font(.system(size: PerglassesTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
             Spacer(minLength: PerglassesTokens.settingsTrailingSpacerMin)
-            HStack(spacing: PerglassesTokens.previewActionsSpacing) {
-                SettingsStatusIndicator(
-                    label: statusLabel,
-                    tint: granted ? .green : .orange
-                )
-                if !granted {
+            systemPermissionActions(for: permission, status: status)
+        }
+        .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
+    }
+
+    @ViewBuilder
+    private func systemPermissionActions(
+        for permission: PerglassesPermissionID,
+        status: PerglassesPermissionStatus
+    ) -> some View {
+        HStack(spacing: PerglassesTokens.previewActionsSpacing) {
+            switch status {
+            case .granted:
+                EmptyView()
+            case .brokerMismatch:
+                Button {
+                    Task {
+                        isRestartingBroker = true
+                        _ = await permissions.restartControlBroker()
+                        isRestartingBroker = false
+                    }
+                } label: {
+                    if isRestartingBroker {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(L10n.tr("Restart Helper"))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+                .controlSize(.small)
+                .disabled(isRestartingBroker)
+            case .needsRelaunch:
+                Button(L10n.tr("Relaunch App")) {
+                    permissions.relaunchApp()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+                .controlSize(.small)
+            case .notDetermined:
+                if permission.supportsNativePrompt {
+                    Button(L10n.tr("Request")) {
+                        Task { _ = await permissions.requestNativeIfPossible(permission) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                } else {
                     Button(L10n.tr("Open Settings…")) {
-                        if let url = URL(string: settingsURL) {
-                            NSWorkspace.shared.open(url)
+                        Task {
+                            _ = await permissions.requestNativeIfPossible(permission)
+                            permissions.openSystemSettings(for: permission)
                         }
                     }
                     .controlSize(.small)
+                    if permission.requiresAppRelaunch {
+                        Button(L10n.tr("Relaunch")) {
+                            permissions.relaunchApp()
+                        }
+                        .controlSize(.small)
+                        .help(L10n.tr("Relaunch Perglasses after toggling this permission in System Settings"))
+                    }
                 }
+            case .denied, .restricted, .systemManaged:
+                Button(L10n.tr("Open Settings…")) {
+                    permissions.openSystemSettings(for: permission)
+                }
+                .controlSize(.small)
             }
         }
-        .padding(.vertical, PerglassesTokens.settingsRowVerticalPadding)
+    }
+
+    private func tint(for permission: PerglassesPermissionID) -> Color {
+        switch permission {
+        case .accessibility: .blue
+        case .fullDiskAccess: .teal
+        case .microphone: .orange
+        case .speechRecognition: .purple
+        case .screenRecording: .indigo
+        case .automation: .gray
+        case .inputMonitoring: .mint
+        }
+    }
+
+    private func statusTint(for status: PerglassesPermissionStatus) -> Color {
+        switch status {
+        case .granted: .green
+        case .denied, .restricted: .red
+        case .brokerMismatch, .needsRelaunch, .notDetermined: .orange
+        case .systemManaged: .secondary
+        }
     }
 }
 

@@ -62,8 +62,10 @@ final class OnboardingController: NSObject, NSWindowDelegate {
 @Observable
 final class OnboardingState {
     enum Step: Int, CaseIterable {
-        case welcome, folders, code, shortcut, ready
+        case welcome, folders, code, shortcut, permissions, ready
     }
+
+    var demoPermissionsActiveSlot: PerglassesPermissionID?
 
     private(set) var step = Step.welcome
     /// The folders to search, with their estimates and subfolders; applied on Continue.
@@ -153,6 +155,8 @@ final class OnboardingState {
             }
             go(to: .shortcut)
         case .shortcut:
+            go(to: .permissions)
+        case .permissions:
             go(to: .ready)
         case .ready:
             finish()
@@ -229,6 +233,12 @@ struct OnboardingView: View {
                 case .folders: FoldersStep(state: state)
                 case .code: CodeStep(state: state)
                 case .shortcut: ShortcutStep(state: state)
+                case .permissions:
+                    GuidedPermissionsView(
+                        permissionCenter: state.app.permissions,
+                        mode: .embeddedOnboarding,
+                        demoActiveSlot: state.demoPermissionsActiveSlot
+                    )
                 case .ready: ReadyStep(state: state)
                 }
             }
@@ -280,6 +290,7 @@ struct OnboardingView: View {
         case .folders: state.folders.roots.isEmpty ? L10n.tr("Continue") : L10n.tr("Start Indexing")
         case .code: L10n.tr("Continue")
         case .shortcut: L10n.tr("Continue")
+        case .permissions: L10n.tr("Continue")
         case .ready: L10n.tr("Done")
         }
     }

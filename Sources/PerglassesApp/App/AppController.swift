@@ -16,6 +16,7 @@ final class AppController {
     let download: ModelDownload
     let launcher: LauncherServices
     let control = ControlClient()
+    let permissions = PerglassesPermissionCenter()
     let hotkeys = HotkeyCenter()
     let doubleTapMonitor = DoubleCommandTapMonitor()
     let updates: Updates
@@ -124,6 +125,8 @@ final class AppController {
         reloadDynamicHotkeys()
         launcher.start()
         control.start()
+        permissions.attachControlClient(control)
+        Task { await permissions.refresh(includeBroker: true) }
 
         Previews.shared.passage = { [engine] id, code in await engine.text(ofSegment: id, code: code) }
         CodeEditor.current = CodeEditor.chosen(model.settings.codeEditor)

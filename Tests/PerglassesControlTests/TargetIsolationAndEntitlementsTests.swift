@@ -203,9 +203,18 @@ struct TargetIsolationAndEntitlementsTests {
         let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
         let dict = try #require(plist as? [String: Any])
 
-        // Strictly only the single minimal Apple Events entitlement
-        #expect(Set(dict.keys) == ["com.apple.security.automation.apple-events"])
-        #expect(dict["com.apple.security.automation.apple-events"] as? Bool == true)
+        // Strictly only the 4 minimal Hardened Runtime TCC entitlements required by shipped features
+        // (Automation/AppleEvents, Microphone voice dictation, opt-in Contacts, opt-in Calendar/Reminders)
+        let allowedKeys: Set<String> = [
+            "com.apple.security.automation.apple-events",
+            "com.apple.security.device.audio-input",
+            "com.apple.security.personal-information.addressbook",
+            "com.apple.security.personal-information.calendars",
+        ]
+        #expect(Set(dict.keys) == allowedKeys)
+        for key in allowedKeys {
+            #expect(dict[key] as? Bool == true, "Expected \(key) to be true")
+        }
 
         let forbiddenKeys = [
             "com.apple.developer.endpoint-security.client",

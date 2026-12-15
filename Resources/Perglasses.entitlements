@@ -2,8 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Opening a recording at the moment that matched asks QuickTime Player to go there (macOS asks you once). -->
+	<!-- Opening a recording at the moment that matched asks QuickTime Player to go there (macOS asks you once), and opt-in Open Browser Tabs queries running browsers. -->
 	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+	<!-- Hardened Runtime: required for on-device Voice-to-Workflow microphone capture (AVAudioEngine / AVCaptureDevice). -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<!-- Hardened Runtime: required for opt-in Contacts search (CNContactStore). -->
+	<key>com.apple.security.personal-information.addressbook</key>
+	<true/>
+	<!-- Hardened Runtime: required for opt-in Calendar & Reminders search (EKEventStore). -->
+	<key>com.apple.security.personal-information.calendars</key>
 	<true/>
 </dict>
 </plist>

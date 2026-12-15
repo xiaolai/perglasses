@@ -20,6 +20,7 @@ final class ControlClient {
     private(set) var grantLedgerHash: String = ConstitutionEpoch.sha256Hex("")
     private(set) var pendingProposals: [StagedProposal] = []
     private(set) var tccTrusted: Bool = AXIsProcessTrusted()
+    private(set) var brokerTCCTrusted: Bool?
     private(set) var killSwitchRegistered: Bool = false
     private(set) var physicalTakeoverActive: Bool = false
     private(set) var confirmationSheetOpen: Bool = false
@@ -312,10 +313,42 @@ final class ControlClient {
         forwardRevokeToBroker(reason: reason)
     }
 
-    func openAccessibilitySettings() {
+    func openAccessibilitySettings(prompt: Bool = false) {
+        if prompt {
+            let promptKey = "AXTrustedCheckOptionPrompt" as CFString
+            let options = [promptKey: kCFBooleanTrue as Any] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    /// Queries the live `perglasses-control` XPC broker for its independent `AXIsProcessTrusted()` status.
+    /// Returns `nil` if the LaunchAgent broker is not installed or unreachable.
+    @discardableResult
+    func queryBrokerTCCStatus() async -> Bool? {
+        let trusted = await xpcBridge.fetchBrokerTCCTrusted()
+        brokerTCCTrusted = trusted
+        return trusted
+    }
+
+    /// Re-registers the `perglasses-control` LaunchAgent and invalidates the XPC connection so newly granted
+    /// Accessibility TCC entries take effect in the helper process.
+    @discardableResult
+    func restartControlBroker() async -> Bool {
+        xpcBridge.invalidateConnection()
+        if Bundle.main.bundlePath.hasPrefix("/Applications/") {
+            let service = SMAppService.agent(plistName: "com.perglasses.app.control.plist")
+            if service.status == .enabled {
+                try? await service.unregister()
+            }
+            try? service.register()
+        }
+        try? await Task.sleep(for: .milliseconds(350))
+        let refreshed = await queryBrokerTCCStatus()
+        tccTrusted = AXIsProcessTrusted()
+        return refreshed ?? tccTrusted
     }
 
     /// Returns running non-denylisted user applications eligible for a `Safe Control` grant.
@@ -424,6 +457,60 @@ private nonisolated final class ControlXPCBridge: @unchecked Sendable {
                 return
             }
             onToken(token)
+        }
+    }
+
+    func invalidateConnection() {
+        let existing: NSXPCConnection? = lock.withLock {
+            let conn = connection
+            connection = nil
+            return conn
+        }
+        existing?.invalidate()
+    }
+
+    func fetchBrokerTCCTrusted() async -> Bool? {
+        final class OnceContinuationBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<Bool?, Never>?
+            init(_ continuation: CheckedContinuation<Bool?, Never>) {
+                self.continuation = continuation
+            }
+            func resumeOnce(returning value: Bool?) {
+                let cont: CheckedContinuation<Bool?, Never>? = lock.withLock {
+                    let c = continuation
+                    continuation = nil
+                    return c
+                }
+                cont?.resume(returning: value)
+            }
+        }
+
+        return await withCheckedContinuation { continuation in
+            let box = OnceContinuationBox(continuation)
+
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) {
+                box.resumeOnce(returning: nil)
+            }
+
+            let proxy = ensureConnection().remoteObjectProxyWithErrorHandler { _ in
+                box.resumeOnce(returning: nil)
+            } as? PerglassesControlXPCProtocol
+
+            guard let proxy else {
+                box.resumeOnce(returning: nil)
+                return
+            }
+
+            proxy.statusJSON { reply in
+                guard let data = reply.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let trusted = obj["tcc_trusted"] as? Bool else {
+                    box.resumeOnce(returning: nil)
+                    return
+                }
+                box.resumeOnce(returning: trusted)
+            }
         }
     }
 }
