@@ -895,7 +895,7 @@
             { "file": "Sources/PerglassesApp/Search/SearchPanel.swift", "symbol": "override func hitTest" },
             { "file": "Sources/PerglassesLauncher/PanelWindowGeometry.swift", "symbol": "PanelWindowGeometry" },
             { "file": "Sources/PerglassesLauncher/PanelWindowGeometry.swift", "symbol": "placedWindowFrame" },
-            { "file": "Sources/PerglassesLauncher/PanelWindowGeometry.swift", "symbol": "isInteractivePoint" },
+            { "file": "Sources/PerglassesLauncher/PanelWindowGeometry.swift", "symbol": "hitRegion" },
             { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "SearchPanelView" },
             { "file": "Sources/PerglassesApp/Search/FileDragView.swift", "symbol": "struct SearchField" },
             { "file": "Sources/PerglassesApp/Search/SearchPanelView.swift", "symbol": "panelSearchFieldHeight" },

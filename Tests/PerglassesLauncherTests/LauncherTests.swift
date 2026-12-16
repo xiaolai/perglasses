@@ -420,6 +420,28 @@ import PerglassesCore
         #expect(!statusMenuSrc.contains(#"ActionMenuItem("Quit Perglasses", key: "q")"#))
     }
 
+    @Test func panelRejectsEmptyShapesAndClampsCorners() {
+        func hit(_ rect: CGRect, _ radius: CGFloat) -> PanelWindowGeometry.Region {
+            PanelWindowGeometry.region(at: CGPoint(x: 2, y: 2), in: rect, radius: radius,
+                                       horizontalInset: 6, verticalInset: 6)
+        }
+        #expect(hit(.zero, 18) == .outside)
+        #expect(hit(CGRect(x: 20, y: 0, width: -20, height: 30), 0) == .outside)
+        for h in 30...36 {
+            let rect = CGRect(x: 0, y: 0, width: 780, height: h)
+            #expect(hit(rect, 1000) == hit(rect, CGFloat(h) / 2))
+            #expect(hit(rect, -18) == hit(rect, 0))
+        }
+    }
+
+    @Test func panelFirstFrameFitsShortNegativeOriginScreen() {
+        let metrics = PanelWindowMetrics(width: 892, expandedHeight: 592,
+            panelWidth: 780, capsuleHeight: 52, shadowPadding: 56, topScreenFraction: 0.16)
+        let screen = CGRect(x: -1200, y: -900, width: 1100, height: 300)
+        let frame = PanelWindowGeometry.placedWindowFrame(visibleFrame: screen, metrics: metrics)
+        #expect(frame.maxY - metrics.shadowPadding == screen.maxY)
+    }
+
     @Test func quickSearchPanelFirstShowFocusInvariants() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -536,11 +558,143 @@ import PerglassesCore
         #expect(migrated.webSearches[2].isFallback == false)
     }
 
+    @Test func panelVisibleEdgesStayInsideDisplayDuringDrag() {
+        let area = CGRect(x: -1460, y: 62, width: 1400, height: 839)
+        for height: CGFloat in [52, 300, 480] {
+            for x: CGFloat in [-2000, -1200, 100] {
+                for y: CGFloat in [-600, 200, 900] {
+                    let frame = CGRect(x: x, y: y, width: 892, height: 592)
+                    let fit = PanelWindowGeometry.fittingContent(in: frame, visibleFrame: area,
+                        contentHeight: height, shadowPadding: 56)
+                    let painted = CGRect(x: fit.minX + 56, y: fit.maxY - 56 - height,
+                                         width: 780, height: height)
+                    #expect(area.contains(painted))
+                    #expect(fit.minX == min(max(x, -1516), -896))
+                    #expect(fit.maxY == min(max(frame.maxY, area.minY + height + 56), area.maxY + 56))
+                    #expect(PanelWindowGeometry.fittingContent(in: fit, visibleFrame: area,
+                        contentHeight: height, shadowPadding: 56) == fit)
+                }
+            }
+        }
+    }
+
+    @Test func narrowDisplayAllowsPanningBetweenBothEdges() {
+        let area = CGRect(x: 80, y: 0, width: 600, height: 800)
+        func fit(_ x: CGFloat) -> CGFloat {
+            PanelWindowGeometry.fittingContent(in: CGRect(x: x, y: 20, width: 892, height: 592),
+                visibleFrame: area, contentHeight: 480, shadowPadding: 56).minX
+        }
+        #expect(fit(-500) == -156)
+        #expect(fit(100) == 24)
+        #expect(fit(-50) == -50)
+    }
+
+    @Test func panelKeepsVisibleContentAboveDock() {
+        let screen = CGRect(x: -1600, y: -820, width: 1400, height: 760)
+        let frame = CGRect(x: -1200, y: -1050, width: 892, height: 592)
+        func fit(_ height: CGFloat, _ input: CGRect) -> CGRect {
+            PanelWindowGeometry.fittingContent(in: input, visibleFrame: screen,
+                                               contentHeight: height, shadowPadding: 56)
+        }
+        #expect(fit(52, frame) == frame)
+        let moved = fit(480, frame)
+        #expect(moved == frame.offsetBy(dx: 0, dy: 174))
+        #expect(fit(480, moved) == moved)
+        #expect(fit(52, moved) == moved)
+        #expect(fit(350, frame).minY == -1006)
+        #expect(fit(900, frame).maxY == screen.maxY + 56)
+    }
+
+    @Test func panelDragRegionsRespectControlsAndTransparentGaps() {
+        let layout = PanelLayout.self
+        for rtl in [false, true] {
+            func hit(_ x: CGFloat, _ y: CGFloat, scopes: Int = 4, card: CGFloat? = 418,
+                     control: Bool = false) -> PanelWindowGeometry.Region {
+                layout.hitRegion(at: CGPoint(x: rtl ? layout.width - x : x, y: y), rtl: rtl,
+                                 scopeCount: scopes, cardHeight: card, controlHit: control)
+            }
+            #expect(hit(0, 0) == .outside)
+            #expect(hit(-1, 26) == .outside)
+            #expect(hit(30, 26) == .drag) // icon
+            #expect(hit(48, 26) == .drag) // gap
+            #expect(hit(52, 26) == .content)
+            #expect(hit(300, layout.capsuleDragInset - 1) == .drag)
+            #expect(hit(300, layout.capsuleDragInset) == .content)
+            #expect(hit(300, 49) == .drag)
+            #expect(hit(535, 26) == .drag)
+            #expect(hit(535, 26, control: true) == .content)
+            #expect(hit(544, 26) == .outside)
+            #expect(hit(549, 1) == .outside)
+            #expect(hit(574, 26) == .content)
+            #expect(hit(544, 26, scopes: 3) == .content)
+            #expect(hit(200, 57) == .outside)
+            #expect(hit(1, 63) == .outside)
+            #expect(hit(200, 65) == .drag)
+            #expect(hit(200, 477) == .drag)
+            #expect(hit(2, 150) == .drag)
+            #expect(hit(778, 150) == .drag)
+            #expect(hit(778, 150, control: true) == .content)
+            #expect(hit(layout.cardDragInset, 150) == .content)
+            #expect(hit(100, 150, card: nil) == .outside)
+            #expect(hit(100, 150, card: 82) == .outside)
+            #expect(hit(100, 150) == .content)
+        }
+    }
+
+    @Test func searchPanelDragDropsAnchorOnResignAndNeverForwardsUnpairedMouseUp() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let panelSrc = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PerglassesApp/Search/SearchPanel.swift"),
+            encoding: .utf8
+        )
+        func body(_ name: String) throws -> String {
+            let marker = "func \(name)("
+            let start = try #require(panelSrc.range(of: marker))
+            let open = try #require(panelSrc[start.lowerBound...].firstIndex(of: "{"))
+            var depth = 0
+            var index = open
+            while index < panelSrc.endIndex {
+                if panelSrc[index] == "{" { depth += 1 }
+                if panelSrc[index] == "}" {
+                    depth -= 1
+                    if depth == 0 { return String(panelSrc[open...index]) }
+                }
+                index = panelSrc.index(after: index)
+            }
+            Issue.record("Unbalanced braces in \(name)")
+            return ""
+        }
+        let sendEvent = try body("sendEvent")
+        // Only the non-drag path may forward: a drag mouseUp has no paired mouseDown in subviews.
+        #expect(sendEvent.components(separatedBy: "super.sendEvent(event)").count == 2)
+        let resign = try body("windowDidResignKey")
+        #expect(resign.contains("dragAnchor = nil"))
+    }
+
+    @Test func panelResizesForEachPresentation() {
+        let short = CGRect(x: -1200, y: -820, width: 1200, height: 300)
+        let tall = CGRect(x: 0, y: 70, width: 1440, height: 900)
+        let metrics = PanelWindowMetrics(width: 892, expandedHeight: 592, panelWidth: 780,
+                                         capsuleHeight: 52, shadowPadding: 56, topScreenFraction: 0.16)
+        for (screen, expected) in [(short, 238), (tall, 418), (short, 238)] {
+            let height = PanelLayout.resultsHeight(for: screen.height)
+            #expect(height == CGFloat(expected))
+            let frame = PanelWindowGeometry.placedWindowFrame(visibleFrame: screen, metrics: metrics)
+            let content = PanelLayout.capsuleHeight + PanelLayout.resultsGap + height
+            #expect(PanelWindowGeometry.fittingContent(in: frame, visibleFrame: screen,
+                contentHeight: content, shadowPadding: metrics.shadowPadding) == frame)
+        }
+        let minimum = PanelLayout.resultsHeight(for: 96)
+        #expect(minimum >= max(2 * PanelLayout.cornerRadius, PanelLayout.footerHeight + PanelLayout.rowMinHeight))
+    }
+
     @Test func quickAccessPanelWindowTopEdgeAndHeaderStayPinnedAcrossTransitions() {
         let metrics = PanelWindowMetrics(
             width: 892,
             expandedHeight: 592,
-            emptyRegionHeight: 164,
             panelWidth: 780,
             capsuleHeight: 52,
             shadowPadding: 56,
@@ -587,14 +741,6 @@ import PerglassesCore
             #expect(headerEmpty.height == metrics.capsuleHeight)
             #expect(headerEmpty.width == metrics.panelWidth)
         }
-
-        // Transparent click-through below empty header region when collapsed; full-panel hit-testing when expanded
-        #expect(PanelWindowGeometry.isInteractivePoint(distanceFromTop: 0, isExpanded: false, emptyRegionHeight: 164))
-        #expect(PanelWindowGeometry.isInteractivePoint(distanceFromTop: 82, isExpanded: false, emptyRegionHeight: 164))
-        #expect(PanelWindowGeometry.isInteractivePoint(distanceFromTop: 164, isExpanded: false, emptyRegionHeight: 164))
-        #expect(!PanelWindowGeometry.isInteractivePoint(distanceFromTop: 165, isExpanded: false, emptyRegionHeight: 164))
-        #expect(!PanelWindowGeometry.isInteractivePoint(distanceFromTop: 400, isExpanded: false, emptyRegionHeight: 164))
-        #expect(PanelWindowGeometry.isInteractivePoint(distanceFromTop: 400, isExpanded: true, emptyRegionHeight: 164))
     }
 
     @Test func nativeDictionaryZeroPrefixEligibilityParsingAndCaching() async throws {
@@ -717,5 +863,100 @@ import PerglassesCore
         #expect(catalog.match("notes").first?.name == "Notes")
         // Precision guard: "list" still returns zero false-positive System Settings panes
         #expect(catalog.match("list").isEmpty)
+    }
+
+    @Test func panelPlacementStoreRoundTripsAndRejectsMalformedOrigins() throws {
+        let suite = "com.perglasses.tests.panel-placement-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        #expect(PanelPlacementStore.origin(in: defaults) == nil)
+        let origin = CGPoint(x: -128.5, y: 240.25)
+        PanelPlacementStore.save(origin, in: defaults)
+        #expect(PanelPlacementStore.origin(in: defaults) == origin)
+
+        let malformed: [[Any]] = [
+            [1.0], [1.0, 2.0, 3.0], [Double.nan, 2.0], [Double.infinity, 2.0],
+            [true, false], [true, 1.0],
+        ]
+        for values in malformed {
+            defaults.set(values, forKey: PanelPlacementStore.originKey)
+            #expect(PanelPlacementStore.origin(in: defaults) == nil)
+        }
+
+        PanelPlacementStore.save(origin, in: defaults)
+        PanelPlacementStore.clear(in: defaults)
+        #expect(PanelPlacementStore.origin(in: defaults) == nil)
+    }
+
+    @Test func savedPanelOriginRestoresAndStaysFullyVisibleAcrossDisplays() throws {
+        let metrics = PanelWindowMetrics(width: 892, expandedHeight: 592, panelWidth: 780,
+                                         capsuleHeight: 52, shadowPadding: 56, topScreenFraction: 0.16)
+        let primary = (frame: CGRect(x: 0, y: 0, width: 1440, height: 982),
+                       visibleFrame: CGRect(x: 0, y: 70, width: 1440, height: 912))
+        let secondary = (frame: CGRect(x: -1600, y: -180, width: 1600, height: 1000),
+                         visibleFrame: CGRect(x: -1600, y: -180, width: 1600, height: 940))
+        let screens = [primary, secondary]
+
+        // A saved origin on the secondary display reopens there, not on the primary display.
+        let savedOnSecondary = CGPoint(x: -900, y: 120)
+        for contentHeight: CGFloat in [52, 480] {
+            let restored = try #require(PanelWindowGeometry.restoredWindowFrame(
+                savedOrigin: savedOnSecondary, screens: screens, metrics: metrics,
+                contentHeight: contentHeight))
+            #expect(restored.origin == savedOnSecondary)
+            let painted = CGRect(x: restored.minX + 56, y: restored.maxY - 56 - contentHeight,
+                                 width: 780, height: contentHeight)
+            #expect(secondary.visibleFrame.contains(painted))
+        }
+
+        // A different Dock/menu-bar inset clamps the restored position inside the same display.
+        let savedOnPrimary = CGPoint(x: 0, y: 100)
+        let tightened = (frame: primary.frame,
+                         visibleFrame: CGRect(x: 0, y: 170, width: 1440, height: 812))
+        let clamped = try #require(PanelWindowGeometry.restoredWindowFrame(
+            savedOrigin: savedOnPrimary, screens: [tightened], metrics: metrics, contentHeight: 480))
+        let clampedPainted = CGRect(x: clamped.minX + 56, y: clamped.maxY - 56 - 480, width: 780, height: 480)
+        #expect(tightened.visibleFrame.contains(clampedPainted))
+        #expect(clampedPainted.minY == tightened.visibleFrame.minY)
+
+        // If the saved display was disconnected, the panel returns fully visible on the remaining display.
+        let goneDisplayOrigin = CGPoint(x: 1900, y: 150)
+        let fallback = try #require(PanelWindowGeometry.restoredWindowFrame(
+            savedOrigin: goneDisplayOrigin, screens: [primary], metrics: metrics, contentHeight: 480))
+        let fallbackPainted = CGRect(x: fallback.minX + 56, y: fallback.maxY - 56 - 480, width: 780, height: 480)
+        #expect(primary.visibleFrame.contains(fallbackPainted))
+        #expect(fallbackPainted.maxX == primary.visibleFrame.maxX)
+
+        // Without displays there is nothing safe to restore.
+        #expect(PanelWindowGeometry.restoredWindowFrame(savedOrigin: savedOnPrimary, screens: [],
+            metrics: metrics, contentHeight: 480) == nil)
+    }
+
+    @Test func restoredTargetDisplayDrivesResultsHeight() throws {
+        let metrics = PanelWindowMetrics(width: 892, expandedHeight: 592, panelWidth: 780,
+                                         capsuleHeight: 52, shadowPadding: 56, topScreenFraction: 0.16)
+        let tall = (frame: CGRect(x: 0, y: 0, width: 1440, height: 982),
+                    visibleFrame: CGRect(x: 0, y: 70, width: 1440, height: 912))
+        let short = (frame: CGRect(x: -1280, y: -820, width: 1280, height: 300),
+                     visibleFrame: CGRect(x: -1280, y: -820, width: 1280, height: 300))
+        let screens = [tall, short]
+
+        // Saved while positioned on the short display: restoring must size results for that display,
+        // not for the taller screen under the pointer.
+        let savedOnShort = CGPoint(x: -1200, y: -1100)
+        let index = try #require(PanelWindowGeometry.screenIndex(
+            forSavedOrigin: savedOnShort, screens: screens, metrics: metrics))
+        #expect(index == 1)
+        #expect(PanelLayout.resultsHeight(for: screens[index].visibleFrame.height) == 238)
+        #expect(PanelLayout.resultsHeight(for: screens[0].visibleFrame.height) == 418)
+
+        let expandedContent = PanelLayout.capsuleHeight + PanelLayout.resultsGap + 238
+        let restored = try #require(PanelWindowGeometry.restoredWindowFrame(
+            savedOrigin: savedOnShort, screens: screens, metrics: metrics,
+            contentHeight: expandedContent))
+        let painted = CGRect(x: restored.minX + 56, y: restored.maxY - 56 - expandedContent,
+                             width: 780, height: expandedContent)
+        #expect(short.visibleFrame.contains(painted))
     }
 }

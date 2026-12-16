@@ -1,4 +1,5 @@
 import CoreGraphics
+import PerglassesLauncher
 
 /// Centralized layout, spacing, corner radius, typography, opacity, and animation tokens for Perglasses.
 nonisolated enum PerglassesTokens {
@@ -48,7 +49,7 @@ nonisolated enum PerglassesTokens {
     static let panelFadeOutDuration: Double = 0.12
     static let panelTopScreenFraction: CGFloat = 0.16
     static let panelResizeEpsilon: CGFloat = 0.5
-    static let panelWidth: CGFloat = 780
+    static let panelWidth = PanelLayout.width
     static let panelShadowPadding: CGFloat = 56
     static let panelRimOpacityLight: Double = 0.14
     static let panelRimOpacityDark: Double = 0.20
@@ -64,28 +65,27 @@ nonisolated enum PerglassesTokens {
     static let panelAmbientShadowYLight: CGFloat = 12
     static let panelAmbientShadowYDark: CGFloat = 14
     static let panelWindowWidth: CGFloat = panelWidth + panelShadowPadding * 2
-    static let panelCapsuleHeight: CGFloat = 52
-    static let panelOrbGap: CGFloat = 8
-    static let panelResultsGap: CGFloat = 10
+    static let panelCapsuleHeight = PanelLayout.capsuleHeight
+    static let panelOrbGap = PanelLayout.orbGap
+    static let panelResultsGap = PanelLayout.resultsGap
     static let panelGlassSpacing: CGFloat = 0
-    static let panelExpandedHeight: CGFloat = 480
+    static let panelExpandedHeight = PanelLayout.expandedHeight
     static let panelResultsCardHeight: CGFloat = panelExpandedHeight - panelCapsuleHeight - panelResultsGap
-    static let panelEmptyWindowHeight: CGFloat = panelCapsuleHeight + panelShadowPadding * 2
     static let panelExpandedWindowHeight: CGFloat = panelExpandedHeight + panelShadowPadding * 2
     static let panelListWidth: CGFloat = 492
-    static let panelCornerRadius: CGFloat = 18
-    static let panelHeaderHorizontalPadding: CGFloat = 18
-    static let panelHeaderSpacing: CGFloat = 10
+    static let panelCornerRadius = PanelLayout.cornerRadius
+    static let panelHeaderHorizontalPadding = PanelLayout.headerHorizontalPadding
+    static let panelHeaderSpacing = PanelLayout.headerSpacing
     static let panelHeaderIconSize: CGFloat = 19
-    static let panelHeaderIconBoxWidth: CGFloat = 24
+    static let panelHeaderIconBoxWidth = PanelLayout.headerIconBoxWidth
     static let panelOrbIconSize: CGFloat = 18
     static let panelSearchFontSize: CGFloat = 20
     static let panelSearchFieldHeight: CGFloat = 28
     static let panelFooterHorizontalPadding: CGFloat = 16
     static let panelFooterSpacing: CGFloat = 12
-    static let panelFooterHeight: CGFloat = 30
+    static let panelFooterHeight = PanelLayout.footerHeight
     static let panelRowCornerRadius: CGFloat = 12
-    static let panelRowMinHeight: CGFloat = 52
+    static let panelRowMinHeight = PanelLayout.rowMinHeight
     static let panelRowHorizontalPadding: CGFloat = 14
     static let panelRowVerticalPadding: CGFloat = 8
     static let panelRowSpacing: CGFloat = 14
