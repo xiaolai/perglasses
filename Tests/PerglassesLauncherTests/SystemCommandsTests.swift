@@ -320,7 +320,6 @@ struct SystemCommandsTests {
         let metrics = PanelWindowMetrics(
             width: 892,
             expandedHeight: 592,
-            emptyRegionHeight: 164,
             panelWidth: 780,
             capsuleHeight: 52,
             shadowPadding: 56,

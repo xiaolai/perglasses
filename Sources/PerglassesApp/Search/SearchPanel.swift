@@ -101,7 +101,6 @@ enum PanelScope: String, CaseIterable, Identifiable {
 final class SearchPanelController {
     static let width: CGFloat = PerglassesTokens.panelWindowWidth
     static let listWidth: CGFloat = PerglassesTokens.panelListWidth
-    static let fieldHeight: CGFloat = PerglassesTokens.panelEmptyWindowHeight
     static let expandedHeight: CGFloat = PerglassesTokens.panelExpandedWindowHeight
     static let rowsPerGroup = PerglassesTokens.panelRowsPerGroup
     static let typingPause: Duration = .milliseconds(PerglassesTokens.panelTypingPauseMs)
@@ -141,6 +140,8 @@ final class SearchPanelController {
     @ObservationIgnored private let engine: Engine
     @ObservationIgnored private unowned let app: AppController
     @ObservationIgnored private var window: SearchPanelWindow?
+    @ObservationIgnored private var hasSavedPanelPosition = false
+    @ObservationIgnored nonisolated(unsafe) private var terminationObserver: NSObjectProtocol?
     @ObservationIgnored weak var field: NSTextField? {
         didSet {
             guard isVisible, let field, let window, !window.isEditingSearchField(field) else { return }
@@ -192,12 +193,20 @@ final class SearchPanelController {
         launcher.windowSwitcher.onWindowsUpdated = { [weak self] in
             self?.refreshInstantProviders()
         }
+        terminationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.persistPanelPositionIfNeeded() }
+        }
+    }
+
+    deinit {
+        if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
     }
 
     static let windowMetrics = PanelWindowMetrics(
         width: PerglassesTokens.panelWindowWidth,
         expandedHeight: PerglassesTokens.panelExpandedWindowHeight,
-        emptyRegionHeight: PerglassesTokens.panelEmptyWindowHeight,
         panelWidth: PerglassesTokens.panelWidth,
         capsuleHeight: PerglassesTokens.panelCapsuleHeight,
         shadowPadding: PerglassesTokens.panelShadowPadding,
@@ -398,8 +407,7 @@ final class SearchPanelController {
         launcher.refreshLiveProvidersOnPanelOpen()
         capturedContext = ContextPacket.captureLive(provenance: launcher.provenance)
         // Phase 0 invariant: NEVER call engine.prewarm() here — keep hotkey open <15 ms and idle RSS <80 MB!
-        let window = self.window ?? makeWindow()
-        placeWindow(window)
+        let window = placeWindow()
         if AppController.offscreen { return }
         // Non-activating floating panel: floats over the user's active app WITHOUT activating NSApp,
         // so open SearchWindow / SettingsWindow never jump forward behind the quick search bar.
@@ -411,6 +419,7 @@ final class SearchPanelController {
         if !window.isVisible { window.alphaValue = 0 }
         window.orderFrontRegardless()
         window.makeKey()
+        window.resumeFitting()
         let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Self.fadeIn
         if duration == 0 {
             window.alphaValue = 1
@@ -441,6 +450,9 @@ final class SearchPanelController {
     }
 
     func hide() {
+        guard !fading else { return }
+        window?.suspendFitting()
+        persistPanelPositionIfNeeded()
         presentationID &+= 1
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
             QLPreviewPanel.shared().orderOut(nil)
@@ -483,10 +495,11 @@ final class SearchPanelController {
         Thumbnails.shared.clear()
         Previews.shared.clear()
         guard let window, window.isVisible, !fading else { return }
+        let hidingID = presentationID
         fading = true
         window.ignoresMouseEvents = true
         let finishHide: @MainActor () -> Void = { [weak self] in
-            guard let self, self.fading else { return }
+            guard let self, self.fading, self.presentationID == hidingID else { return }
             self.fading = false
             window.orderOut(nil)
             window.canHide = true
@@ -2421,12 +2434,39 @@ final class SearchPanelController {
 
     // MARK: Window
 
+    private(set) var resultsHeight = PerglassesTokens.panelResultsCardHeight
+
+    func contentHeightChanged(_ height: CGFloat) {
+        let before = window?.frame.origin
+        window?.contentHeight = height
+        window?.fitIfNeeded()
+        if window?.frame.origin != before { persistPanelPositionIfNeeded() }
+    }
+
+    private func rememberPanelPosition() {
+        hasSavedPanelPosition = true
+        persistPanelPositionIfNeeded()
+    }
+
+    private func persistPanelPositionIfNeeded() {
+        guard hasSavedPanelPosition, let origin = window?.frame.origin else { return }
+        let defaults = AppSettings.defaults
+        if PanelPlacementStore.origin(in: defaults) == origin { return }
+        PanelPlacementStore.save(origin, in: defaults)
+    }
+
     private func makeWindow() -> SearchPanelWindow {
         let window = SearchPanelWindow()
         let hosting = SearchPanelHostingView(rootView: SearchPanelView(controller: self))
         hosting.sizingOptions = []
         hosting.userInterfaceLayoutDirection = L10n.appKitLayoutDirection
-        hosting.isExpanded = { [weak self] in self?.showsResultsCard ?? false }
+        window.resizeCard = { [weak self, weak window] height in
+            let size = PanelLayout.resultsHeight(for: height)
+            guard let self, size != resultsHeight else { return }
+            resultsHeight = size
+            if showsResultsCard { window?.contentHeight = PanelLayout.capsuleHeight + PanelLayout.resultsGap + size }
+        }
+        window.onDragEnded = { [weak self] in self?.rememberPanelPosition() }
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
         window.layoutIfNeeded()
@@ -2434,13 +2474,33 @@ final class SearchPanelController {
         return window
     }
 
-    private func placeWindow(_ window: NSWindow) {
-        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
-        let area = screen?.visibleFrame ?? NSRect(
+    private func placeWindow() -> SearchPanelWindow {
+        let screens = NSScreen.screens
+        let pointerScreen = screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        let fallbackArea = pointerScreen?.visibleFrame ?? NSRect(
             x: 0, y: 0, width: PerglassesTokens.fallbackScreenWidth, height: PerglassesTokens.fallbackScreenHeight
         )
-        let frame = PanelWindowGeometry.placedWindowFrame(visibleFrame: area, metrics: Self.windowMetrics)
+        window?.suspendFitting()
+        let savedOrigin = PanelPlacementStore.origin(in: AppSettings.defaults)
+        let screenList = screens.map { (frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        let targetArea = savedOrigin
+            .flatMap { PanelWindowGeometry.screenIndex(forSavedOrigin: $0, screens: screenList, metrics: Self.windowMetrics) }
+            .map { screens[$0].visibleFrame } ?? fallbackArea
+        resultsHeight = PanelLayout.resultsHeight(for: targetArea.height)
+        let window = self.window ?? makeWindow()
+        window.contentHeight = PanelLayout.capsuleHeight + (showsResultsCard ? PanelLayout.resultsGap + resultsHeight : 0)
+        let restored = savedOrigin.flatMap { origin in
+            PanelWindowGeometry.restoredWindowFrame(
+                savedOrigin: origin,
+                screens: screenList,
+                metrics: Self.windowMetrics,
+                contentHeight: window.contentHeight
+            )
+        }
+        hasSavedPanelPosition = restored != nil
+        let frame = restored ?? PanelWindowGeometry.placedWindowFrame(visibleFrame: fallbackArea, metrics: Self.windowMetrics)
         window.setFrame(frame, display: true)
+        return window
     }
 
     func snapshot(to url: URL) throws {
@@ -2448,33 +2508,145 @@ final class SearchPanelController {
     }
 }
 
-/// Hosting view for the fixed-height transparent Quick Access panel.
-/// Passes mouse events straight through the transparent region below the top search bar when collapsed.
+/// Respect native controls, including a visible scroller along the card rim.
 final class SearchPanelHostingView: NSHostingView<SearchPanelView> {
-    var isExpanded: () -> Bool = { false }
+    private func region(at local: CGPoint, hit: NSView?) -> PanelWindowGeometry.Region {
+        let padding = PerglassesTokens.panelShadowPadding
+        let p = CGPoint(x: local.x - padding, y: (isFlipped ? local.y : bounds.height - local.y) - padding)
+        let controller = rootView.controller
+        var view = hit
+        while let candidate = view, candidate !== self {
+            if candidate is NSControl || candidate is NSTextView { return .content }
+            view = candidate.superview
+        }
+        let scroll = (hit as? NSScrollView) ?? hit?.enclosingScrollView
+        let onScroller = [scroll?.horizontalScroller, scroll?.verticalScroller].compactMap { $0 }.contains {
+            !$0.isHiddenOrHasHiddenAncestor && $0.alphaValue > 0 && $0.bounds.contains($0.convert(local, from: self))
+        }
+        return PanelLayout.hitRegion(at: p, rtl: userInterfaceLayoutDirection == .rightToLeft,
+            scopeCount: controller.visibleScopes.count, cardHeight: controller.showsResultsCard ? controller.resultsHeight : nil,
+            controlHit: onScroller)
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        let local = convert(point, from: superview)
-        let distanceFromTop = isFlipped ? local.y : (bounds.height - local.y)
-        guard PanelWindowGeometry.isInteractivePoint(
-            distanceFromTop: distanceFromTop,
-            isExpanded: isExpanded(),
-            emptyRegionHeight: SearchPanelController.fieldHeight
-        ) else {
-            return nil
+        let hit = super.hitTest(point)
+        switch region(at: convert(point, from: superview), hit: hit) {
+        case .outside: return nil
+        case .drag: return self
+        case .content: return hit
         }
-        return super.hitTest(point)
+    }
+
+    private func startsDrag(_ event: NSEvent) -> Bool {
+        let local = convert(event.locationInWindow, from: nil)
+        return region(at: local, hit: super.hitTest(convert(local, to: superview))) == .drag
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        event.map(startsDrag) == true || super.acceptsFirstMouse(for: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if startsDrag(event) {
+            (window as? SearchPanelWindow)?.beginDrag(with: event)
+        } else {
+            super.mouseDown(with: event)
+        }
     }
 }
 
 /// The floating panel. Unlike most floating panels it becomes key, because you type into it.
-final class SearchPanelWindow: NSPanel, QLPreviewPanelDataSource {
+final class SearchPanelWindow: NSPanel, NSWindowDelegate, QLPreviewPanelDataSource {
+    private enum Phase { case hidden, ready, fitting }
+    private var phase = Phase.hidden
+    private var dragAnchor: NSPoint?
+    private var didMoveDuringDrag = false
+    var contentHeight = PerglassesTokens.panelCapsuleHeight
+    var resizeCard: ((CGFloat) -> Void)?
+    var onDragEnded: (() -> Void)?
+
+    func suspendFitting() {
+        let interrupted = dragAnchor != nil && didMoveDuringDrag
+        dragAnchor = nil
+        didMoveDuringDrag = false
+        phase = .hidden
+        if interrupted { onDragEnded?() }
+    }
+
+    func resumeFitting() {
+        phase = .ready
+        fitIfNeeded()
+    }
+
+    // AppKit would otherwise stop the transparent top padding at the menu bar.
+    // Placement and dragging constrain the visible content instead.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
+    func beginDrag(with event: NSEvent) {
+        guard phase == .ready else { return }
+        dragAnchor = event.locationInWindow
+        didMoveDuringDrag = false
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown {
+            dragAnchor = nil
+            didMoveDuringDrag = false
+        }
+        if let anchor = dragAnchor, event.type == .leftMouseDragged || event.type == .leftMouseUp {
+            // Keep the original grab point even when pinned against an edge. Native
+            // performDrag moves the transparent backing offscreen before we can fit it.
+            let pointer = convertPoint(toScreen: event.locationInWindow)
+            var proposed = frame
+            proposed.origin = NSPoint(x: pointer.x - anchor.x, y: pointer.y - anchor.y)
+            let before = frame.origin
+            if event.type == .leftMouseUp { dragAnchor = nil }
+            // The drag mouseDown was consumed, so never forward its unpaired mouseUp.
+            fitIfNeeded(proposed, pointer: pointer)
+            if frame.origin != before { didMoveDuringDrag = true }
+            if event.type == .leftMouseUp {
+                let moved = didMoveDuringDrag
+                didMoveDuringDrag = false
+                // A plain click on a drag surface must not pin an untouched panel to this screen.
+                if moved { onDragEnded?() }
+            }
+            return
+        }
+        super.sendEvent(event)
+    }
+
+    func windowDidMove(_ notification: Notification) { fitIfNeeded() }
+    func windowDidResignKey(_ notification: Notification) {
+        guard dragAnchor != nil else { return }
+        let moved = didMoveDuringDrag
+        dragAnchor = nil
+        didMoveDuringDrag = false
+        if moved { onDragEnded?() }
+    }
+    func windowDidChangeScreen(_ notification: Notification) { fitIfNeeded() }
+
+    func fitIfNeeded(_ proposed: NSRect? = nil, pointer: NSPoint? = nil) {
+        guard phase == .ready, isVisible else { return }
+        let cursor = pointer ?? (dragAnchor == nil ? nil : NSEvent.mouseLocation)
+        let destination = cursor.flatMap { point in NSScreen.screens.first { $0.frame.contains(point) } }
+        guard let area = (destination ?? screen)?.visibleFrame else { return }
+        phase = .fitting
+        defer { if phase == .fitting { phase = .ready } }
+        resizeCard?(area.height)
+        let fitted = PanelWindowGeometry.fittingContent(in: proposed ?? frame, visibleFrame: area,
+            contentHeight: contentHeight, shadowPadding: PerglassesTokens.panelShadowPadding)
+        if fitted != frame { setFrameOrigin(fitted.origin) }
+    }
+
     var previewURL: URL?
 
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: SearchPanelController.width,
                                        height: SearchPanelController.expandedHeight),
                    styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
+        delegate = self
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = false
         level = .floating

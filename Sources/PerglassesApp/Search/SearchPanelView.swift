@@ -3,6 +3,20 @@ import PerglassesCore
 import PerglassesLauncher
 import SwiftUI
 
+/// Empty footer space can move the panel without intercepting its buttons.
+private struct PanelDragHandle: NSViewRepresentable {
+    final class Handle: NSView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            (window as? SearchPanelWindow)?.beginDrag(with: event)
+        }
+    }
+
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) {}
+}
+
 struct SearchPanelView: View {
     @Bindable var controller: SearchPanelController
 
@@ -17,6 +31,7 @@ struct SearchPanelView: View {
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controller.contentHeightChanged($0) }
         .frame(width: PerglassesTokens.panelWidth, height: PerglassesTokens.panelExpandedHeight, alignment: .top)
         .padding(PerglassesTokens.panelShadowPadding)
         .frame(width: SearchPanelController.width, height: SearchPanelController.expandedHeight, alignment: .top)
@@ -185,7 +200,7 @@ struct SearchPanelView: View {
                 .frame(maxHeight: .infinity)
             footer
         }
-        .frame(width: PerglassesTokens.panelWidth, height: PerglassesTokens.panelResultsCardHeight)
+        .frame(width: PerglassesTokens.panelWidth, height: controller.resultsHeight)
         .contentShape(RoundedRectangle(cornerRadius: PerglassesTokens.panelCornerRadius, style: .continuous))
         .modifier(AdaptiveGlassModifier(
             shape: RoundedRectangle(cornerRadius: PerglassesTokens.panelCornerRadius, style: .continuous)
@@ -284,6 +299,8 @@ struct SearchPanelView: View {
                         .ltrPinned()
                 }
                 Spacer(minLength: 0)
+                    .frame(height: PerglassesTokens.panelFooterHeight)
+                    .overlay(PanelDragHandle())
             } else {
                 HStack(spacing: PerglassesTokens.launcherStatusPillSpacing) {
                     Text(statusText)
@@ -304,6 +321,8 @@ struct SearchPanelView: View {
                     }
                 }
                 Spacer(minLength: PerglassesTokens.panelEmptySpacing)
+                    .frame(height: PerglassesTokens.panelFooterHeight)
+                    .overlay(PanelDragHandle())
                 if controller.shouldSuggestDeepSearch {
                     Button {
                         controller.promoteToDeepSearch()
