@@ -19,3 +19,4 @@ __pycache__/
 tools/evals/*.local.json
 
 .DS_Store
+.legion/
