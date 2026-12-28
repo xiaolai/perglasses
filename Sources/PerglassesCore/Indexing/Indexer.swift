@@ -178,10 +178,11 @@ public final class Indexer {
         func matchingRoot(for path: String) -> (path: String, real: String)? {
             let parent = (path as NSString).deletingLastPathComponent
             let realParent = FolderSelection.realPath(parent)
-            return rootInfo.first {
+            // Longest matching root wins (matches `Engine.codeChanged` and `FolderSelection` nested re-inclusions).
+            return rootInfo.filter {
                 path == $0.path || path.hasPrefix($0.path + "/")
                     || parent == $0.real || realParent == $0.real || realParent.hasPrefix($0.real + "/")
-            }
+            }.max(by: { $0.real.count < $1.real.count })
         }
 
         func canonicalizeDeleted(_ path: String, root: (path: String, real: String)) -> String {
@@ -238,12 +239,19 @@ public final class Indexer {
                     continue
                 }
                 if isDir.boolValue {
-                    let codeDisallowed = options.code && (
+                    // An explicitly chosen root (including a linked worktree root) is walked whole; only descendants
+                    // beneath `root.real` are checked against `codeSkipReason`, `isWalked` (cache-tag / .noindex
+                    // ancestors), and submodule/worktree ancestry.
+                    let isSelectedRoot = path == root.path || path == root.real
+                    let ancestorWalked = isSelectedRoot
+                        || Rules.isWalked(path, root: root.path, home: home, excluded: skips)
+                        || Rules.isWalked(path, root: root.real, home: home, excluded: skips)
+                    let codeDisallowed = options.code && !isSelectedRoot && (
                         Rules.codeSkipReason(forFolder: url) != nil
                         || hasCodeSkippedAncestor(path, includeSelf: true, under: root.real)
                         || GitFiles.enclosingRepo(of: path, root: root.real, isDirectory: true).inSubmoduleOrWorktree
                     )
-                    if Rules.skipReason(forFolder: url, home: home, excluded: skips) != nil || codeDisallowed {
+                    if !ancestorWalked || (!isSelectedRoot && Rules.skipReason(forFolder: url, home: home, excluded: skips) != nil) || codeDisallowed {
                         for row in try store.files(under: [path]) { scopedExistingByID[row.id] = row }
                         continue
                     }
@@ -324,13 +332,15 @@ public final class Indexer {
         }
 
         // Targeted `git check-ignore --stdin -z` check for incremental code files.
-        // Fail closed on real git repos (when `.git/objects` exists): skip inserting or deleting unknown-eligibility files.
+        // Fail closed on real git repos (`.git/objects` directory or linked-worktree `.git` file):
+        // skip inserting or deleting unknown-eligibility files on timeout or error.
         for (repo, repoPaths) in pendingCodeByRepo {
             if let ignored = GitFiles.ignoredPaths(repoPaths, repo: repo) {
                 for ignoredPath in ignored {
                     liveByPath.removeValue(forKey: ignoredPath)
                 }
-            } else if FileSystem.entryKind(of: repo + "/.git/objects") == .directory {
+            } else if FileSystem.entryKind(of: repo + "/.git/objects") == .directory
+                || FileSystem.entryKind(of: repo + "/.git") == .file {
                 let unknownSet = Set(repoPaths)
                 for unknownPath in repoPaths {
                     liveByPath.removeValue(forKey: unknownPath)

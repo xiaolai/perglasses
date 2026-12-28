@@ -56,6 +56,7 @@ import Testing
         #expect(Rules.codeChangeMayMatter("/Users/me/repo/README.md", isFolder: false))
         #expect(Rules.codeChangeMayMatter("/Users/me/repo/Makefile", isFolder: false))
         #expect(Rules.codeChangeMayMatter("/Users/me/repo/Dockerfile.dev", isFolder: false))
+        #expect(Rules.codeChangeMayMatter("/Users/me/repo/CACHEDIR.TAG", isFolder: false))
         #expect(Rules.codeChangeMayMatter("/Users/me/repo/src", isFolder: true))
         // Explicitly chosen code roots nested beneath a skipped ancestor (e.g. `generated/app`) stay active.
         #expect(Rules.codeChangeMayMatter("/Users/me/generated/app/Sources/Main.swift", isFolder: false,

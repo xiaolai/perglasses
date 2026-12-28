@@ -94,6 +94,7 @@ public enum Rules {
         }
         if isFolder { return true }
         let name = (path as NSString).lastPathComponent
+        if name == "CACHEDIR.TAG" { return true }
         let ext = (name as NSString).pathExtension.lowercased()
         if excludedExtensions.contains(ext) || isSecret(name) { return false }
         let lower = name.lowercased()

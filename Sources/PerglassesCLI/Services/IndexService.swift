@@ -149,16 +149,28 @@ final class IndexService: @unchecked Sendable {
                     sync(code, into: &newCode)
                 }
             }
-            // When launched with both initial syncs deferred and a targeted code-path batch arrives, run it before
-            // the `modelReady()` early-exit check so callers without a model still receive the incremental sync event.
+            // When launched with initial sync deferred (or before model download completes), honor any queued
+            // code sync request or targeted code-path batch before the `modelReady()` early-exit check.
             if let code, !lock.withLock({ syncRequested || !pendingSyncPaths.isEmpty }) {
-                let codeEarlyBatch: [String] = lock.withLock {
-                    guard !pendingCodeSyncPaths.isEmpty, !codeSyncRequested else { return [] }
-                    let batch = pendingCodeSyncPaths
-                    pendingCodeSyncPaths.removeAll()
-                    return batch
+                let (earlyCodeFull, earlyInvalidate, codeEarlyBatch): (Bool, Bool, [String]) = lock.withLock {
+                    if codeSyncRequested {
+                        codeSyncRequested = false
+                        let inv = codeInvalidateCache
+                        codeInvalidateCache = false
+                        pendingCodeSyncPaths.removeAll()
+                        return (true, inv, [])
+                    }
+                    if !pendingCodeSyncPaths.isEmpty {
+                        let batch = pendingCodeSyncPaths
+                        pendingCodeSyncPaths.removeAll()
+                        return (false, false, batch)
+                    }
+                    return (false, false, [])
                 }
-                if !codeEarlyBatch.isEmpty {
+                if earlyCodeFull {
+                    if earlyInvalidate { code.indexer.gitCache.invalidateAll() }
+                    sync(code, into: &newCode)
+                } else if !codeEarlyBatch.isEmpty {
                     syncPaths(code, paths: codeEarlyBatch, into: &newCode)
                 }
             }

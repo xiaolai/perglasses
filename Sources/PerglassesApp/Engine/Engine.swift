@@ -331,7 +331,7 @@ nonisolated final class Engine: @unchecked Sendable {
         }
         indexQueue.async { [self] in
             requestSync()
-            if hasCode { send("sync code") }
+            if hasCode { send("sync code full") }
         }
     }
 
@@ -494,6 +494,14 @@ nonisolated final class Engine: @unchecked Sendable {
                     relevant.append(foundRepo)
                 } else {
                     mustFullScan = true
+                }
+                continue
+            }
+            // Adding or removing `CACHEDIR.TAG` excludes or re-admits the entire subtree: reconcile its folder.
+            if !change.isFolder, (path as NSString).lastPathComponent == "CACHEDIR.TAG" {
+                let parent = (path as NSString).deletingLastPathComponent
+                if Rules.codeChangeMayMatter(parent, isFolder: true, root: matchedRoot, excludedExtensions: types) {
+                    relevant.append(parent)
                 }
                 continue
             }

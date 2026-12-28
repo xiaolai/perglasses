@@ -333,6 +333,44 @@ import Testing
         let bundleSummary = try indexer.syncPaths([bundleFile.path, hubRoot.appendingPathComponent("Demo.app").path], roots: [hubRoot])
         #expect(bundleSummary.added == 0)
         #expect(try store.files(under: [hubRoot.appendingPathComponent("Demo.app").path]).isEmpty)
+
+        // Explicitly selected worktree root survives directory syncPaths (e.g. triggered by editing `.gitignore`).
+        let selectedWT = folder.appendingPathComponent("selected-wt")
+        try write("selected-wt/.git", "gitdir: ../main/.git/worktrees/selected-wt\n")
+        let wtKeep = try write("selected-wt/Sources/Keep.swift", "struct Keep {}\n")
+        _ = try indexer.sync([selectedWT])
+        #expect(try store.file(at: wtKeep.path) != nil)
+        let wtDirSync = try indexer.syncPaths([selectedWT.path], roots: [selectedWT])
+        #expect(wtDirSync.removed == 0)
+        #expect(try store.file(at: wtKeep.path) != nil)
+
+        // Longest matching root wins for nested re-inclusions inside an excluded folder.
+        let outerRoot = folder.appendingPathComponent("outer")
+        let excludedMid = outerRoot.appendingPathComponent("Media")
+        let innerRoot = excludedMid.appendingPathComponent("Courses")
+        let courseFile = try write("outer/Media/Courses/lesson.py", "print(1)\n")
+        var nestedOptions = codeOptions
+        nestedOptions.excludedFolders = [excludedMid.path]
+        let nestedIndexer = try Indexer(store: store, options: nestedOptions, makeEmbedder: { FakeEmbedder() })
+        _ = try nestedIndexer.sync([outerRoot, innerRoot])
+        #expect(try store.file(at: courseFile.path) != nil)
+        try "print(2)\n".write(to: courseFile, atomically: false, encoding: .utf8)
+        let nestedUpdate = try nestedIndexer.syncPaths([courseFile.path], roots: [outerRoot, innerRoot])
+        #expect(nestedUpdate.removed == 0)
+        #expect(nestedUpdate.changed == 1)
+        #expect(try store.file(at: courseFile.path) != nil)
+
+        // Directory event beneath a valid CACHEDIR.TAG or `.noindex` ancestor is skipped.
+        let tagDir = folder.appendingPathComponent("tag-root")
+        try write("tag-root/cache/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55\n")
+        let nestedCached = try write("tag-root/cache/nested/note.md", "cached")
+        let noindexNested = try write("tag-root/tmp.noindex/nested/note.md", "noindex")
+        let ancSummary = try indexer.syncPaths(
+            [nestedCached.deletingLastPathComponent().path, noindexNested.deletingLastPathComponent().path],
+            roots: [tagDir]
+        )
+        #expect(ancSummary.added == 0)
+        #expect(try store.files(under: [tagDir.path]).isEmpty)
     }
 
     @Test(.enabled(if: FileSystem.git != nil)) func gitFilesCacheReusesAndInvalidates() throws {
