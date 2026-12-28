@@ -78,9 +78,18 @@ public enum Rules {
     public static let allCodeSkippedFolderNames: Set<String> = skippedFolderNames.union(codeSkippedFolderNames)
 
     /// Fast, zero-I/O check for whether a code-root FSEvent path can affect the code index.
-    public static func codeChangeMayMatter(_ path: String, isFolder: Bool,
+    /// When `root` is provided, only path segments strictly inside `root` are checked against skipped folder names
+    /// so explicitly chosen roots under a skipped ancestor (e.g. `generated/app`) keep receiving updates.
+    public static func codeChangeMayMatter(_ path: String, isFolder: Bool, root: String? = nil,
                                            excludedExtensions: Set<String> = []) -> Bool {
-        for part in path.split(separator: "/") {
+        let checked: Substring
+        if let root {
+            let prefix = root.hasSuffix("/") ? root : root + "/"
+            checked = path.hasPrefix(prefix) ? path.dropFirst(prefix.count) : Substring("")
+        } else {
+            checked = path[...]
+        }
+        for part in checked.split(separator: "/") {
             if part.hasPrefix(".") || allCodeSkippedFolderNames.contains(String(part)) { return false }
         }
         if isFolder { return true }

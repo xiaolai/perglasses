@@ -7,6 +7,7 @@ import Foundation
 nonisolated final class FolderWatcher: @unchecked Sendable {
     private var stream: FSEventStreamRef?
     private let handler: @Sendable ([Change]) -> Void
+    private let allowDotNames: Set<String>
 
     /// A path that changed, whether it's a folder, and whether FSEvents requires a full subtree/root scan.
     struct Change: Sendable {
@@ -16,7 +17,9 @@ nonisolated final class FolderWatcher: @unchecked Sendable {
     }
 
     init?(paths: [String], latency: TimeInterval, queue: DispatchQueue,
+          allowDotNames: Set<String> = [],
           handler: @escaping @Sendable ([Change]) -> Void) {
+        self.allowDotNames = allowDotNames
         self.handler = handler
         guard !paths.isEmpty else { return nil }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
@@ -45,7 +48,11 @@ nonisolated final class FolderWatcher: @unchecked Sendable {
 
     fileprivate func received(_ changes: [Change]) {
         let relevant = changes.filter { change in
-            change.mustScanSubDirs || !change.path.split(separator: "/").contains { $0.hasPrefix(".") }
+            if change.mustScanSubDirs { return true }
+            let parts = change.path.split(separator: "/")
+            return !parts.enumerated().contains { idx, part in
+                part.hasPrefix(".") && !(idx == parts.count - 1 && allowDotNames.contains(String(part)))
+            }
         }
         if !relevant.isEmpty { handler(relevant) }
     }

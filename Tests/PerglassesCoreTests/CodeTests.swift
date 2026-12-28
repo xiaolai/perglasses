@@ -306,6 +306,33 @@ import Testing
         let symDelete = try indexer.syncPaths([symRoot.appendingPathComponent("src/added.ts").path], roots: [symRoot])
         #expect(symDelete.removed == 1)
         #expect(try store.file(at: added.path) == nil)
+
+        // Replacing an indexed file with a symlink pointing outside the root removes the stale row.
+        let outside = try write("outside-target.ts", "export const out = 99;\n")
+        let victim = try write("repo/src/victim.ts", "export const v = 1;\n")
+        _ = try indexer.syncPaths([victim.path], roots: [repoRoot])
+        #expect(try store.file(at: victim.path) != nil)
+        try FileManager.default.removeItem(at: victim)
+        try FileManager.default.createSymbolicLink(at: victim, withDestinationURL: outside)
+        let symVictim = try indexer.syncPaths([victim.path], roots: [repoRoot])
+        #expect(symVictim.removed == 1)
+        #expect(try store.file(at: victim.path) == nil)
+
+        // Directory event strictly inside a worktree/submodule (no `.git` file on the leaf dir itself) is skipped.
+        let wtDir = folder.appendingPathComponent("hub/worktrees/task-1/Sources")
+        try FileManager.default.createDirectory(at: wtDir, withIntermediateDirectories: true)
+        try write("hub/worktrees/task-1/.git", "gitdir: ../../main/.git/worktrees/task-1\n")
+        try write("hub/worktrees/task-1/Sources/Feature.swift", "struct Feature {}\n")
+        let hubRoot = folder.appendingPathComponent("hub")
+        let wtSummary = try indexer.syncPaths([wtDir.path], roots: [hubRoot])
+        #expect(wtSummary.added == 0)
+        #expect(try store.files(under: [wtDir.path]).isEmpty)
+
+        // Bundle contents (.app) are skipped on incremental code events.
+        let bundleFile = try write("hub/Demo.app/Contents/Resources/app.js", "console.log(1);\n")
+        let bundleSummary = try indexer.syncPaths([bundleFile.path, hubRoot.appendingPathComponent("Demo.app").path], roots: [hubRoot])
+        #expect(bundleSummary.added == 0)
+        #expect(try store.files(under: [hubRoot.appendingPathComponent("Demo.app").path]).isEmpty)
     }
 
     @Test(.enabled(if: FileSystem.git != nil)) func gitFilesCacheReusesAndInvalidates() throws {
@@ -315,9 +342,12 @@ import Testing
         let firstCrawl = Crawler.crawl([folder.appendingPathComponent("cachedrepo")], options: codeOptions, gitCache: cache)
         #expect(firstCrawl.candidates.map(\.path) == [first.path])
 
-        // Adding a second untracked file without invalidation hits the cache (same stamp);
-        // invalidating that path refreshes the listing immediately.
+        // Adding a second untracked file without invalidation hits the cached listing (same stamp),
+        // proving cache reuse; invalidating that path refreshes the listing immediately.
         let second = try write("cachedrepo/two.ts", "export const two = 2;\n")
+        let reused = Crawler.crawl([folder.appendingPathComponent("cachedrepo")], options: codeOptions, gitCache: cache)
+        #expect(reused.candidates.map(\.path) == [first.path])
+
         cache.invalidate(paths: [second.path])
         let refreshed = Crawler.crawl([folder.appendingPathComponent("cachedrepo")], options: codeOptions, gitCache: cache)
         #expect(Set(refreshed.candidates.map(\.path)) == Set([first.path, second.path]))

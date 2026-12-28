@@ -149,7 +149,7 @@ public final class Indexer {
         let stdRoots = roots.map { $0.standardizedFileURL }
         let rootInfo: [(path: String, real: String)] = stdRoots.map { ($0.path, FolderSelection.realPath($0.path)) }
         let excluded = options.excludedFolders.map { (path: $0, real: FolderSelection.realPath($0)) }
-        let crawlKeySet = Set(options.code ? FileSystem.codeCrawlKeys : FileSystem.crawlKeys)
+        let crawlKeySet = Set(options.code ? [.isDirectoryKey, .isPackageKey] : FileSystem.crawlKeys)
 
         var liveByPath: [String: Candidate] = [:]
         var pendingCodeByRepo: [String: [String]] = [:]
@@ -159,18 +159,28 @@ public final class Indexer {
         var seenInput = Set<String>()
         for raw in paths {
             let std = URL(fileURLWithPath: raw).standardizedFileURL.path
-            // Resolve symlinked path spellings (`/tmp` -> `/private/tmp`, `/var` -> `/private/var`) so
-            // incremental `syncPaths` matches the real paths recorded by `Crawler.crawl`.
-            let canonical = FolderSelection.realPath(std)
+            // Canonicalize parent directory only (`/tmp` -> `/private/tmp`, symlinked roots) without following
+            // a leaf file symlink so replacing an indexed file with an outside symlink still removes the stale row.
+            let ns = std as NSString
+            let parent = ns.deletingLastPathComponent
+            let name = ns.lastPathComponent
+            let canonicalParent = FolderSelection.realPath(parent)
+            let canonical: String
+            if name.isEmpty || name == "/" {
+                canonical = canonicalParent
+            } else {
+                canonical = canonicalParent == "/" ? "/\(name)" : "\(canonicalParent)/\(name)"
+            }
             if seenInput.insert(canonical).inserted { uniquePaths.append(canonical) }
         }
         if options.code { gitCache.invalidate(paths: uniquePaths) }
 
         func matchingRoot(for path: String) -> (path: String, real: String)? {
-            let real = FolderSelection.realPath(path)
+            let parent = (path as NSString).deletingLastPathComponent
+            let realParent = FolderSelection.realPath(parent)
             return rootInfo.first {
                 path == $0.path || path.hasPrefix($0.path + "/")
-                    || real == $0.real || real.hasPrefix($0.real + "/")
+                    || parent == $0.real || realParent == $0.real || realParent.hasPrefix($0.real + "/")
             }
         }
 
@@ -188,13 +198,29 @@ public final class Indexer {
             }.flatMap { [$0.path, $0.real] }
         }
 
-        func hasCodeSkippedAncestor(_ path: String, under rootPath: String) -> Bool {
-            let rel = path.hasPrefix(rootPath + "/") ? path.dropFirst(rootPath.count + 1) : path[...]
-            let parts = rel.split(separator: "/")
-            guard parts.count > 1 else { return false }
-            return parts.dropLast().contains { part in
+        func hasCodeSkippedAncestor(_ path: String, includeSelf: Bool, under rootPath: String) -> Bool {
+            let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+            guard path.hasPrefix(prefix) else { return false }
+            let parts = path.dropFirst(prefix.count).split(separator: "/")
+            let checked = includeSelf ? parts[...] : parts.dropLast()
+            return checked.contains { part in
                 part.hasPrefix(".") || Rules.allCodeSkippedFolderNames.contains(String(part))
             }
+        }
+
+        func hasPackageAncestor(_ path: String, under rootPath: String) -> Bool {
+            let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+            guard path.hasPrefix(prefix) else { return false }
+            var current = rootPath
+            for part in path.dropFirst(prefix.count).split(separator: "/").dropLast() {
+                current += "/" + part
+                if part.contains("."),
+                   FileSystem.isPackage(URL(fileURLWithPath: current),
+                                        try? URL(fileURLWithPath: current).resourceValues(forKeys: [.isPackageKey])) {
+                    return true
+                }
+            }
+            return false
         }
 
         for path in uniquePaths {
@@ -204,10 +230,20 @@ public final class Indexer {
             if fm.fileExists(atPath: path, isDirectory: &isDir) {
                 let url = URL(fileURLWithPath: path)
                 let values = try? url.resourceValues(forKeys: crawlKeySet)
-                let isPackage = options.code ? false : FileSystem.isPackage(url, values)
-                if isDir.boolValue && !isPackage {
-                    if Rules.skipReason(forFolder: url, home: home, excluded: skips) != nil
-                        || (options.code && Rules.codeSkipReason(forFolder: url) != nil) {
+                let isPackage = FileSystem.isPackage(url, values)
+                let insidePackage = options.code && hasPackageAncestor(path, under: root.real)
+                if isPackage || insidePackage {
+                    if let exact = try store.file(at: path) { scopedExistingByID[exact.id] = exact }
+                    for row in try store.files(under: [path]) { scopedExistingByID[row.id] = row }
+                    continue
+                }
+                if isDir.boolValue {
+                    let codeDisallowed = options.code && (
+                        Rules.codeSkipReason(forFolder: url) != nil
+                        || hasCodeSkippedAncestor(path, includeSelf: true, under: root.real)
+                        || GitFiles.enclosingRepo(of: path, root: root.real, isDirectory: true).inSubmoduleOrWorktree
+                    )
+                    if Rules.skipReason(forFolder: url, home: home, excluded: skips) != nil || codeDisallowed {
                         for row in try store.files(under: [path]) { scopedExistingByID[row.id] = row }
                         continue
                     }
@@ -218,10 +254,10 @@ public final class Indexer {
                     for row in try store.files(under: [path]) {
                         scopedExistingByID[row.id] = row
                     }
-                } else if !isPackage {
+                } else {
                     let walked = (Rules.isWalked(path, root: root.path, home: home, excluded: skips)
                         || Rules.isWalked(FolderSelection.realPath(path), root: root.real, home: home, excluded: skips))
-                        && (!options.code || !hasCodeSkippedAncestor(path, under: root.real))
+                        && (!options.code || !hasCodeSkippedAncestor(path, includeSelf: false, under: root.real))
                     if !walked {
                         if let existing = try store.file(at: path) { scopedExistingByID[existing.id] = existing }
                         continue
@@ -241,7 +277,7 @@ public final class Indexer {
                                 if let existing = try store.file(at: path) { scopedExistingByID[existing.id] = existing }
                                 continue
                             }
-                            let repoCheck = GitFiles.enclosingRepo(of: path, root: root.real)
+                            let repoCheck = GitFiles.enclosingRepo(of: path, root: root.real, isDirectory: false)
                             if repoCheck.inSubmoduleOrWorktree {
                                 if let existing = try store.file(at: path) { scopedExistingByID[existing.id] = existing }
                                 continue
@@ -288,11 +324,18 @@ public final class Indexer {
         }
 
         // Targeted `git check-ignore --stdin -z` check for incremental code files.
+        // Fail closed on real git repos (when `.git/objects` exists): skip inserting or deleting unknown-eligibility files.
         for (repo, repoPaths) in pendingCodeByRepo {
             if let ignored = GitFiles.ignoredPaths(repoPaths, repo: repo) {
                 for ignoredPath in ignored {
                     liveByPath.removeValue(forKey: ignoredPath)
                 }
+            } else if FileSystem.entryKind(of: repo + "/.git/objects") == .directory {
+                let unknownSet = Set(repoPaths)
+                for unknownPath in repoPaths {
+                    liveByPath.removeValue(forKey: unknownPath)
+                }
+                scopedExistingByID = scopedExistingByID.filter { !unknownSet.contains($0.value.path) }
             }
         }
 

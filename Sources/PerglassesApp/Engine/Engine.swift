@@ -139,6 +139,7 @@ nonisolated final class Engine: @unchecked Sendable {
     private var codeChangedSince: Date?
     private var pendingCodeWatchPaths = Set<String>()
     private var pendingCodeWatchFullScan = false
+    private var pendingCodeWatchInvalidateCache = false
 
     // Any thread, under `lock`
     private var paused = false
@@ -445,15 +446,17 @@ nonisolated final class Engine: @unchecked Sendable {
         codeWatchedRoots = spellings(present)
         codeWatchedSkips = spellings(codeExcluded)
         guard !present.isEmpty else { return }
-        codeWatcher = FolderWatcher(paths: present.map(\.path), latency: 2, queue: watchQueue) { [weak self] changes in
+        codeWatcher = FolderWatcher(paths: present.map(\.path), latency: 2, queue: watchQueue,
+                                    allowDotNames: [".gitignore"]) { [weak self] changes in
             self?.codeChanged(changes)
         }
         log(codeWatcher == nil ? "watch: can't watch the code folders" : "watch: \(present.count) code folders")
     }
 
     /// FSEvents in the code folders, on watchQueue. Filters strictly through `Rules.codeChangeMayMatter`
-    /// (ignoring `*.db-wal`, `*.sqlite-shm`, `*.log`, hidden segments, and `Rules.allCodeSkippedFolderNames`)
-    /// and batches changed paths for targeted `sync-code-paths` (`git check-ignore --stdin`).
+    /// (scoped relative to the longest matching root so re-included nested roots and roots under skipped ancestors
+    /// keep receiving updates), handles `.gitignore` edits by reconciling the enclosing repo, and batches changed
+    /// paths for targeted `sync-code-paths`.
     private func codeChanged(_ changes: [FolderWatcher.Change]) {
         let types = Set(lock.withLock { excludedTypes })
         var mustFullScan = false
@@ -464,20 +467,50 @@ nonisolated final class Engine: @unchecked Sendable {
                 continue
             }
             let path = change.path
-            if codeWatchedSkips.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { continue }
-            guard codeWatchedRoots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { continue }
-            if Rules.codeChangeMayMatter(path, isFolder: change.isFolder, excludedExtensions: types) {
+            // Longest matching root wins (matches `FolderSelection` semantics for nested re-inclusions).
+            guard let matchedRoot = codeWatchedRoots
+                .filter({ path == $0 || path.hasPrefix($0 + "/") })
+                .max(by: { $0.count < $1.count }) else { continue }
+            let rootPrefix = matchedRoot.hasSuffix("/") ? matchedRoot : matchedRoot + "/"
+            let isExcluded = codeWatchedSkips.contains { skip in
+                (skip == matchedRoot || skip.hasPrefix(rootPrefix))
+                    && (path == skip || path.hasPrefix(skip + "/"))
+            }
+            if isExcluded { continue }
+            // `.gitignore` edits can newly exclude previously indexed untracked files: reconcile the enclosing repo.
+            if !change.isFolder, (path as NSString).lastPathComponent == ".gitignore" {
+                var folder = (path as NSString).deletingLastPathComponent
+                var foundRepo: String?
+                while folder == matchedRoot || folder.hasPrefix(rootPrefix) {
+                    if FileManager.default.fileExists(atPath: folder + "/.git") {
+                        foundRepo = folder
+                        break
+                    }
+                    let parent = (folder as NSString).deletingLastPathComponent
+                    guard parent != folder, parent.count > 1 else { break }
+                    folder = parent
+                }
+                if let foundRepo {
+                    relevant.append(foundRepo)
+                } else {
+                    mustFullScan = true
+                }
+                continue
+            }
+            if Rules.codeChangeMayMatter(path, isFolder: change.isFolder, root: matchedRoot, excludedExtensions: types) {
                 relevant.append(path)
             }
         }
         guard mustFullScan || !relevant.isEmpty else { return }
         if mustFullScan {
             pendingCodeWatchFullScan = true
+            pendingCodeWatchInvalidateCache = true
             pendingCodeWatchPaths.removeAll()
         } else if !pendingCodeWatchFullScan {
             pendingCodeWatchPaths.formUnion(relevant)
             if pendingCodeWatchPaths.count > Self.incrementalPathLimit {
                 pendingCodeWatchFullScan = true
+                pendingCodeWatchInvalidateCache = true
                 pendingCodeWatchPaths.removeAll()
             }
         }
@@ -487,14 +520,16 @@ nonisolated final class Engine: @unchecked Sendable {
         let work = DispatchWorkItem { [self] in
             codeChangedSince = nil
             let full = pendingCodeWatchFullScan
+            let invalidateCache = pendingCodeWatchInvalidateCache
             let batch = Array(pendingCodeWatchPaths)
             pendingCodeWatchFullScan = false
+            pendingCodeWatchInvalidateCache = false
             pendingCodeWatchPaths.removeAll()
             let sample = (batch.first as NSString?)?.lastPathComponent ?? "full-scan"
             log("watch: code \(full ? "full scan requested" : "\(batch.count) changed (\(sample))")")
             indexQueue.async { [self] in
                 if full || batch.isEmpty {
-                    requestCodeSync(paths: nil)
+                    requestCodeSync(paths: nil, invalidateCache: invalidateCache)
                 } else {
                     requestCodeSync(paths: batch)
                 }
@@ -505,7 +540,7 @@ nonisolated final class Engine: @unchecked Sendable {
         watchQueue.asyncAfter(deadline: .now() + max(0, min(codeQuietSeconds, codeLongestWait - waited)), execute: work)
     }
 
-    private func requestCodeSync(paths: [String]? = nil) {
+    private func requestCodeSync(paths: [String]? = nil, invalidateCache: Bool = false) {
         if let paths, !paths.isEmpty,
            let data = try? JSONSerialization.data(withJSONObject: paths),
            let json = String(data: data, encoding: .utf8) {
@@ -519,7 +554,8 @@ nonisolated final class Engine: @unchecked Sendable {
             }
             return
         }
-        if helper != nil { send("sync code") } else { startHelper(deferInitialSync: true, deferCodeSync: false) }
+        let cmd = invalidateCache ? "sync code full" : "sync code"
+        if helper != nil { send(cmd) } else { startHelper(deferInitialSync: true, deferCodeSync: false) }
     }
 
     /// FSEvents, on watchQueue. Waits for things to settle (a copy in progress, a burst of screenshots), then asks

@@ -57,6 +57,7 @@ final class IndexService: @unchecked Sendable {
     private var pendingSyncPaths: [String] = []
     private static let incrementalPathLimit = 500
     private var codeSyncRequested: Bool
+    private var codeInvalidateCache = false
     private var pendingCodeSyncPaths: [String] = []
     private var awaitingFirstCommand: Bool
     private var stopRequested = false
@@ -109,6 +110,9 @@ final class IndexService: @unchecked Sendable {
             finish()
             return 1
         }
+        // Initialize store scopes for every part before entering the loop so a deferred index
+        // never backfills files on unplugged/unreadable drives and permanently marks them failed.
+        for part in parts { _ = availableRoots(part) }
         Thread.detachNewThread { [self] in readCommands() }
         var newFiles = Set<Int64>(), newCode = Set<Int64>()
         var codeCounted = code == nil || lock.withLock { !codeSyncRequested }
@@ -176,21 +180,23 @@ final class IndexService: @unchecked Sendable {
             // The code index once the main one has nothing waiting: its own sync (code changes come in a while after
             // they settle), what it just queued at once, the rest under the backfill's rules.
             if let code, (try? main.store.pendingCount()) ?? 1 == 0 || !lock.withLock({ backfillAllowed }) {
-                let (doCodeFull, codeBatch): (Bool, [String]) = lock.withLock {
+                let (doCodeFull, invalidateCache, codeBatch): (Bool, Bool, [String]) = lock.withLock {
                     if codeSyncRequested {
                         codeSyncRequested = false
+                        let inv = codeInvalidateCache
+                        codeInvalidateCache = false
                         pendingCodeSyncPaths.removeAll()
-                        return (true, [])
+                        return (true, inv, [])
                     }
                     if !pendingCodeSyncPaths.isEmpty {
                         let batch = pendingCodeSyncPaths
                         pendingCodeSyncPaths.removeAll()
-                        return (false, batch)
+                        return (false, false, batch)
                     }
-                    return (false, [])
+                    return (false, false, [])
                 }
                 if doCodeFull {
-                    code.indexer.gitCache.invalidateAll()
+                    if invalidateCache { code.indexer.gitCache.invalidateAll() }
                     sync(code, into: &newCode)
                 } else if !codeBatch.isEmpty {
                     syncPaths(code, paths: codeBatch, into: &newCode)
@@ -432,10 +438,12 @@ final class IndexService: @unchecked Sendable {
                         pendingCodeSyncPaths.append(contentsOf: paths)
                         if pendingCodeSyncPaths.count > Self.incrementalPathLimit {
                             codeSyncRequested = true
+                            codeInvalidateCache = true
                             pendingCodeSyncPaths.removeAll()
                         }
                     } else {
                         codeSyncRequested = true
+                        codeInvalidateCache = true
                         pendingCodeSyncPaths.removeAll()
                     }
                 } else {
@@ -445,6 +453,10 @@ final class IndexService: @unchecked Sendable {
                         pendingSyncPaths.removeAll()
                     case "sync code":
                         codeSyncRequested = true
+                        pendingCodeSyncPaths.removeAll()
+                    case "sync code full":
+                        codeSyncRequested = true
+                        codeInvalidateCache = true
                         pendingCodeSyncPaths.removeAll()
                     case "stop": stopRequested = true
                     case "backfill on": backfillAllowed = true

@@ -431,10 +431,10 @@ enum GitFiles {
     }
 
     /// Finds the enclosing git repo for `path` (checking up to `root` or `/` for `.git`).
-    /// Sets `inSubmoduleOrWorktree` if an intermediate folder inside `root` has a `.git` file.
-    static func enclosingRepo(of path: String, root: String) -> (repo: String?, inSubmoduleOrWorktree: Bool) {
+    /// Sets `inSubmoduleOrWorktree` if `path` (when `isDirectory`) or an intermediate folder inside `root` has a `.git` file.
+    static func enclosingRepo(of path: String, root: String, isDirectory: Bool = false) -> (repo: String?, inSubmoduleOrWorktree: Bool) {
         let stdRoot = root.hasSuffix("/") ? String(root.dropLast()) : root
-        var folder = (path as NSString).deletingLastPathComponent
+        var folder = isDirectory ? path : (path as NSString).deletingLastPathComponent
         while true {
             let insideRoot = folder == stdRoot || folder.hasPrefix(stdRoot + "/")
             if let kind = FileSystem.entryKind(of: folder + "/.git") {
