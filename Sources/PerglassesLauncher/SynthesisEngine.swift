@@ -210,7 +210,7 @@ public nonisolated enum OfflineIntentCompiler {
 
         // 3. File move intents ("move ... to ~/Desktop" / "~/Downloads" / "~/Documents/...")
         if (lower.hasPrefix("move ") || lower.contains(" move ")) && lower.contains(" to ") {
-            if let range = lower.range(of: " to ", options: .backwards) {
+            if let range = intent.range(of: " to ", options: [.caseInsensitive, .backwards]) {
                 let destRaw = String(intent[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
                 let dest = normalizeDestination(destRaw)
                 return RecipeIR(
@@ -390,10 +390,9 @@ public nonisolated enum OfflineIntentCompiler {
     }
 
     private static func extractPastePayload(from intent: String) -> String? {
-        let lower = intent.lowercased()
         let markers = ["to paste ", "pastes ", "paste ", "types ", "type ", "insert "]
         for marker in markers {
-            if let range = lower.range(of: marker) {
+            if let range = intent.range(of: marker, options: .caseInsensitive) {
                 var payload = String(intent[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if (payload.hasPrefix("\"") && payload.hasSuffix("\""))
                     || (payload.hasPrefix("'") && payload.hasSuffix("'")) {

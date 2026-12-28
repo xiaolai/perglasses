@@ -503,9 +503,9 @@ public nonisolated enum Converter {
         }
 
         // `days between <date1> and <date2>`
-        if lower.hasPrefix("days between "), let andRange = lower.range(of: " and ") {
-            let startIdx = input.index(input.startIndex, offsetBy: "days between ".count)
-            let firstRaw = String(input[startIdx..<andRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+        if let afterPrefix = hasASCIICaseInsensitivePrefix("days between ", in: input),
+           let andRange = asciiCaseInsensitiveRange(of: Array(" and ".utf8), in: input, from: afterPrefix) {
+            let firstRaw = String(input[afterPrefix..<andRange.lowerBound]).trimmingCharacters(in: .whitespaces)
             let secondRaw = String(input[andRange.upperBound...]).trimmingCharacters(in: .whitespaces)
             if let d1 = parseCalendarDate(firstRaw, relativeTo: now, preferFuture: false, calendar: cal),
                let d2 = parseCalendarDate(secondRaw, relativeTo: now, preferFuture: true, calendar: cal) {
@@ -1824,40 +1824,114 @@ public nonisolated enum Converter {
 
     // MARK: - Shared Parsing & Formatting Helpers
 
+    private static let primaryConnectorUTF8: [[UInt8]] = [
+        "->", "→", " into ", " to ", " as ", " 换算 ", " 换成 ", "换算成", "换算", "换成", "转成", "转为", "转", "到", "成", "="
+    ].map { Array($0.utf8) }
+    private static let inConnectorUTF8: [UInt8] = Array(" in ".utf8)
+
+    private static func matchesASCIICaseInsensitive(
+        _ needle: [UInt8],
+        in buf: UnsafeBufferPointer<UInt8>,
+        at pos: Int
+    ) -> Bool {
+        for k in 0..<needle.count {
+            var hb = buf[pos + k]
+            if hb >= 0x41 && hb <= 0x5A { hb &+= 0x20 }
+            var nb = needle[k]
+            if nb >= 0x41 && nb <= 0x5A { nb &+= 0x20 }
+            if hb != nb { return false }
+        }
+        return true
+    }
+
+    private static func hasASCIICaseInsensitivePrefix(_ prefix: String, in haystack: String) -> String.Index? {
+        var hay = haystack
+        let prefixBytes = Array(prefix.utf8)
+        let matched: Bool = hay.withUTF8 { buf in
+            buf.count >= prefixBytes.count && matchesASCIICaseInsensitive(prefixBytes, in: buf, at: 0)
+        }
+        guard matched else { return nil }
+        let idx = hay.utf8.index(hay.utf8.startIndex, offsetBy: prefixBytes.count)
+        return idx.samePosition(in: hay)
+    }
+
+    private static func asciiCaseInsensitiveRange(
+        of needleBytes: [UInt8],
+        in haystack: String,
+        from startIndex: String.Index
+    ) -> Range<String.Index>? {
+        guard !needleBytes.isEmpty else { return nil }
+        var hay = haystack
+        let startOffset = hay.utf8.distance(from: hay.utf8.startIndex, to: startIndex)
+        let matchOffsets: (Int, Int)? = hay.withUTF8 { buf in
+            let nCount = needleBytes.count
+            guard buf.count >= nCount, startOffset <= buf.count - nCount else { return nil }
+            let limit = buf.count - nCount
+            for pos in startOffset...limit where matchesASCIICaseInsensitive(needleBytes, in: buf, at: pos) {
+                return (pos, pos + nCount)
+            }
+            return nil
+        }
+        guard let (loOff, hiOff) = matchOffsets else { return nil }
+        let loU8 = hay.utf8.index(hay.utf8.startIndex, offsetBy: loOff)
+        let hiU8 = hay.utf8.index(hay.utf8.startIndex, offsetBy: hiOff)
+        if let lo = loU8.samePosition(in: hay), let hi = hiU8.samePosition(in: hay) {
+            return lo..<hi
+        }
+        return asciiCaseInsensitiveRange(of: needleBytes, in: hay, from: hay.utf8.index(after: loU8))
+    }
+
     /// Generates `(lhs, rhs)` split candidates across English, symbolic, and CJK conversion connectors.
     private static func splitConversionCandidates(_ input: String) -> [(lhs: String, rhs: String)] {
-        var results: [(String, String)] = []
-        let lower = input.lowercased()
+        var hay = input
+        var byteRanges: [(Int, Int)] = []
 
-        // 1. Unambiguous connectors first
-        let primaryConnectors = ["->", "→", " into ", " to ", " as ", " 换算 ", " 换成 ", "换算成", "换算", "换成", "转成", "转为", "转", "到", "成", "="]
-        for conn in primaryConnectors {
-            var searchStart = lower.startIndex
-            while let range = lower.range(of: conn, range: searchStart..<lower.endIndex) {
-                let lhs = String(input[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-                let rhs = String(input[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !lhs.isEmpty && !rhs.isEmpty {
-                    results.append((lhs, rhs))
+        hay.withUTF8 { buf in
+            let count = buf.count
+            // 1. Unambiguous connectors first
+            for needle in primaryConnectorUTF8 {
+                let nCount = needle.count
+                guard nCount > 0, count >= nCount else { continue }
+                let limit = count - nCount
+                var pos = 0
+                while pos <= limit {
+                    if matchesASCIICaseInsensitive(needle, in: buf, at: pos) {
+                        byteRanges.append((pos, pos + nCount))
+                        pos += nCount
+                    } else {
+                        pos += 1
+                    }
                 }
-                searchStart = range.upperBound
+            }
+
+            // 2. `" in "` connector (advance by 1 byte so overlapping `"10 in in cm"` finds both positions; try last first!)
+            let inCount = inConnectorUTF8.count
+            if count >= inCount {
+                var inOffsets: [(Int, Int)] = []
+                for pos in 0...(count - inCount) where matchesASCIICaseInsensitive(inConnectorUTF8, in: buf, at: pos) {
+                    inOffsets.append((pos, pos + inCount))
+                }
+                byteRanges.append(contentsOf: inOffsets.reversed())
             }
         }
 
-        // 2. `" in "` connector (advance by 1 char so overlapping `"10 in in cm"` finds both positions; try last first!)
-        var inMatches: [Range<String.Index>] = []
-        var searchStart = lower.startIndex
-        while let range = lower.range(of: " in ", range: searchStart..<lower.endIndex) {
-            inMatches.append(range)
-            searchStart = lower.index(after: range.lowerBound)
-        }
-        for range in inMatches.reversed() {
-            let lhs = String(input[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let rhs = String(input[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !byteRanges.isEmpty else { return [] }
+        var results: [(String, String)] = []
+        results.reserveCapacity(byteRanges.count)
+        let utf8 = hay.utf8
+        for (loOff, hiOff) in byteRanges {
+            let loU8 = utf8.index(utf8.startIndex, offsetBy: loOff)
+            let hiU8 = utf8.index(utf8.startIndex, offsetBy: hiOff)
+            guard let lo = loU8.samePosition(in: hay),
+                  let hi = hiU8.samePosition(in: hay) else {
+                continue
+            }
+            let lhs = String(hay[..<lo]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let rhs = String(hay[hi...]).trimmingCharacters(in: .whitespacesAndNewlines)
             if !lhs.isEmpty && !rhs.isEmpty {
                 results.append((lhs, rhs))
             }
         }
-
         return results
     }
 

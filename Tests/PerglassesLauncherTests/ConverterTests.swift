@@ -342,4 +342,41 @@ import Testing
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
         #expect(elapsedMs < 150.0, "60 conversions took \(elapsedMs) ms")
     }
+
+    @Test func unicodeCaseFoldingExpansionDoesNotCrashConverter() {
+        // Characters whose `.lowercased()` / `.uppercased()` forms expand in UTF-8 bytes or scalar count
+        // must never crash `splitConversionCandidates` or `days between` via cross-string `String.Index` slicing.
+        let dottedI = String(repeating: "İ", count: 12) // U+0130 -> "i\u{0307}" (+1 UTF-8 byte per char)
+        let sharpS = String(repeating: "ẞ", count: 12)  // U+1E9E
+        let ligature = String(repeating: "ﬃ", count: 8) // U+FB03
+        let precomposed = String(repeating: "ᾨ", count: 8) // U+1FA8 -> "ὠι"
+
+        let crashCandidates = [
+            "\(dottedI) -> x",
+            "\(dottedI) to beijing",
+            "\(dottedI) in tokyo",
+            "\(dottedI) = 42",
+            "\(dottedI) 转 人民币",
+            "\(dottedI) in \(dottedI) in cm",
+            "3pm pst to \(dottedI)",
+            "\(sharpS) -> \(dottedI)",
+            "\(ligature) to \(precomposed)",
+            "days between \(dottedI) and 2027-01-01",
+            "days between 2026-01-01 and \(dottedI)",
+            "days between \(sharpS) and \(ligature)",
+        ]
+        for query in crashCandidates {
+            #expect(Converter.evaluate(query) == nil, "Expected nil without crashing for: \(query)")
+        }
+
+        // Case-insensitive connectors still resolve valid conversions cleanly
+        let fixedNow = Self.makeUTCDate(year: 2026, month: 12, day: 13, hour: 12)
+        let utcTZ = TimeZone(secondsFromGMT: 0)!
+        let upperConnector = Converter.evaluate("100 KM TO MI")
+        #expect(upperConnector?.category == .unit)
+        #expect(abs((Double(upperConnector?.rawValue ?? "") ?? 0) - 62.1371) < 0.01)
+
+        let upperDays = Converter.evaluate("DAYS BETWEEN 2026-01-01 AND 2027-01-01", now: fixedNow, localTimeZone: utcTZ)
+        #expect(upperDays?.rawValue == "365")
+    }
 }

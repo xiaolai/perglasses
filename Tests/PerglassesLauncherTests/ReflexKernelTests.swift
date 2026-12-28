@@ -292,6 +292,14 @@ private struct MockContextResolver: ContextResolver {
         let move = await engine.synthesize(intent: "move selection to ~/Desktop", context: ctx, config: offline, executor: exec)
         #expect(move.recipe.steps.first == .moveOrRenameFile(source: "{{finder.first}}", destination: "~/Desktop", createParents: true))
 
+        // Regression: UTF-8 expanding characters before " to " / " paste " must not crash via cross-string String.Index slicing
+        let dottedI = String(repeating: "İ", count: 12)
+        let unicodeMove = await engine.synthesize(intent: "move \(dottedI) to ~/Desktop", context: ctx, config: offline, executor: exec)
+        #expect(unicodeMove.recipe.steps.first == .moveOrRenameFile(source: "{{finder.first}}", destination: "~/Desktop", createParents: true))
+
+        let unicodePaste = await engine.synthesize(intent: "\(dottedI) paste hello", context: ctx, config: offline, executor: exec)
+        #expect(unicodePaste.recipe.steps.first == .pasteText(template: "hello", autoPaste: true))
+
         let openURL = await engine.synthesize(intent: "open https://example.com", context: ctx, config: offline, executor: exec)
         #expect(openURL.recipe.steps == [.openURL(template: "https://example.com")])
 

@@ -337,17 +337,14 @@ public enum CodeLookup {
 
     /// Whether `line` has `word` (lowercased) as a word or as the start of a name's part.
     private static func has(_ word: String, _ line: Substring) -> Bool {
-        let lower = line.lowercased()
-        var searchStart = lower.startIndex
-        while let found = lower.range(of: word, range: searchStart..<lower.endIndex) {
+        var searchStart = line.startIndex
+        while let found = line.range(of: word, options: .caseInsensitive, range: searchStart..<line.endIndex) {
             // A word or a name's part starts here: at the line's start, after something that isn't a letter or a
             // digit, or at a capital letter (camelCase).
-            let start = line.index(line.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: found.lowerBound),
-                                   limitedBy: line.endIndex) ?? line.endIndex
-            if found.lowerBound == lower.startIndex
-                || !lower[lower.index(before: found.lowerBound)].isLetter
-                    && !lower[lower.index(before: found.lowerBound)].isNumber
-                || start < line.endIndex && line[start].isUppercase {
+            if found.lowerBound == line.startIndex
+                || (!line[line.index(before: found.lowerBound)].isLetter
+                    && !line[line.index(before: found.lowerBound)].isNumber)
+                || line[found.lowerBound].isUppercase {
                 return true
             }
             searchStart = found.upperBound
