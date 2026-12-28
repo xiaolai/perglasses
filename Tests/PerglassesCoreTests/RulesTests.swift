@@ -16,11 +16,85 @@ import Testing
     }
 
     @Test func realTransportStreamIsVideo() throws {
-        var bytes = [UInt8](repeating: 0xFF, count: 188 * 4)
-        for packet in 0..<4 { bytes[packet * 188] = 0x47 }
+        // Real MPEG-TS clips exceed 64 KiB (400 * 188 = 75,200 bytes).
+        var bytes = [UInt8](repeating: 0xFF, count: 188 * 400)
+        for packet in 0..<400 { bytes[packet * 188] = 0x47 }
         let file = folder.appendingPathComponent("clip.ts")
         try Data(bytes).write(to: file)
         #expect(Rules.classify(file, values: nil, options: IndexOptions()) == .index(.video))
+    }
+
+    @Test func smallTSFileIsNeverSniffedAsVideo() throws {
+        // Below 64 KiB, `.ts` files skip MPEG-TS sniffing even if bytes happen to start with 0x47 sync markers.
+        var bytes = [UInt8](repeating: 0xFF, count: 188 * 4)
+        for packet in 0..<4 { bytes[packet * 188] = 0x47 }
+        let file = folder.appendingPathComponent("tiny.ts")
+        try Data(bytes).write(to: file)
+        #expect(Rules.classify(file, values: nil, options: IndexOptions()) == .skip("code or data file"))
+        var codeOptions = IndexOptions()
+        codeOptions.code = true
+        #expect(Rules.classifyCode(file, options: codeOptions) == .index(.code))
+    }
+
+    @Test func codeChangeMayMatterFiltersNoiseAndUnifiesSkippedFolders() {
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/legion.db-wal", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/index.sqlite-shm", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/client_parity.log", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/package.json", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/Cargo.lock", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/3rdparty/foo.c", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/extern/foo.h", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/deps/foo.rs", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/htmlcov/index.html", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/generated/out.ts", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/__generated__/out.ts", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/repo/vendored/lib.py", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/Movies/Cache/effect/a.ts", isFolder: false))
+        #expect(!Rules.codeChangeMayMatter("/Users/me/Movies/Caches/effect/a.ts", isFolder: false))
+        #expect(Rules.codeChangeMayMatter("/Users/me/repo/src/app.ts", isFolder: false))
+        #expect(Rules.codeChangeMayMatter("/Users/me/repo/Sources/App.swift", isFolder: false))
+        #expect(Rules.codeChangeMayMatter("/Users/me/repo/README.md", isFolder: false))
+        #expect(Rules.codeChangeMayMatter("/Users/me/repo/Makefile", isFolder: false))
+        #expect(Rules.codeChangeMayMatter("/Users/me/repo/Dockerfile.dev", isFolder: false))
+        #expect(Rules.codeChangeMayMatter("/Users/me/repo/src", isFolder: true))
+    }
+
+    @Test func cacheFoldersAreSkippedInMainAndCodeModes() throws {
+        let base = folder.appendingPathComponent("cache-skip-root")
+        let cache = base.appendingPathComponent("Cache/effect")
+        let caches = base.appendingPathComponent("Caches/data")
+        let keep = base.appendingPathComponent("Keep")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: keep, withIntermediateDirectories: true)
+        try Data("cached".utf8).write(to: cache.appendingPathComponent("a.txt"))
+        try Data("cached".utf8).write(to: caches.appendingPathComponent("b.ts"))
+        try Data("keep".utf8).write(to: keep.appendingPathComponent("c.txt"))
+        let mainReport = Crawler.crawl([base], options: IndexOptions())
+        #expect(mainReport.candidates.map { ($0.path as NSString).lastPathComponent } == ["c.txt"])
+        var codeOptions = IndexOptions()
+        codeOptions.code = true
+        let codeReport = Crawler.crawl([base], options: codeOptions)
+        #expect(codeReport.candidates.map { ($0.path as NSString).lastPathComponent } == ["c.txt"])
+    }
+
+    @Test func databaseMmapAndBusyTimeoutOptions() throws {
+        let writerDB = try Database(path: folder.appendingPathComponent("writer.sqlite").path,
+                                    mmap: false, busyTimeoutMs: 15000)
+        var writerMmap: Int64 = -1
+        var writerBusy: Int64 = -1
+        try writerDB.query("PRAGMA mmap_size") { writerMmap = $0.int(0) }
+        try writerDB.query("PRAGMA busy_timeout") { writerBusy = $0.int(0) }
+        #expect(writerMmap == 0)
+        #expect(writerBusy == 15000)
+
+        let readerDB = try Database(path: folder.appendingPathComponent("reader.sqlite").path)
+        var readerMmap: Int64 = -1
+        var readerBusy: Int64 = -1
+        try readerDB.query("PRAGMA mmap_size") { readerMmap = $0.int(0) }
+        try readerDB.query("PRAGMA busy_timeout") { readerBusy = $0.int(0) }
+        #expect(readerMmap == 1073741824)
+        #expect(readerBusy == 5000)
     }
 
     #if !os(Windows)

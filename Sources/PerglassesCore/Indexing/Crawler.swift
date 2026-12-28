@@ -43,13 +43,15 @@ public enum Crawler {
     public static func canList(_ url: URL) -> Bool { FileSystem.canList(url.path) }
 
     public static func crawl(_ roots: [URL], options: IndexOptions,
+                             gitCache: GitFilesCache? = nil,
                              progress: ((CrawlProgress) -> Void)? = nil) -> CrawlReport {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser.path
-        let keys = FileSystem.crawlKeys
+        let keys = options.code ? FileSystem.codeCrawlKeys : FileSystem.crawlKeys
+        let keySet = Set(keys)
         var report = CrawlReport()
         var projectRoots = Set<String>()
-        var repos = GitRepos()
+        var repos = GitRepos(cache: gitCache)
         var found: [Candidate] = []
         var foundRoot: [String: String] = [:]   // path → the chosen folder it was found under (a folder inside
                                                 // another root would be walked twice)
@@ -66,7 +68,7 @@ public enum Crawler {
         for root in roots.map({ $0.standardizedFileURL }) {
             progress?(CrawlProgress(checked: checked, root: root.path))
             lastUpdate = clock.now
-            if Rules.isCacheDirectory(root) {
+            if Rules.isCacheDirectory(root.path) {
                 report.skippedFolders["cache folder", default: 0] += 1
                 continue
             }
@@ -93,11 +95,12 @@ public enum Crawler {
                 // DirectoryWalk supplies this bit from WIN32_FIND_DATAW without asking Foundation.
                 let values: URLResourceValues? = nil
                 let isDirectory = url.hasDirectoryPath
+                let isPackage = false
                 #else
-                let values = try? url.resourceValues(forKeys: Set(keys))
+                let values = try? url.resourceValues(forKeys: keySet)
                 let isDirectory = values?.isDirectory == true
+                let isPackage = options.code ? false : FileSystem.isPackage(url, values)
                 #endif
-                let isPackage = FileSystem.isPackage(url, values)
                 if isDirectory, !isPackage {
                     if let reason = Rules.skipReason(forFolder: url, home: home, excluded: skips)
                         ?? (options.code ? Rules.codeSkipReason(forFolder: url) : nil) {
@@ -117,15 +120,18 @@ public enum Crawler {
                     leftOut(library ? "Photos library" : "app or bundle", under: root.path)
                     return
                 }
-                let classification = options.code ? Rules.classifyCode(url, options: options)
-                    : Rules.classify(url, values: values, options: options)
+                var cachedInfo: FileInfo?
+                let classification = options.code
+                    ? Rules.classifyCode(url, options: options, info: &cachedInfo)
+                    : Rules.classify(url, values: values, options: options, info: &cachedInfo)
                 switch classification {
                 case .ignore:
                     leftOut("other type", under: root.path)
                 case .skip(let reason):
                     leftOut(reason, under: root.path)
                 case .index(let kind):
-                    guard let info = FileSystem.info(of: url.path), info.isRegular else {
+                    let path = url.path
+                    guard let info = cachedInfo ?? FileSystem.info(of: path), info.isRegular else {
                         leftOut("link or special file", under: root.path)
                         return
                     }
@@ -142,14 +148,14 @@ public enum Crawler {
                             leftOut("too big to be written by hand", under: root.path)
                             return
                         }
-                        if repos.ignores(url.path) {
+                        if repos.ignores(path) {
                             leftOut("ignored by git", under: root.path)
                             return
                         }
                     }
-                    guard foundRoot[url.path] == nil else { return }
-                    foundRoot[url.path] = root.path
-                    found.append(Candidate(path: url.path, kind: kind, size: info.size, mtime: info.mtime,
+                    guard foundRoot[path] == nil else { return }
+                    foundRoot[path] = root.path
+                    found.append(Candidate(path: path, kind: kind, size: info.size, mtime: info.mtime,
                                            inode: info.inode, device: info.device))
                 }
             }
@@ -210,83 +216,274 @@ public enum Crawler {
     }
 }
 
+/// Process-local cache of `git ls-files` results keyed by repo path and stamped by
+/// `.git/index`, `.gitignore`, and `.git/info/exclude` metadata. Callers invalidate
+/// affected repos on FSEvents (`invalidate(paths:)`) or globally on `mustScanSubDirs`.
+public final class GitFilesCache: @unchecked Sendable {
+    struct Stamp: Equatable {
+        let index: FileStamp?
+        let gitignore: FileStamp?
+        let exclude: FileStamp?
+    }
+
+    struct FileStamp: Equatable {
+        let sec: Int
+        let nsec: Int
+        let size: Int64
+        let ino: UInt64
+    }
+
+    struct Entry {
+        let stamp: Stamp
+        let listing: GitFiles.Listing?
+    }
+
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+
+    public init() {}
+
+    func listing(for repo: String) -> GitFiles.Listing? {
+        let current = Self.stamp(for: repo)
+        if let hit = lock.withLock({ entries[repo] }), hit.stamp == current {
+            return hit.listing
+        }
+        let fresh = GitFiles.listBytes(repo)
+        lock.withLock { entries[repo] = Entry(stamp: current, listing: fresh) }
+        return fresh
+    }
+
+    /// Invalidates cached repo listings containing any of `paths` (called on code FSEvents batches).
+    public func invalidate(paths: [String]) {
+        guard !paths.isEmpty else { return }
+        lock.withLock {
+            entries = entries.filter { repo, _ in
+                let prefix = repo.hasSuffix("/") ? repo : repo + "/"
+                return !paths.contains { $0 == repo || $0.hasPrefix(prefix) }
+            }
+        }
+    }
+
+    public func invalidateAll() {
+        lock.withLock { entries.removeAll() }
+    }
+
+    private static func stamp(for repo: String) -> Stamp {
+        Stamp(
+            index: fileStamp(repo + "/.git/index"),
+            gitignore: fileStamp(repo + "/.gitignore"),
+            exclude: fileStamp(repo + "/.git/info/exclude")
+        )
+    }
+
+    private static func fileStamp(_ path: String) -> FileStamp? {
+        #if os(Windows)
+        guard let info = FileSystem.info(of: path) else { return nil }
+        let sec = Int(info.mtime)
+        return FileStamp(sec: sec, nsec: Int((info.mtime - Double(sec)) * 1e9), size: info.size, ino: info.inode)
+        #else
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return nil }
+        return FileStamp(sec: st.st_mtimespec.tv_sec, nsec: st.st_mtimespec.tv_nsec,
+                         size: Int64(st.st_size), ino: UInt64(st.st_ino))
+        #endif
+    }
+}
+
 /// The git repos a code crawl walks through, and the files each keeps (`GitFiles`): a file git ignores (a build, an
 /// environment, data, a secret listed in .gitignore) isn't code search's to read. A folder that isn't in a repo, or a
 /// Mac without git, has no list: everything there counts.
+/// Uses UTF-8 byte keys internally to avoid Swift `String` NFC-normalization overhead on ASCII paths.
 struct GitRepos {
-    /// Repo folder → the files git keeps in it (paths relative to it), or nil when git couldn't say.
-    private var files: [String: Set<String>?] = [:]
-    /// Folder → the repo it's in (nil: none), as the walk found them.
-    private var repoOf: [String: String?] = [:]
+    private let cache: GitFilesCache?
+    /// Repo UTF-8 path → lazy `GitFiles.Listing` (only queried when a candidate code file is actually seen).
+    private var loaded: [[UInt8]: GitFiles.Listing?] = [:]
+    private var repoPathByBytes: [[UInt8]: String] = [:]
+    /// Folder UTF-8 path → enclosing repo UTF-8 path (nil: not in any repo).
+    private var repoOf: [[UInt8]: [UInt8]?] = [:]
+
+    init(cache: GitFilesCache? = nil) {
+        self.cache = cache
+    }
 
     /// A chosen folder: a repo itself, or inside one (a repo's subfolder chosen on its own).
     mutating func enterRoot(_ path: String) {
         var folder = path
+        let pathBytes = Array(path.utf8)
         while true {
-            if FileManager.default.fileExists(atPath: folder + "/.git") {
-                files[folder] = GitFiles.list(folder)
-                repoOf[path] = folder
+            if FileSystem.entryKind(of: folder + "/.git") != nil {
+                let repoBytes = Array(folder.utf8)
+                repoPathByBytes[repoBytes] = folder
+                repoOf[pathBytes] = repoBytes
                 return
             }
             let parent = (folder as NSString).deletingLastPathComponent
             guard parent != folder, parent.count > 1 else { break }
             folder = parent
         }
-        repoOf[path] = .some(nil)
+        repoOf[pathBytes] = .some(nil)
     }
 
     /// A folder the walk goes into: a repo of its own when it has a .git folder (a submodule's or a worktree's .git
     /// file keeps it out of the walk: `Rules.codeSkipReason`).
     mutating func enter(_ path: String) {
-        var isFolder: ObjCBool = false
-        if FileManager.default.fileExists(atPath: path + "/.git", isDirectory: &isFolder), isFolder.boolValue {
-            files[path] = GitFiles.list(path)
-            repoOf[path] = path
+        if FileSystem.entryKind(of: path + "/.git") == .directory {
+            let repoBytes = Array(path.utf8)
+            repoPathByBytes[repoBytes] = path
+            repoOf[repoBytes] = repoBytes
         }
     }
 
+    private static func parentBytes(of path: [UInt8]) -> [UInt8]? {
+        guard let slash = path.lastIndex(of: UInt8(ascii: "/")), slash > 0 else { return nil }
+        return Array(path[..<slash])
+    }
+
     /// The repo `folder` is in, from the closest folder the walk has seen.
-    private mutating func repo(of folder: String) -> String? {
+    private mutating func repo(of folder: [UInt8]) -> [UInt8]? {
         if let known = repoOf[folder] { return known }
-        let parent = (folder as NSString).deletingLastPathComponent
-        let answer = parent != folder && parent.count > 1 ? repo(of: parent) : nil
+        let answer: [UInt8]?
+        if let parent = Self.parentBytes(of: folder) {
+            answer = repo(of: parent)
+        } else {
+            answer = nil
+        }
         repoOf[folder] = answer
         return answer
     }
 
+    private mutating func listing(for repoBytes: [UInt8]) -> GitFiles.Listing? {
+        if let existing = loaded[repoBytes] { return existing }
+        guard let repoPath = repoPathByBytes[repoBytes] else { return nil }
+        let value = cache?.listing(for: repoPath) ?? GitFiles.listBytes(repoPath)
+        loaded[repoBytes] = value
+        return value
+    }
+
     /// Whether git ignores the file at `path` (in a repo whose files git listed).
     mutating func ignores(_ path: String) -> Bool {
-        guard let repo = repo(of: (path as NSString).deletingLastPathComponent), let kept = files[repo] ?? nil
-        else { return false }
-        return !kept.contains(String(path.dropFirst(repo.count + 1)))
+        let bytes = Array(path.utf8)
+        guard let parent = Self.parentBytes(of: bytes),
+              let repoBytes = repo(of: parent),
+              let kept = listing(for: repoBytes),
+              bytes.count > repoBytes.count + 1 else { return false }
+        let rel = Array(bytes[(repoBytes.count + 1)...])
+        if kept.bytes.contains(rel) { return false }
+        if !kept.nonASCIINFC.isEmpty, rel.contains(where: { $0 >= 0x80 }) {
+            let nfc = String(decoding: rel, as: UTF8.self).precomposedStringWithCanonicalMapping
+            if kept.nonASCIINFC.contains(nfc) { return false }
+        }
+        return true
     }
 }
 
 /// The files git keeps in a repo: tracked ones, and new ones its .gitignore doesn't leave out.
 enum GitFiles {
-    /// Paths relative to `repo`, or nil when git can't say (no git, not a repo, an error). The git is `FileSystem.git`.
-    static func list(_ repo: String) -> Set<String>? {
+    struct Listing {
+        let bytes: Set<[UInt8]>
+        /// Precomposed Unicode fallback set populated only when a repo contains non-ASCII paths.
+        let nonASCIINFC: Set<String>
+    }
+
+    #if os(Windows)
+    private static let nullDevice = "NUL"
+    #else
+    private static let nullDevice = "/dev/null"
+    #endif
+
+    private static var safeEnvironment: [String: String] {
+        // Reading only: never wait for, or take, the repo's lock (an editor's git may be busy in it).
+        ["GIT_OPTIONAL_LOCKS": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": nullDevice,
+         "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()]
+    }
+
+    static func listBytes(_ repo: String) -> Listing? {
         guard let git = FileSystem.git else { return nil }
         // A repo that arrived unzipped or copied keeps its own .git/config, which can name a program (core.fsmonitor
         // runs for ls-files; hooks could for anything else): those settings are overridden, and the system's and
         // the user's config files are left out, so no config git reads here can run anything.
-        #if os(Windows)
-        let nullDevice = "NUL"
-        #else
-        let nullDevice = "/dev/null"
-        #endif
         let result = BoundedSubprocessRunner.run(
             executablePath: git,
             arguments: ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=\(nullDevice)", "-C", repo,
                         "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            // Reading only: never wait for, or take, the repo's lock (an editor's git may be busy in it).
-            environment: ["GIT_OPTIONAL_LOCKS": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": nullDevice,
-                          "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()],
+            environment: safeEnvironment,
             timeoutSeconds: 15.0,
             maxOutputBytes: nil,
-            captureStderr: false
+            captureStderr: false,
+            qos: .utility
         )
         guard result.succeeded else { return nil }
-        return Set(result.stdout.split(separator: 0).compactMap { String(data: Data($0), encoding: .utf8) })
+        var rawSet = Set<[UInt8]>()
+        var nonASCII = Set<String>()
+        for slice in result.stdout.split(separator: 0) {
+            let entry = Array(slice)
+            rawSet.insert(entry)
+            if entry.contains(where: { $0 >= 0x80 }) {
+                nonASCII.insert(String(decoding: entry, as: UTF8.self).precomposedStringWithCanonicalMapping)
+            }
+        }
+        return Listing(bytes: rawSet, nonASCIINFC: nonASCII)
+    }
+
+    /// Paths relative to `repo`, or nil when git can't say (no git, not a repo, an error). The git is `FileSystem.git`.
+    static func list(_ repo: String) -> Set<String>? {
+        listBytes(repo).map { Set($0.bytes.map { String(decoding: $0, as: UTF8.self) }) }
+    }
+
+    /// Finds the enclosing git repo for `path` (checking up to `root` or `/` for `.git`).
+    /// Sets `inSubmoduleOrWorktree` if an intermediate folder inside `root` has a `.git` file.
+    static func enclosingRepo(of path: String, root: String) -> (repo: String?, inSubmoduleOrWorktree: Bool) {
+        let stdRoot = root.hasSuffix("/") ? String(root.dropLast()) : root
+        var folder = (path as NSString).deletingLastPathComponent
+        while true {
+            let insideRoot = folder == stdRoot || folder.hasPrefix(stdRoot + "/")
+            if let kind = FileSystem.entryKind(of: folder + "/.git") {
+                if kind == .file && insideRoot && folder != stdRoot {
+                    return (nil, true)
+                }
+                return (folder, false)
+            }
+            let parent = (folder as NSString).deletingLastPathComponent
+            guard parent != folder, parent.count > 1 else { break }
+            folder = parent
+        }
+        return (nil, false)
+    }
+
+    /// Targeted `git check-ignore --stdin -z` for incremental `sync-code-paths` batches.
+    /// Returns the set of absolute paths ignored by git, or nil if git failed/unavailable.
+    static func ignoredPaths(_ absolutePaths: [String], repo: String) -> Set<String>? {
+        guard let git = FileSystem.git, !absolutePaths.isEmpty else { return nil }
+        let prefix = repo.hasSuffix("/") ? repo : repo + "/"
+        var stdin = Data()
+        var byRel: [String: String] = [:]
+        for path in absolutePaths where path.hasPrefix(prefix) {
+            let rel = String(path.dropFirst(prefix.count))
+            byRel[rel] = path
+            stdin.append(contentsOf: rel.utf8)
+            stdin.append(0)
+        }
+        guard !stdin.isEmpty else { return [] }
+        let result = BoundedSubprocessRunner.run(
+            executablePath: git,
+            arguments: ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=\(nullDevice)", "-C", repo,
+                        "check-ignore", "--stdin", "-z"],
+            environment: safeEnvironment,
+            timeoutSeconds: 10.0,
+            maxOutputBytes: nil,
+            captureStderr: false,
+            stdinData: stdin,
+            qos: .utility
+        )
+        // `git check-ignore` exits 0 when at least one path is ignored and 1 when none are ignored.
+        guard !result.timedOut, !result.launchFailed, result.exitStatus == 0 || result.exitStatus == 1 else {
+            return nil
+        }
+        var ignored = Set<String>()
+        for slice in result.stdout.split(separator: 0) {
+            let rel = String(decoding: slice, as: UTF8.self)
+            if let abs = byRel[rel] { ignored.insert(abs) }
+        }
+        return ignored
     }
 }

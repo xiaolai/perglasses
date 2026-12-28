@@ -14,7 +14,7 @@ public final class Database {
 
     let handle: OpaquePointer
 
-    public init(path: String) throws {
+    public init(path: String, mmap: Bool = true, busyTimeoutMs: Int32 = 5000) throws {
         var db: OpaquePointer?
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK, let db else {
             let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "cannot open \(path)"
@@ -22,7 +22,7 @@ public final class Database {
             throw Failure(message: message)
         }
         handle = db
-        sqlite3_busy_timeout(db, 5000)
+        sqlite3_busy_timeout(db, busyTimeoutMs)
         // Two processes opening a new index at once (a shell starts its search and index helpers together): the switch
         // to WAL can fail at once with "database is locked" rather than wait (SQLite's rule against deadlocks), so it's
         // tried again for up to five seconds.
@@ -38,7 +38,8 @@ public final class Database {
         }
         // Keyword search (bm25 over FTS5) spends most of its time pinning purgeable page-cache pages on macOS.
         // Mapping the file skips that path; on a 64k-vector index keystroke search is ~2× faster (issue #93).
-        try execute("PRAGMA mmap_size = 1073741824")
+        // Writers disable mmap so multi-GB index files don't inflate helper RSS without helping writes.
+        try execute(mmap ? "PRAGMA mmap_size = 1073741824" : "PRAGMA mmap_size = 0")
     }
 
     deinit { sqlite3_close_v2(handle) }

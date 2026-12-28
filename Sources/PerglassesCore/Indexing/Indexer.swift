@@ -36,6 +36,7 @@ public final class Indexer {
 
     let store: IndexStore
     let options: IndexOptions
+    public let gitCache = GitFilesCache()
     private let makeEmbedder: () throws -> any Embedder
     private var worker: (any Embedder)?
     private let scratch: URL
@@ -88,10 +89,16 @@ public final class Indexer {
     /// Crawls `roots` and reconciles the index: new files are queued, changed ones re-queued, moved ones re-pathed
     /// (no re-embedding), and files that are gone or newly excluded are removed.
     public func sync(_ roots: [URL], progress: ((CrawlProgress) -> Void)? = nil) throws -> SyncSummary {
-        let crawl = Crawler.crawl(roots, options: options, progress: progress)
-        let existing = try store.files(under: roots.map { $0.standardizedFileURL.path })
-        var byPath: [String: FileRecord] = [:]
-        var byInode: [String: FileRecord] = [:]
+        let crawl = Self.withPhase(options.code ? "phase:crawl:code" : "phase:crawl:main") {
+            Crawler.crawl(roots, options: options, gitCache: options.code ? gitCache : nil, progress: progress)
+        }
+        Self.setPhase(options.code ? "phase:sync:code" : "phase:sync:main")
+        defer { Self.setPhase(nil) }
+        let existing = try store.syncFiles(under: roots.map { $0.standardizedFileURL.path })
+        var byPath: [String: IndexStore.SyncFileRow] = [:]
+        var byInode: [String: IndexStore.SyncFileRow] = [:]
+        byPath.reserveCapacity(existing.count)
+        byInode.reserveCapacity(existing.count)
         for file in existing {
             byPath[file.path] = file
             byInode["\(file.device):\(file.inode)"] = file
@@ -135,21 +142,29 @@ public final class Indexer {
     /// Path-scoped incremental sync for FSEvents batches: stats only the changed files/subtrees instead of
     /// crawling all roots. Preserves embeddings on same-volume moves via O(1) `files_inode` lookup.
     public func syncPaths(_ paths: [String], roots: [URL]) throws -> SyncSummary {
+        Self.setPhase(options.code ? "phase:sync-paths:code" : "phase:sync-paths:main")
+        defer { Self.setPhase(nil) }
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser.path
         let stdRoots = roots.map { $0.standardizedFileURL }
         let rootInfo: [(path: String, real: String)] = stdRoots.map { ($0.path, FolderSelection.realPath($0.path)) }
         let excluded = options.excludedFolders.map { (path: $0, real: FolderSelection.realPath($0)) }
+        let crawlKeySet = Set(options.code ? FileSystem.codeCrawlKeys : FileSystem.crawlKeys)
 
         var liveByPath: [String: Candidate] = [:]
+        var pendingCodeByRepo: [String: [String]] = [:]
         var scopedExistingByID: [Int64: FileRecord] = [:]
         var report = CrawlReport()
         var uniquePaths: [String] = []
         var seenInput = Set<String>()
         for raw in paths {
             let std = URL(fileURLWithPath: raw).standardizedFileURL.path
-            if seenInput.insert(std).inserted { uniquePaths.append(std) }
+            // Resolve symlinked path spellings (`/tmp` -> `/private/tmp`, `/var` -> `/private/var`) so
+            // incremental `syncPaths` matches the real paths recorded by `Crawler.crawl`.
+            let canonical = FolderSelection.realPath(std)
+            if seenInput.insert(canonical).inserted { uniquePaths.append(canonical) }
         }
+        if options.code { gitCache.invalidate(paths: uniquePaths) }
 
         func matchingRoot(for path: String) -> (path: String, real: String)? {
             let real = FolderSelection.realPath(path)
@@ -159,11 +174,27 @@ public final class Indexer {
             }
         }
 
+        func canonicalizeDeleted(_ path: String, root: (path: String, real: String)) -> String {
+            if path.hasPrefix(root.path + "/"), root.real != root.path {
+                return root.real + path.dropFirst(root.path.count)
+            }
+            return path
+        }
+
         func skipsForRoot(_ root: (path: String, real: String)) -> [String] {
             excluded.filter {
                 FolderSelection.isInside($0.path, root.path) || FolderSelection.isInside($0.path, root.real)
                     || FolderSelection.isInside($0.real, root.real)
             }.flatMap { [$0.path, $0.real] }
+        }
+
+        func hasCodeSkippedAncestor(_ path: String, under rootPath: String) -> Bool {
+            let rel = path.hasPrefix(rootPath + "/") ? path.dropFirst(rootPath.count + 1) : path[...]
+            let parts = rel.split(separator: "/")
+            guard parts.count > 1 else { return false }
+            return parts.dropLast().contains { part in
+                part.hasPrefix(".") || Rules.allCodeSkippedFolderNames.contains(String(part))
+            }
         }
 
         for path in uniquePaths {
@@ -172,15 +203,15 @@ public final class Indexer {
             var isDir: ObjCBool = false
             if fm.fileExists(atPath: path, isDirectory: &isDir) {
                 let url = URL(fileURLWithPath: path)
-                let values = try? url.resourceValues(forKeys: Set(FileSystem.crawlKeys))
-                let isPackage = FileSystem.isPackage(url, values)
+                let values = try? url.resourceValues(forKeys: crawlKeySet)
+                let isPackage = options.code ? false : FileSystem.isPackage(url, values)
                 if isDir.boolValue && !isPackage {
                     if Rules.skipReason(forFolder: url, home: home, excluded: skips) != nil
                         || (options.code && Rules.codeSkipReason(forFolder: url) != nil) {
                         for row in try store.files(under: [path]) { scopedExistingByID[row.id] = row }
                         continue
                     }
-                    let subCrawl = Crawler.crawl([url], options: options)
+                    let subCrawl = Crawler.crawl([url], options: options, gitCache: options.code ? gitCache : nil)
                     for candidate in subCrawl.candidates {
                         liveByPath[candidate.path] = candidate
                     }
@@ -188,26 +219,53 @@ public final class Indexer {
                         scopedExistingByID[row.id] = row
                     }
                 } else if !isPackage {
-                    let walked = Rules.isWalked(path, root: root.path, home: home, excluded: skips)
-                        || Rules.isWalked(FolderSelection.realPath(path), root: root.real, home: home, excluded: skips)
+                    let walked = (Rules.isWalked(path, root: root.path, home: home, excluded: skips)
+                        || Rules.isWalked(FolderSelection.realPath(path), root: root.real, home: home, excluded: skips))
+                        && (!options.code || !hasCodeSkippedAncestor(path, under: root.real))
                     if !walked {
                         if let existing = try store.file(at: path) { scopedExistingByID[existing.id] = existing }
                         continue
                     }
+                    var cachedInfo: FileInfo?
                     let classification = options.code
-                        ? Rules.classifyCode(url, options: options)
-                        : Rules.classify(url, values: values, options: options)
+                        ? Rules.classifyCode(url, options: options, info: &cachedInfo)
+                        : Rules.classify(url, values: values, options: options, info: &cachedInfo)
                     if case .index(let kind) = classification,
-                       let info = FileSystem.info(of: path),
+                       let info = cachedInfo ?? FileSystem.info(of: path),
                        info.isRegular,
                        !info.dataless {
-                        let candidate = Candidate(
-                            path: path, kind: kind, size: info.size, mtime: info.mtime,
-                            inode: info.inode, device: info.device
-                        )
-                        liveByPath[path] = candidate
-                        if let existing = try store.file(at: path) {
-                            scopedExistingByID[existing.id] = existing
+                        if options.code {
+                            let limit = url.pathExtension.lowercased() == "ipynb" ? options.maxNotebookBytes
+                                : options.maxCodeBytes
+                            if info.size > limit {
+                                if let existing = try store.file(at: path) { scopedExistingByID[existing.id] = existing }
+                                continue
+                            }
+                            let repoCheck = GitFiles.enclosingRepo(of: path, root: root.real)
+                            if repoCheck.inSubmoduleOrWorktree {
+                                if let existing = try store.file(at: path) { scopedExistingByID[existing.id] = existing }
+                                continue
+                            }
+                            let candidate = Candidate(
+                                path: path, kind: kind, size: info.size, mtime: info.mtime,
+                                inode: info.inode, device: info.device
+                            )
+                            liveByPath[path] = candidate
+                            if let repo = repoCheck.repo {
+                                pendingCodeByRepo[repo, default: []].append(path)
+                            }
+                            if let existing = try store.file(at: path) {
+                                scopedExistingByID[existing.id] = existing
+                            }
+                        } else {
+                            let candidate = Candidate(
+                                path: path, kind: kind, size: info.size, mtime: info.mtime,
+                                inode: info.inode, device: info.device
+                            )
+                            liveByPath[path] = candidate
+                            if let existing = try store.file(at: path) {
+                                scopedExistingByID[existing.id] = existing
+                            }
                         }
                     } else if let existing = try store.file(at: path) {
                         scopedExistingByID[existing.id] = existing
@@ -215,11 +273,25 @@ public final class Indexer {
                 }
             } else {
                 // Missing on disk: could be a deleted/moved file OR a deleted/moved directory.
-                if let exact = try store.file(at: path) {
-                    scopedExistingByID[exact.id] = exact
+                // Check both raw and root-canonicalized spellings (handles `/tmp` -> `/private/tmp` deletions).
+                let altPath = canonicalizeDeleted(path, root: root)
+                let candidates = altPath == path ? [path] : [path, altPath]
+                for candidatePath in candidates {
+                    if let exact = try store.file(at: candidatePath) {
+                        scopedExistingByID[exact.id] = exact
+                    }
+                    for row in try store.files(under: [candidatePath]) {
+                        scopedExistingByID[row.id] = row
+                    }
                 }
-                for row in try store.files(under: [path]) {
-                    scopedExistingByID[row.id] = row
+            }
+        }
+
+        // Targeted `git check-ignore --stdin -z` check for incremental code files.
+        for (repo, repoPaths) in pendingCodeByRepo {
+            if let ignored = GitFiles.ignoredPaths(repoPaths, repo: repo) {
+                for ignoredPath in ignored {
+                    liveByPath.removeValue(forKey: ignoredPath)
                 }
             }
         }
@@ -516,7 +588,7 @@ public final class Indexer {
         }
     }
 
-    private let preparing = DispatchQueue(label: "com.perglasses.app.prepare", qos: .utility)
+    private let preparing = DispatchQueue(label: "com.perglasses.app.prepare", qos: .background)
     private var jobsPrepared = 0   // names the scratch folders
 
     /// The file being read (extracted) right now, and since when: for a watchdog. Apple's frameworks have run away on
@@ -524,8 +596,25 @@ public final class Indexer {
     /// outside but ending the process, so it has to know which file that was. One value for the whole process, since
     /// files are read one at a time.
     public static var nowReading: (path: String, since: Date)? { readingLock.withLock { reading } }
+    /// Non-extraction phase label (`phase:crawl`, `phase:sync`, `phase:embed`) so memory watchdogs never log blindly
+    /// without treating a phase label as a stopped file path.
+    public static var nowPhase: String? { readingLock.withLock { phase } }
     nonisolated(unsafe) private static var reading: (path: String, since: Date)?
+    nonisolated(unsafe) private static var phase: String?
     private static let readingLock = NSLock()
+
+    static func setPhase(_ label: String?) {
+        readingLock.withLock { phase = label }
+    }
+
+    static func withPhase<T>(_ label: String, _ body: () throws -> T) rethrows -> T {
+        let previous = readingLock.withLock { () -> String? in
+            defer { phase = label }
+            return phase
+        }
+        defer { readingLock.withLock { phase = previous } }
+        return try body()
+    }
 
     private static func startReading(_ path: String) {
         readingLock.withLock { reading = (path, Date()) }
@@ -631,6 +720,13 @@ public final class Indexer {
     // MARK: Commit (the indexing thread: the model and the database)
 
     private func commit(_ prepared: Prepared) throws -> [(String, String?)] {
+        let label = prepared.batch.first.map { "phase:embed:\($0.kind.rawValue)" } ?? "phase:commit"
+        return try Self.withPhase(label) {
+            try commitInner(prepared)
+        }
+    }
+
+    private func commitInner(_ prepared: Prepared) throws -> [(String, String?)] {
         let batch = prepared.batch
         let later = prepared.step != nil
         if let step = prepared.step, let outcome = prepared.outcomes[0] {

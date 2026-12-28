@@ -12,6 +12,7 @@ public enum Rules {
     /// Folders never worth walking into. Hidden folders and bundles are skipped by the enumerator itself.
     static let skippedFolderNames: Set<String> = [
         "node_modules", "bower_components", "venv", "site-packages", "__pycache__", "DerivedData", "Pods", "Carthage",
+        "Cache", "Caches",
     ]
 
     /// Any of these in a folder makes it a code project, where only screenshots are indexed.
@@ -70,9 +71,37 @@ public enum Rules {
         "wandb", "mlruns", "lightning_logs",
     ]
 
+    /// Real MPEG-TS video clips exceed 64 KiB; skipping smaller files avoids opening tens of thousands of `.ts` sources.
+    static let minTransportStreamBytes: Int64 = 64 * 1024
+
+    /// Folders ignored by code FSEvents watching: single source of truth combining general and code-specific skips.
+    public static let allCodeSkippedFolderNames: Set<String> = skippedFolderNames.union(codeSkippedFolderNames)
+
+    /// Fast, zero-I/O check for whether a code-root FSEvent path can affect the code index.
+    public static func codeChangeMayMatter(_ path: String, isFolder: Bool,
+                                           excludedExtensions: Set<String> = []) -> Bool {
+        for part in path.split(separator: "/") {
+            if part.hasPrefix(".") || allCodeSkippedFolderNames.contains(String(part)) { return false }
+        }
+        if isFolder { return true }
+        let name = (path as NSString).lastPathComponent
+        let ext = (name as NSString).pathExtension.lowercased()
+        if excludedExtensions.contains(ext) || isSecret(name) { return false }
+        let lower = name.lowercased()
+        if lower.hasSuffix(".min.js") || lower.hasSuffix(".min.mjs") || lower.hasSuffix(".min.css") { return false }
+        if ["license", "licence", "copying", "notice"].contains(where: lower.hasPrefix) { return false }
+        return sourceExtensions.contains(ext) || codeTextExtensions.contains(ext) || ext == "ipynb"
+            || codeFileNames.contains(name) || name.hasPrefix("Dockerfile")
+    }
+
     /// What code search reads in the code folders: source files, a repo's docs and settings, and notebooks. Never data
     /// (json, csv, lockfiles, logs), minified bundles, licenses, or anything that looks like a key or a password file.
     public static func classifyCode(_ url: URL, options: IndexOptions) -> Classification {
+        var info: FileInfo?
+        return classifyCode(url, options: options, info: &info)
+    }
+
+    static func classifyCode(_ url: URL, options: IndexOptions, info: inout FileInfo?) -> Classification {
         let name = url.lastPathComponent
         let ext = url.pathExtension.lowercased()
         if let reason = fileSkipReason(url, options: options) { return .skip(reason) }
@@ -81,7 +110,14 @@ public enum Rules {
             return .skip("minified")
         }
         if ["license", "licence", "copying", "notice"].contains(where: lower.hasPrefix) { return .skip("license") }
-        if (ext == "ts" || ext == "mts"), isMPEGTransportStream(url) { return .ignore }   // a video
+        if ext == "ts" || ext == "mts" {
+            let file = info ?? FileSystem.info(of: url.path)
+            info = file
+            if let file, file.isRegular, !file.dataless, file.size >= minTransportStreamBytes,
+               isMPEGTransportStream(url, info: file, minimumBytes: minTransportStreamBytes) {
+                return .ignore   // a video
+            }
+        }
         if sourceExtensions.contains(ext) || codeTextExtensions.contains(ext) || ext == "ipynb"
             || codeFileNames.contains(name) || name.hasPrefix("Dockerfile") {
             return .index(.code)
@@ -120,22 +156,42 @@ public enum Rules {
     static func codeSkipReason(forFolder url: URL) -> String? {
         if codeSkippedFolderNames.contains(url.lastPathComponent) { return "vendored or built code" }
         // A submodule or a worktree (".git" is a file there): someone else's code, or a copy of a repo's own.
-        var isFolder: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path + "/.git", isDirectory: &isFolder), !isFolder.boolValue {
+        if FileSystem.entryKind(of: url.path + "/.git") == .file {
             return "submodule or worktree"
         }
         return nil
     }
 
     /// MPEG-TS packets start with 0x47 every 188 bytes (or every 192 with a 4-byte timecode, as in .m2ts / AVCHD .mts).
-    static func isMPEGTransportStream(_ url: URL) -> Bool {
-        guard let file = FileSystem.info(of: url.path), file.isRegular, !file.dataless,
-              let handle = try? FileHandle(forReadingFrom: url) else { return false }
+    static func isMPEGTransportStream(_ url: URL, info: FileInfo? = nil, minimumBytes: Int64 = 400) -> Bool {
+        let file = info ?? FileSystem.info(of: url.path)
+        guard let file, file.isRegular, !file.dataless, file.size >= minimumBytes else { return false }
+        #if os(Windows)
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: 600), data.count >= 400 else { return false }
         let bytes = [UInt8](data)
         return (bytes[0] == 0x47 && bytes[188] == 0x47 && bytes[376] == 0x47)
             || (bytes[4] == 0x47 && bytes[196] == 0x47 && bytes[388] == 0x47)
+        #else
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var buf = [UInt8](repeating: 0, count: 400)
+        let n = buf.withUnsafeMutableBytes { raw -> Int in
+            guard let base = raw.baseAddress else { return -1 }
+            var total = 0
+            while total < 400 {
+                let r = pread(fd, base.advanced(by: total), 400 - total, off_t(total))
+                if r <= 0 { break }
+                total += r
+            }
+            return total
+        }
+        guard n >= 400 else { return false }
+        return (buf[0] == 0x47 && buf[188] == 0x47 && buf[376] == 0x47)
+            || (buf[4] == 0x47 && buf[196] == 0x47 && buf[388] == 0x47)
+        #endif
     }
 
     /// macOS marks screenshots with an extended attribute that survives moves and copies (`hasScreenshotMarker`); names
@@ -169,22 +225,53 @@ public enum Rules {
 
     static func skipReason(forFolder url: URL, home: String, excluded: [String]) -> String? {
         let name = url.lastPathComponent
+        let path = url.path
         if skippedFolderNames.contains(name) { return "developer folder" }
         if name.hasSuffix(".noindex") { return ".noindex folder" }
-        if isCacheDirectory(url) { return "cache folder" }
-        if url.path == home + "/Library" { return "~/Library" }
-        if excluded.contains(where: { url.path == $0 || url.path.hasPrefix($0 + "/") }) { return "excluded folder" }
+        if isCacheDirectory(path) { return "cache folder" }
+        if path == home + "/Library" { return "~/Library" }
+        if excluded.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return "excluded folder" }
         return nil
     }
 
+    private static let cacheTagSignature: [UInt8] = Array("Signature: 8a477f597d28d172789f06886806bc55".utf8)
+
     /// The Cache Directory Tagging specification requires this exact 43-byte header, not just the filename.
     static func isCacheDirectory(_ url: URL) -> Bool {
-        let tag = url.appendingPathComponent("CACHEDIR.TAG")
-        guard let info = FileSystem.info(of: tag.path), info.isRegular, !info.dataless,
-              let handle = try? FileHandle(forReadingFrom: tag) else { return false }
+        isCacheDirectory(url.path)
+    }
+
+    /// POSIX `lstat` + `open`/`pread` variant avoiding Foundation `NSURL.appendingPathComponent` IO policy overhead.
+    static func isCacheDirectory(_ path: String) -> Bool {
+        let tagPath = path.hasSuffix("/") ? path + "CACHEDIR.TAG" : path + "/CACHEDIR.TAG"
+        #if os(Windows)
+        guard let info = FileSystem.info(of: tagPath), info.isRegular, !info.dataless,
+              let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: tagPath)) else { return false }
         defer { try? handle.close() }
-        let signature = Data("Signature: 8a477f597d28d172789f06886806bc55".utf8)
-        return (try? handle.read(upToCount: signature.count)) == signature
+        let data = (try? handle.read(upToCount: cacheTagSignature.count)) ?? Data()
+        return data.elementsEqual(cacheTagSignature)
+        #else
+        var st = stat()
+        guard lstat(tagPath, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              (st.st_flags & 0x4000_0000) == 0,
+              st.st_size >= cacheTagSignature.count else { return false }
+        let fd = open(tagPath, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var buf = [UInt8](repeating: 0, count: cacheTagSignature.count)
+        let n = buf.withUnsafeMutableBytes { raw -> Int in
+            guard let base = raw.baseAddress else { return -1 }
+            var total = 0
+            while total < cacheTagSignature.count {
+                let r = pread(fd, base.advanced(by: total), cacheTagSignature.count - total, off_t(total))
+                if r <= 0 { break }
+                total += r
+            }
+            return total
+        }
+        return n == cacheTagSignature.count && buf == cacheTagSignature
+        #endif
     }
 
     static func isProjectRoot(_ folder: String) -> Bool {

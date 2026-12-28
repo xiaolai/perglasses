@@ -145,7 +145,12 @@ private final class CountingStubEmbedder: Embedder {
             encoding: .utf8
         )
         #expect(engineSrc.contains("sync-paths"))
+        #expect(engineSrc.contains("sync-code-paths"))
+        #expect(engineSrc.contains("--defer-code-sync"))
+        #expect(engineSrc.contains("Rules.codeChangeMayMatter"))
+        #expect(!engineSrc.contains("private static let codeNoise"))
         #expect(engineSrc.contains("incrementalPathLimit = 500"))
         #expect(engineSrc.contains("pendingWatchFullScan"))
+        #expect(engineSrc.contains("pendingCodeWatchFullScan"))
     }
 }

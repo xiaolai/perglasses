@@ -133,8 +133,12 @@ nonisolated final class Engine: @unchecked Sendable {
     private var pendingWatchFullScan = false
     private static let incrementalPathLimit = 500
     private var codeWatcher: FolderWatcher?
+    private var codeWatchedRoots: [String] = []
+    private var codeWatchedSkips: [String] = []
     private var codeSyncDebounce: DispatchWorkItem?
     private var codeChangedSince: Date?
+    private var pendingCodeWatchPaths = Set<String>()
+    private var pendingCodeWatchFullScan = false
 
     // Any thread, under `lock`
     private var paused = false
@@ -431,46 +435,91 @@ nonisolated final class Engine: @unchecked Sendable {
         codeWatcher = nil
         codeSyncDebounce?.cancel()
         codeChangedSince = nil
-        let present = lock.withLock { codeRoots }.filter(AppSettings.isFolder)
+        pendingCodeWatchPaths.removeAll()
+        pendingCodeWatchFullScan = false
+        let (codeRoots, codeExcluded) = lock.withLock { (self.codeRoots, self.codeExcluded) }
+        let present = codeRoots.filter(AppSettings.isFolder)
+        func spellings(_ folders: [URL]) -> [String] {
+            Array(Set(folders.flatMap { [$0.path, FolderSelection.realPath($0.path)] }))
+        }
+        codeWatchedRoots = spellings(present)
+        codeWatchedSkips = spellings(codeExcluded)
         guard !present.isEmpty else { return }
         codeWatcher = FolderWatcher(paths: present.map(\.path), latency: 2, queue: watchQueue) { [weak self] changes in
-            self?.codeChanged(changes.map(\.path))
+            self?.codeChanged(changes)
         }
         log(codeWatcher == nil ? "watch: can't watch the code folders" : "watch: \(present.count) code folders")
     }
 
-    /// FSEvents in the code folders, on watchQueue. Code that's being worked on changes all the time: the code index
-    /// catches up once it's been quiet for `codeQuietSeconds` (or every `codeLongestWait` while it isn't). Changes
-    /// code search never reads (git's own files, builds, dependencies) don't count.
-    private func codeChanged(_ paths: [String]) {
-        let relevant = paths.filter { path in
-            !path.split(separator: "/").contains { part in
-                part.hasPrefix(".") || Self.codeNoise.contains(String(part))
+    /// FSEvents in the code folders, on watchQueue. Filters strictly through `Rules.codeChangeMayMatter`
+    /// (ignoring `*.db-wal`, `*.sqlite-shm`, `*.log`, hidden segments, and `Rules.allCodeSkippedFolderNames`)
+    /// and batches changed paths for targeted `sync-code-paths` (`git check-ignore --stdin`).
+    private func codeChanged(_ changes: [FolderWatcher.Change]) {
+        let types = Set(lock.withLock { excludedTypes })
+        var mustFullScan = false
+        var relevant: [String] = []
+        for change in changes {
+            if change.mustScanSubDirs {
+                mustFullScan = true
+                continue
+            }
+            let path = change.path
+            if codeWatchedSkips.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { continue }
+            guard codeWatchedRoots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { continue }
+            if Rules.codeChangeMayMatter(path, isFolder: change.isFolder, excludedExtensions: types) {
+                relevant.append(path)
             }
         }
-        guard !relevant.isEmpty else { return }
+        guard mustFullScan || !relevant.isEmpty else { return }
+        if mustFullScan {
+            pendingCodeWatchFullScan = true
+            pendingCodeWatchPaths.removeAll()
+        } else if !pendingCodeWatchFullScan {
+            pendingCodeWatchPaths.formUnion(relevant)
+            if pendingCodeWatchPaths.count > Self.incrementalPathLimit {
+                pendingCodeWatchFullScan = true
+                pendingCodeWatchPaths.removeAll()
+            }
+        }
         let now = Date()
         if codeChangedSince == nil { codeChangedSince = now }
         codeSyncDebounce?.cancel()
         let work = DispatchWorkItem { [self] in
             codeChangedSince = nil
-            log("watch: code changed (\((relevant.first as NSString?)?.lastPathComponent ?? ""))")
-            indexQueue.async { [self] in requestCodeSync() }
+            let full = pendingCodeWatchFullScan
+            let batch = Array(pendingCodeWatchPaths)
+            pendingCodeWatchFullScan = false
+            pendingCodeWatchPaths.removeAll()
+            let sample = (batch.first as NSString?)?.lastPathComponent ?? "full-scan"
+            log("watch: code \(full ? "full scan requested" : "\(batch.count) changed (\(sample))")")
+            indexQueue.async { [self] in
+                if full || batch.isEmpty {
+                    requestCodeSync(paths: nil)
+                } else {
+                    requestCodeSync(paths: batch)
+                }
+            }
         }
         codeSyncDebounce = work
         let waited = now.timeIntervalSince(codeChangedSince ?? now)
         watchQueue.asyncAfter(deadline: .now() + max(0, min(codeQuietSeconds, codeLongestWait - waited)), execute: work)
     }
 
-    /// Folders whose changes don't concern the code index (what `Rules` keeps code search out of, by name).
-    private static let codeNoise: Set<String> = [
-        "node_modules", "bower_components", "venv", "site-packages", "__pycache__", "DerivedData", "Pods", "Carthage",
-        "vendor", "Vendor", "third_party", "build", "Build", "dist", "out", "target", "obj", "coverage", "wandb",
-        "mlruns", "lightning_logs",
-    ]
-
-    private func requestCodeSync() {
-        if helper != nil { send("sync code") } else { startHelper() }
+    private func requestCodeSync(paths: [String]? = nil) {
+        if let paths, !paths.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: paths),
+           let json = String(data: data, encoding: .utf8) {
+            if helper != nil {
+                send("sync-code-paths \(json)")
+            } else {
+                startHelper(deferInitialSync: true, deferCodeSync: true)
+                if helper != nil {
+                    send("sync-code-paths \(json)")
+                }
+            }
+            return
+        }
+        if helper != nil { send("sync code") } else { startHelper(deferInitialSync: true, deferCodeSync: false) }
     }
 
     /// FSEvents, on watchQueue. Waits for things to settle (a copy in progress, a burst of screenshots), then asks
@@ -530,20 +579,20 @@ nonisolated final class Engine: @unchecked Sendable {
             if helper != nil {
                 send("sync-paths \(json)")
             } else {
-                startHelper(deferInitialSync: true)
+                startHelper(deferInitialSync: true, deferCodeSync: true)
                 if helper != nil {
                     send("sync-paths \(json)")
                 }
             }
             return
         }
-        if helper != nil { send("sync") } else { startHelper() }
+        if helper != nil { send("sync") } else { startHelper(deferInitialSync: false, deferCodeSync: true) }
     }
 
     /// Starts `perglasses index-service` unless one is running (or indexing is paused). It syncs first, indexes up to
-    /// 50 new files on any power source, then the backfill if the power policy allows; it exits a minute after
-    /// its last file. Before the model has downloaded it only syncs (file names become searchable) and exits.
-    private func startHelper(deferInitialSync: Bool = false) {
+    /// 50 new files on any power source, then the backfill if the power policy allows; it exits after lingering when
+    /// idle. Before the model has downloaded it only syncs (file names become searchable) and exits.
+    private func startHelper(deferInitialSync: Bool = false, deferCodeSync: Bool = false) {
         let (roots, excluded, types, paused, backfill): ([URL], [URL], [String], Bool, Bool) = lock.withLock {
             (self.roots, self.excluded, self.excludedTypes, self.paused || heldUntil != nil, backfillBlocker == nil)
         }
@@ -566,6 +615,7 @@ nonisolated final class Engine: @unchecked Sendable {
         if backfill { arguments.append("--backfill") }
         if pruneWanted { arguments.append("--prune") }
         if deferInitialSync { arguments.append("--defer-initial-sync") }
+        if deferCodeSync { arguments.append("--defer-code-sync") }
         for folder in excluded { arguments += ["--exclude", folder.path] }
         for type in types { arguments += ["--exclude-ext", type] }
         for folder in codeRoots { arguments += ["--code-root", folder.path] }

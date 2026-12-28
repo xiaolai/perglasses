@@ -4,24 +4,57 @@ import Foundation
 /// development (launch, sync, search and indexing timings), so lines say what happened and how long it took.
 nonisolated final class AppLog: @unchecked Sendable {
     static let shared = AppLog()
+    static let maxBytes: UInt64 = 5 * 1024 * 1024
     private let lock = NSLock()
     private var file: FileHandle?
+    private var logURL: URL?
+    private var bytesWritten: UInt64 = 0
 
     func open(in folder: URL) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent("app.log")
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: nil)
+        lock.withLock {
+            logURL = url
+            rotateIfNeededLocked(at: url, incoming: 0)
+            openLocked(url)
         }
-        guard let handle = try? FileHandle(forWritingTo: url) else { return }
-        handle.seekToEndOfFile()
-        lock.withLock { file = handle }
     }
 
     func write(_ message: String) {
         let data = Data("\(Self.timestamp()) \(message)\n".utf8)
-        lock.withLock { file?.write(data) }
+        lock.withLock {
+            if let url = logURL, bytesWritten + UInt64(data.count) > Self.maxBytes {
+                rotateIfNeededLocked(at: url, incoming: UInt64(data.count))
+                openLocked(url)
+            }
+            file?.write(data)
+            bytesWritten += UInt64(data.count)
+        }
         FileHandle.standardError.write(data)
+    }
+
+    private func openLocked(_ url: URL) {
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+        }
+        guard let handle = try? FileHandle(forWritingTo: url) else {
+            file = nil
+            bytesWritten = 0
+            return
+        }
+        bytesWritten = handle.seekToEndOfFile()
+        file = handle
+    }
+
+    private func rotateIfNeededLocked(at url: URL, incoming: UInt64) {
+        let currentSize = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0)
+        guard currentSize + incoming > Self.maxBytes else { return }
+        try? file?.close()
+        file = nil
+        bytesWritten = 0
+        let backup = url.deletingLastPathComponent().appendingPathComponent("app.log.1")
+        try? FileManager.default.removeItem(at: backup)
+        try? FileManager.default.moveItem(at: url, to: backup)
     }
 
     /// Local wall-clock time with milliseconds, e.g. "03:41:07.218".

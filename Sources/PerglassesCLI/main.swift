@@ -155,7 +155,9 @@ func estimate(_ args: Arguments) throws {
 }
 
 func index(_ args: Arguments) throws {
-    let store = try args.store()
+    let store = try IndexStore(directory: args.indexFolder,
+                               file: args.code ? IndexStore.codeFile : IndexStore.mainFile,
+                               mmap: false, busyTimeoutMs: 15000)
     if args.flags.contains("--reindex") { try store.resetAll() }
     let indexer = try Indexer(store: store, options: args.options, makeEmbedder: {
         try makeEmbedder(textOnly: false, log: store.directory.appendingPathComponent("worker.log"))
@@ -270,12 +272,17 @@ func status(_ args: Arguments) throws {
 
 /// The app's indexing helper: sync + index on request, JSON events out (IndexService.swift).
 func indexService(_ args: Arguments) throws -> Int32 {
+    #if canImport(Darwin)
+    // Shift background indexing below interactive UI/builds without stalling Metal GPU work.
+    setpriority(PRIO_PROCESS, 0, 15)
+    setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE)
+    #endif
     // One model for both indexes, started when the first file needs it (`SharedEmbedder`).
     let model = SharedEmbedder {
         try makeEmbedder(textOnly: false, log: args.indexFolder.appendingPathComponent("worker.log"), qos: .utility)
     }
     func part(_ file: String, options: IndexOptions, roots: [URL]) throws -> IndexService.Part {
-        let store = try IndexStore(directory: args.indexFolder, file: file)
+        let store = try IndexStore(directory: args.indexFolder, file: file, mmap: false, busyTimeoutMs: 15000)
         let indexer = try Indexer(store: store, options: options, makeEmbedder: { try model.embedder() })
         indexer.costsFolder = args.indexFolder   // what indexing costs here, for later estimates
         // A new app version may bring a new model: the index starts over by itself (keyword search on names goes on).
@@ -305,8 +312,9 @@ func indexService(_ args: Arguments) throws -> Int32 {
                                modelReady: { embedderSource() == nil || LlamaModels.complete },
                                backfill: args.flags.contains("--backfill"),
                                newFilesLimit: args.values["--new-limit"].flatMap(Int.init) ?? 50,
-                               linger: args.values["--linger"].flatMap(Double.init) ?? 60,
-                               deferInitialSync: args.flags.contains("--defer-initial-sync"))
+                               linger: args.values["--linger"].flatMap(Double.init) ?? 300,
+                               deferInitialSync: args.flags.contains("--defer-initial-sync"),
+                               deferCodeSync: args.flags.contains("--defer-code-sync"))
     return service.serve()
 }
 

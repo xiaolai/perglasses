@@ -67,12 +67,14 @@ public final class IndexStore {
     public static let codeFile = "code.sqlite"
 
     public let file: URL
+    private let busyTimeoutMs: Int32
 
-    public init(directory: URL, file name: String = IndexStore.mainFile) throws {
+    public init(directory: URL, file name: String = IndexStore.mainFile, mmap: Bool = true, busyTimeoutMs: Int32 = 5000) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         self.directory = directory
+        self.busyTimeoutMs = busyTimeoutMs
         file = directory.appendingPathComponent(name)
-        db = try Database(path: file.path)
+        db = try Database(path: file.path, mmap: mmap, busyTimeoutMs: busyTimeoutMs)
         try migrate()
         try pruneNamedSecretsOnce()
     }
@@ -96,7 +98,7 @@ public final class IndexStore {
         // The app and its helper can open the index at the same moment: one migrates while the other waits for it,
         // then sees it done.
         try db.execute("PRAGMA busy_timeout = 300000")
-        defer { try? db.execute("PRAGMA busy_timeout = 5000") }
+        defer { try? db.execute("PRAGMA busy_timeout = \(busyTimeoutMs)") }
         try db.transaction {
             try db.query("PRAGMA user_version") { version = $0.int(0) }
             if version == 0 { try create() }
@@ -306,6 +308,24 @@ public final class IndexStore {
     // MARK: Files
 
     static let fileColumns = "id, path, kind, size, mtime, inode, device, state, detail"
+    static let syncFileColumns = "id, path, kind, size, mtime, inode, device"
+
+    /// Lightweight row metadata for `Indexer.sync(_:)` (drops `state` and `detail` strings across 350k+ rows).
+    public struct SyncFileRow: Sendable {
+        public let id: Int64
+        public let path: String
+        public let kind: FileKind
+        public let size: Int64
+        public let mtime: Double
+        public let inode: UInt64
+        public let device: UInt64
+    }
+
+    static func syncRecord(_ row: Statement) -> SyncFileRow {
+        SyncFileRow(id: row.int(0), path: row.text(1) ?? "", kind: FileKind(rawValue: row.text(2) ?? "") ?? .doc,
+                    size: row.int(3), mtime: row.double(4), inode: UInt64(bitPattern: row.int(5)),
+                    device: UInt64(bitPattern: row.int(6)))
+    }
 
     static func record(_ row: Statement) -> FileRecord {
         FileRecord(id: row.int(0), path: row.text(1) ?? "", kind: FileKind(rawValue: row.text(2) ?? "") ?? .doc,
@@ -330,6 +350,22 @@ public final class IndexStore {
             [.int(Int64(bitPattern: device)), .int(Int64(bitPattern: inode))]
         ) { row in
             out.append(Self.record(row))
+        }
+        return out
+    }
+
+    /// Lightweight metadata for every file under one of `roots` (omits `state` and `detail` strings).
+    public func syncFiles(under roots: [String]) throws -> [SyncFileRow] {
+        var out: [SyncFileRow] = []
+        var seen = Set<Int64>()
+        for root in roots where !roots.contains(where: { FolderSelection.isInside(root, $0) }) {
+            for range in Self.pathRanges(under: root) {
+                try db.query("SELECT \(Self.syncFileColumns) FROM files WHERE path >= ? AND path < ?",
+                             [.text(range.from), .text(range.to)]) { row in
+                    let record = Self.syncRecord(row)
+                    if seen.insert(record.id).inserted { out.append(record) }
+                }
+            }
         }
         return out
     }

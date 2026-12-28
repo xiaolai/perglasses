@@ -142,9 +142,9 @@ import Testing
         #expect(try kind("id_ed25519") == .skip("key or password file"))
         #expect(try kind("credentials.yaml") == .skip("key or password file"))
         #expect(try kind("photo.jpg") == .ignore)
-        // A real MPEG transport stream named .ts is a video, not code.
-        var bytes = [UInt8](repeating: 0xFF, count: 188 * 4)
-        for packet in 0..<4 { bytes[packet * 188] = 0x47 }
+        // A real MPEG transport stream (>= 64 KiB) named .ts is a video, not code.
+        var bytes = [UInt8](repeating: 0xFF, count: 188 * 400)
+        for packet in 0..<400 { bytes[packet * 188] = 0x47 }
         let clip = folder.appendingPathComponent("clip.ts")
         try Data(bytes).write(to: clip)
         #expect(Rules.classifyCode(clip, options: codeOptions) == .ignore)
@@ -259,6 +259,68 @@ import Testing
         #expect(!sub.contains { $0.path.hasSuffix("scratch.py") })
         // The main index never takes code from a code project (only its screenshots).
         #expect(crawlNames(IndexOptions()).isEmpty)
+    }
+
+    @Test(.enabled(if: FileSystem.git != nil)) func incrementalCodeSyncPathsHonorsGitIgnoreAndAncestors() throws {
+        try write("repo/.gitignore", "ignored.ts\n*.log\n")
+        let keep = try write("repo/src/keep.ts", "export const a = 1;\n")
+        let ignored = try write("repo/ignored.ts", "export const b = 2;\n")
+        let vendored = try write("repo/vendor/lib.ts", "export const c = 3;\n")
+        let sub = try write("repo/sub/work.ts", "export const d = 4;\n")
+        try write("repo/sub/.git", "gitdir: ../.git/modules/sub\n")
+        try git("init", "-q", "repo")
+
+        let indexDir = folder.appendingPathComponent("code-sync-paths-index")
+        let store = try IndexStore(directory: indexDir, file: IndexStore.codeFile, mmap: false, busyTimeoutMs: 15000)
+        let indexer = try Indexer(store: store, options: codeOptions, makeEmbedder: { FakeEmbedder() })
+        let repoRoot = folder.appendingPathComponent("repo")
+
+        _ = try indexer.sync([repoRoot])
+        #expect(try store.file(at: keep.path) != nil)
+        #expect(try store.file(at: ignored.path) == nil)
+
+        // Update keep.ts and touch ignored, vendored, and submodule files; only keep.ts should re-queue.
+        try "export const a = 2;\n".write(to: keep, atomically: false, encoding: .utf8)
+        let summary = try indexer.syncPaths([keep.path, ignored.path, vendored.path, sub.path], roots: [repoRoot])
+        #expect(summary.changed == 1)
+        #expect(summary.added == 0)
+        #expect(try store.file(at: ignored.path) == nil)
+        #expect(try store.file(at: vendored.path) == nil)
+        #expect(try store.file(at: sub.path) == nil)
+
+        // Adding a new unignored file via syncPaths works cleanly.
+        let added = try write("repo/src/added.ts", "export const e = 5;\n")
+        let addSummary = try indexer.syncPaths([added.path], roots: [repoRoot])
+        #expect(addSummary.added == 1)
+        #expect(try store.file(at: added.path) != nil)
+
+        // Symlinked root spelling (mirrors `/tmp` -> `/private/tmp`) updates/deletes existing rows with zero duplicates.
+        let symRoot = folder.appendingPathComponent("repo-link")
+        try FileManager.default.createSymbolicLink(at: symRoot, withDestinationURL: repoRoot)
+        let symKeep = symRoot.appendingPathComponent("src/keep.ts")
+        try "export const a = 3;\n".write(to: keep, atomically: false, encoding: .utf8)
+        let symChange = try indexer.syncPaths([symKeep.path], roots: [symRoot])
+        #expect(symChange.changed == 1)
+        #expect(symChange.added == 0)
+        try FileManager.default.removeItem(at: added)
+        let symDelete = try indexer.syncPaths([symRoot.appendingPathComponent("src/added.ts").path], roots: [symRoot])
+        #expect(symDelete.removed == 1)
+        #expect(try store.file(at: added.path) == nil)
+    }
+
+    @Test(.enabled(if: FileSystem.git != nil)) func gitFilesCacheReusesAndInvalidates() throws {
+        try git("init", "-q", "cachedrepo")
+        let first = try write("cachedrepo/one.ts", "export const one = 1;\n")
+        let cache = GitFilesCache()
+        let firstCrawl = Crawler.crawl([folder.appendingPathComponent("cachedrepo")], options: codeOptions, gitCache: cache)
+        #expect(firstCrawl.candidates.map(\.path) == [first.path])
+
+        // Adding a second untracked file without invalidation hits the cache (same stamp);
+        // invalidating that path refreshes the listing immediately.
+        let second = try write("cachedrepo/two.ts", "export const two = 2;\n")
+        cache.invalidate(paths: [second.path])
+        let refreshed = Crawler.crawl([folder.appendingPathComponent("cachedrepo")], options: codeOptions, gitCache: cache)
+        #expect(Set(refreshed.candidates.map(\.path)) == Set([first.path, second.path]))
     }
 
     // MARK: The code index

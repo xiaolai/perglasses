@@ -44,9 +44,11 @@ final class Watchdog: @unchecked Sendable {
     }
 
     private func stop(_ path: String?, why: String) -> Never {
+        let label = path ?? Indexer.nowPhase ?? "no file being read"
         StoppedFile(path: path, why: why).write(to: note)
-        emit(["event": "error", "message": "watchdog: \(why): \(path ?? "no file being read")"])
-        FileHandle.standardError.write(Data("watchdog: \(why): \(path ?? "no file being read")\n".utf8))
+        let ts = ISO8601DateFormatter().string(from: Date())
+        emit(["event": "error", "message": "watchdog: \(why): \(label)"])
+        FileHandle.standardError.write(Data("[\(ts)] watchdog: \(why): \(label)\n".utf8))
         #if os(Windows)
         exit(StoppedFile.exitCode)
         #else

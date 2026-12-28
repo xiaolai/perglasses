@@ -214,15 +214,16 @@ struct CLICommandSpec: Sendable {
                       --backfill           continue reading unfinished long files
                       --prune              remove indexed files outside configured roots
                       --defer-initial-sync defer initial crawl until requested
+                      --defer-code-sync    defer initial code crawl until requested
                       --new-limit N        max new files per pass (default 50)
-                      --linger S           idle linger seconds before exit (default 60)
+                      --linger S           idle linger seconds before exit (default 300)
                       --memory-limit MB    watchdog memory limit in MB
                       --time-limit S       watchdog per-file time limit in seconds
                       --shot-tokens N      vision tokens per screenshot
                       --code-stretch N     maximum characters per code stretch
                       -h, --help           show this help message
                     """,
-                boolFlags: ["--code", "--include-code", "--include-datasets", "--backfill", "--prune", "--defer-initial-sync"],
+                boolFlags: ["--code", "--include-code", "--include-datasets", "--backfill", "--prune", "--defer-initial-sync", "--defer-code-sync"],
                 valuedOptions: ["--index", "--new-limit", "--linger", "--memory-limit", "--time-limit", "--shot-tokens", "--code-stretch"],
                 repeatedOptions: ["--exclude", "--exclude-ext", "--code-root", "--code-exclude"]
             ),

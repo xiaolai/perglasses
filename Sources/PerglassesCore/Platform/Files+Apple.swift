@@ -8,14 +8,24 @@ import UniformTypeIdentifiers
 
 extension Rules {
     public static func classify(_ url: URL, type: UTType?, options: IndexOptions) -> Classification {
+        var info: FileInfo?
+        return classify(url, type: type, options: options, info: &info)
+    }
+
+    static func classify(_ url: URL, type: UTType?, options: IndexOptions, info: inout FileInfo?) -> Classification {
         let ext = url.pathExtension.lowercased()
         if let reason = fileSkipReason(url, options: options) { return .skip(reason) }
         if protectedExtensions.contains(ext) { return .skip("copy-protected") }
         // .ts / .mts are usually TypeScript, which Spotlight calls MPEG-2 video. Only a real transport stream is video.
         if ext == "ts" || ext == "mts" || ext == "m2ts" {
+            let file = info ?? FileSystem.info(of: url.path)
+            info = file
             // The look inside would download a cloud placeholder; the crawl leaves placeholders alone anyway.
-            if FileSystem.info(of: url.path)?.dataless == true { return .skip("in the cloud, not downloaded") }
-            if isMPEGTransportStream(url) { return .index(.video) }
+            if file?.dataless == true { return .skip("in the cloud, not downloaded") }
+            if let file, file.isRegular, file.size >= minTransportStreamBytes,
+               isMPEGTransportStream(url, info: file, minimumBytes: minTransportStreamBytes) {
+                return .index(.video)
+            }
             return options.includeCode ? .index(.doc) : .skip("code or data file")
         }
         if docExtensions.contains(ext) { return .index(.doc) }
@@ -34,6 +44,10 @@ extension Rules {
     /// What the crawl asks, with the type among the file's resource values.
     static func classify(_ url: URL, values: URLResourceValues?, options: IndexOptions) -> Classification {
         classify(url, type: values?.contentType, options: options)
+    }
+
+    static func classify(_ url: URL, values: URLResourceValues?, options: IndexOptions, info: inout FileInfo?) -> Classification {
+        classify(url, type: values?.contentType, options: options, info: &info)
     }
 
     /// Whether a change the folder watcher reports at `path` can change what's indexed: a folder (created, moved or
@@ -72,6 +86,23 @@ enum FileSystem {
     /// made a sync over a few hundred thousand entries take ten minutes. A file that isn't downloaded is `dataless`
     /// (`info`) on every macOS Perglasses runs on.
     static let crawlKeys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .contentTypeKey]
+    /// Code crawls only need directory status; omitting UTType/isPackage skips LaunchServices queries per file.
+    static let codeCrawlKeys: [URLResourceKey] = [.isDirectoryKey]
+
+    enum EntryKind {
+        case directory, file, other
+    }
+
+    /// POSIX `lstat` check distinguishing directory vs regular file vs symlink/other without Foundation bridging.
+    static func entryKind(of path: String) -> EntryKind? {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return nil }
+        switch st.st_mode & S_IFMT {
+        case S_IFDIR: return .directory
+        case S_IFREG: return .file
+        default: return .other
+        }
+    }
 
     /// An app, a framework, a library bundle: one thing to the Finder, skipped whole.
     static func isPackage(_ url: URL, _ values: URLResourceValues?) -> Bool {

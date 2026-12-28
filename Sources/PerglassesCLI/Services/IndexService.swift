@@ -56,7 +56,9 @@ final class IndexService: @unchecked Sendable {
     private var syncRequested: Bool
     private var pendingSyncPaths: [String] = []
     private static let incrementalPathLimit = 500
-    private var codeSyncRequested = true
+    private var codeSyncRequested: Bool
+    private var pendingCodeSyncPaths: [String] = []
+    private var awaitingFirstCommand: Bool
     private var stopRequested = false
     private var backfillAllowed: Bool
     /// A sync asked for while files are being indexed waits until then. A crawl of a big folder can take minutes, and
@@ -66,13 +68,16 @@ final class IndexService: @unchecked Sendable {
     private let wake = DispatchSemaphore(value: 0)
 
     init(main: Part, code: Part?, folder: URL, model: SharedEmbedder, modelReady: @escaping () -> Bool,
-         backfill: Bool, newFilesLimit: Int, linger: Double, deferInitialSync: Bool = false) {
+         backfill: Bool, newFilesLimit: Int, linger: Double,
+         deferInitialSync: Bool = false, deferCodeSync: Bool = false) {
         self.main = main
         self.code = code
         self.folder = folder
         self.model = model
         self.modelReady = modelReady
         self.syncRequested = !deferInitialSync
+        self.codeSyncRequested = !deferCodeSync
+        self.awaitingFirstCommand = deferInitialSync && deferCodeSync
         self.backfillAllowed = backfill
         self.newFilesLimit = newFilesLimit
         self.linger = linger
@@ -106,8 +111,14 @@ final class IndexService: @unchecked Sendable {
         }
         Thread.detachNewThread { [self] in readCommands() }
         var newFiles = Set<Int64>(), newCode = Set<Int64>()
-        var codeCounted = code == nil
+        var codeCounted = code == nil || lock.withLock { !codeSyncRequested }
         while true {
+            // When launched solely to handle an immediate `sync-paths` / `sync-code-paths` command,
+            // wait briefly for `readCommands()` to deliver the first line so we don't exit before reading stdin.
+            if lock.withLock({ awaitingFirstCommand && !syncRequested && pendingSyncPaths.isEmpty && !codeSyncRequested && pendingCodeSyncPaths.isEmpty && !stopRequested }) {
+                _ = wake.wait(timeout: .now() + 2.0)
+                lock.withLock { awaitingFirstCommand = false }
+            }
             let (doFullSync, incrementalBatch): (Bool, [String]) = lock.withLock {
                 if syncRequested {
                     syncRequested = false
@@ -134,6 +145,19 @@ final class IndexService: @unchecked Sendable {
                     sync(code, into: &newCode)
                 }
             }
+            // When launched with both initial syncs deferred and a targeted code-path batch arrives, run it before
+            // the `modelReady()` early-exit check so callers without a model still receive the incremental sync event.
+            if let code, !lock.withLock({ syncRequested || !pendingSyncPaths.isEmpty }) {
+                let codeEarlyBatch: [String] = lock.withLock {
+                    guard !pendingCodeSyncPaths.isEmpty, !codeSyncRequested else { return [] }
+                    let batch = pendingCodeSyncPaths
+                    pendingCodeSyncPaths.removeAll()
+                    return batch
+                }
+                if !codeEarlyBatch.isEmpty {
+                    syncPaths(code, paths: codeEarlyBatch, into: &newCode)
+                }
+            }
             if lock.withLock({ stopRequested }) { break }
             guard modelReady() else {
                 // Nothing to embed with yet; the app starts another helper once the download is done.
@@ -152,8 +176,24 @@ final class IndexService: @unchecked Sendable {
             // The code index once the main one has nothing waiting: its own sync (code changes come in a while after
             // they settle), what it just queued at once, the rest under the backfill's rules.
             if let code, (try? main.store.pendingCount()) ?? 1 == 0 || !lock.withLock({ backfillAllowed }) {
-                if lock.withLock({ () -> Bool in defer { codeSyncRequested = false }; return codeSyncRequested }) {
+                let (doCodeFull, codeBatch): (Bool, [String]) = lock.withLock {
+                    if codeSyncRequested {
+                        codeSyncRequested = false
+                        pendingCodeSyncPaths.removeAll()
+                        return (true, [])
+                    }
+                    if !pendingCodeSyncPaths.isEmpty {
+                        let batch = pendingCodeSyncPaths
+                        pendingCodeSyncPaths.removeAll()
+                        return (false, batch)
+                    }
+                    return (false, [])
+                }
+                if doCodeFull {
+                    code.indexer.gitCache.invalidateAll()
                     sync(code, into: &newCode)
+                } else if !codeBatch.isEmpty {
+                    syncPaths(code, paths: codeBatch, into: &newCode)
                 }
                 if !newCode.isEmpty {
                     guard run(code, only: newCode) else { break }
@@ -162,16 +202,16 @@ final class IndexService: @unchecked Sendable {
                 }
                 if (try? code.store.pendingCount()) ?? 0 > 0, lock.withLock({ backfillAllowed }) {
                     guard run(code, only: nil) else { break }
-                    if lock.withLock({ syncRequested || codeSyncRequested }) { continue }
+                    if lock.withLock({ syncRequested || !pendingSyncPaths.isEmpty || codeSyncRequested || !pendingCodeSyncPaths.isEmpty }) { continue }
                 }
             }
             // Once nothing is waiting: the rest of long PDFs and documents, the same way.
             if lock.withLock({ backfillAllowed }), (try? main.store.pendingCount()) ?? 1 == 0,
                (try? code?.store.pendingCount() ?? 0) ?? 1 == 0, (try? main.store.unfinishedCount().files) ?? 0 > 0 {
                 guard finishLongFiles() else { break }
-                if lock.withLock({ syncRequested || codeSyncRequested }) { continue }
+                if lock.withLock({ syncRequested || !pendingSyncPaths.isEmpty || codeSyncRequested || !pendingCodeSyncPaths.isEmpty }) { continue }
             }
-            if code != nil, lock.withLock({ codeSyncRequested }) { continue }
+            if code != nil, lock.withLock({ codeSyncRequested || !pendingCodeSyncPaths.isEmpty }) { continue }
             pass = [:]   // the pass is over: the next one counts from zero
             emitCounts("idle")
             // Nothing warm to keep around: leave now. Else wait a little for more work.
@@ -190,7 +230,10 @@ final class IndexService: @unchecked Sendable {
     /// New files a run stopped before (a sync or stop came first): kept for the next round. Done: anything still
     /// pending joins the backfill.
     private func left(_ part: Part, of files: Set<Int64>) -> Set<Int64> {
-        let yielded = lock.withLock { syncRequested || !pendingSyncPaths.isEmpty || stopRequested || (part.code && codeSyncRequested) }
+        let yielded = lock.withLock {
+            syncRequested || !pendingSyncPaths.isEmpty || stopRequested
+                || (part.code && (codeSyncRequested || !pendingCodeSyncPaths.isEmpty))
+        }
         return yielded ? Set((try? part.store.pending(limit: nil, only: files).map(\.id)) ?? []) : []
     }
 
@@ -297,8 +340,10 @@ final class IndexService: @unchecked Sendable {
         do {
             let states = try part.indexer.run(only: ids, shouldStop: { [self] in
                 lock.withLock {
-                    stopRequested || (!isNew && !backfillAllowed)
-                        || Date() >= yieldAt && (syncRequested || !pendingSyncPaths.isEmpty || part.code && codeSyncRequested)
+                    // Never interrupt an active backfill with code syncs; handle queued code paths once backfill yields/completes.
+                    let codeYield = part.code && isNew && (codeSyncRequested || !pendingCodeSyncPaths.isEmpty)
+                    return stopRequested || (!isNew && !backfillAllowed)
+                        || Date() >= yieldAt && (syncRequested || !pendingSyncPaths.isEmpty || codeYield)
                 }
             }, onEvent: { event in
                 doneThisRun = event.done
@@ -326,7 +371,7 @@ final class IndexService: @unchecked Sendable {
             let states = try main.indexer.finishLongFiles(shouldStop: { [self] in
                 lock.withLock {
                     stopRequested || !backfillAllowed
-                        || Date() >= yieldAt && (syncRequested || !pendingSyncPaths.isEmpty || codeSyncRequested && code != nil)
+                        || Date() >= yieldAt && (syncRequested || !pendingSyncPaths.isEmpty)
                 }
             }, onStep: { step in
                 emit(["event": "rest", "done": step.done, "total": step.total, "files": step.files, "path": step.path,
@@ -347,11 +392,11 @@ final class IndexService: @unchecked Sendable {
     private func waitForWork() -> Bool {
         let deadline = DispatchTime.now() + linger
         while wake.wait(timeout: deadline) == .success {
-            let (sync, hasPaths, codeSync, stop, backfill) = lock.withLock {
-                (syncRequested, !pendingSyncPaths.isEmpty, codeSyncRequested, stopRequested, backfillAllowed)
+            let (sync, hasPaths, codeSync, hasCodePaths, stop, backfill) = lock.withLock {
+                (syncRequested, !pendingSyncPaths.isEmpty, codeSyncRequested, !pendingCodeSyncPaths.isEmpty, stopRequested, backfillAllowed)
             }
             if stop { return false }
-            if sync || hasPaths || codeSync && code != nil { return true }
+            if sync || hasPaths || (codeSync || hasCodePaths) && code != nil { return true }
             if backfill, parts.contains(where: { (try? $0.store.pendingCount()) ?? 0 > 0 })
                 || (try? main.store.unfinishedCount().files) ?? 0 > 0 {
                 return true
@@ -364,6 +409,7 @@ final class IndexService: @unchecked Sendable {
         while let line = readLine() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             lock.withLock {
+                awaitingFirstCommand = false
                 if trimmed.hasPrefix("sync-paths ") {
                     let payload = String(trimmed.dropFirst("sync-paths ".count))
                     if let data = payload.data(using: .utf8),
@@ -378,12 +424,28 @@ final class IndexService: @unchecked Sendable {
                         syncRequested = true
                         pendingSyncPaths.removeAll()
                     }
+                } else if trimmed.hasPrefix("sync-code-paths ") {
+                    let payload = String(trimmed.dropFirst("sync-code-paths ".count))
+                    if let data = payload.data(using: .utf8),
+                       let paths = try? JSONSerialization.jsonObject(with: data) as? [String],
+                       !codeSyncRequested {
+                        pendingCodeSyncPaths.append(contentsOf: paths)
+                        if pendingCodeSyncPaths.count > Self.incrementalPathLimit {
+                            codeSyncRequested = true
+                            pendingCodeSyncPaths.removeAll()
+                        }
+                    } else {
+                        codeSyncRequested = true
+                        pendingCodeSyncPaths.removeAll()
+                    }
                 } else {
                     switch trimmed {
                     case "sync":
                         syncRequested = true
                         pendingSyncPaths.removeAll()
-                    case "sync code": codeSyncRequested = true
+                    case "sync code":
+                        codeSyncRequested = true
+                        pendingCodeSyncPaths.removeAll()
                     case "stop": stopRequested = true
                     case "backfill on": backfillAllowed = true
                     case "backfill off": backfillAllowed = false
@@ -393,7 +455,10 @@ final class IndexService: @unchecked Sendable {
             }
             wake.signal()
         }
-        lock.withLock { stopRequested = true }   // the app went away
+        lock.withLock {
+            awaitingFirstCommand = false
+            stopRequested = true   // the app went away
+        }
         wake.signal()
     }
 

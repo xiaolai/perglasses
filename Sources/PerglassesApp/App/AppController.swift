@@ -46,11 +46,42 @@ final class AppController {
         if let until = schedule.waitsUntil {
             log("schedule: indexing waits until \(until.formatted(date: .omitted, time: .shortened))")
         }
+        var lastLoggedStatus = ""
+        var lastLoggedProgressAt = Date.distantPast
+        var lastLoggedProgressBucket = -1
         let engine = Engine(settings: settings, backfillBlocker: power.blocker,
                             heldUntil: schedule.waitsUntil) { status in
             let before = model.statusLine
             model.status = status
-            if model.statusLine != before { log("status: \(model.statusLine)") }
+            let line = model.statusLine
+            guard line != before else { return }
+            let now = Date()
+            let progressPercent: Int? = switch status.activity {
+            case .indexing(let done, let total): total > 0 ? Int((Double(done) / Double(total) * 100).rounded(.down)) : 0
+            case .finishing(let done, let total, _): total > 0 ? Int((Double(done) / Double(total) * 100).rounded(.down)) : 0
+            case .idle:
+                status.code.indexing.flatMap { $0.total > 0 ? Int((Double($0.done) / Double($0.total) * 100).rounded(.down)) : 0 }
+            default: nil
+            }
+            if let pct = progressPercent {
+                let bucket = pct / 5
+                let kindTag: String = switch status.activity {
+                case .indexing: "indexing"
+                case .finishing: "finishing"
+                default: "code"
+                }
+                if kindTag == lastLoggedStatus && bucket == lastLoggedProgressBucket && now.timeIntervalSince(lastLoggedProgressAt) < 10 {
+                    return
+                }
+                lastLoggedStatus = kindTag
+                lastLoggedProgressBucket = bucket
+                lastLoggedProgressAt = now
+            } else {
+                lastLoggedStatus = line
+                lastLoggedProgressBucket = -1
+                lastLoggedProgressAt = now
+            }
+            log("status: \(line)")
         }
         engineRef = engine
         Estimates.indexDirectory = settings.indexDirectory

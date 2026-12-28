@@ -77,6 +77,11 @@ public enum BoundedSubprocessRunner {
         qos: .userInitiated,
         attributes: .concurrent
     )
+    private static let utilityDrainQueue = DispatchQueue(
+        label: "Perglasses.subprocess.drain.utility",
+        qos: .utility,
+        attributes: .concurrent
+    )
 
     /// Runs `executablePath` synchronously (intended for background queues / detached tasks) with strict timeout
     /// and concurrent pipe draining.
@@ -86,7 +91,9 @@ public enum BoundedSubprocessRunner {
         environment: [String: String]? = nil,
         timeoutSeconds: TimeInterval = 5.0,
         maxOutputBytes: Int? = 4 * 1024 * 1024,
-        captureStderr: Bool = true
+        captureStderr: Bool = true,
+        stdinData: Data? = nil,
+        qos: DispatchQoS = .userInitiated
     ) -> BoundedSubprocessResult {
         guard FileManager.default.isExecutableFile(atPath: executablePath) else {
             return BoundedSubprocessResult(exitStatus: -1, stdout: Data(), stderr: Data(), timedOut: false, launchFailed: true)
@@ -98,7 +105,13 @@ public enum BoundedSubprocessRunner {
         if let environment {
             process.environment = environment
         }
-        process.standardInput = FileHandle.nullDevice
+        switch qos {
+        case .background: process.qualityOfService = .background
+        case .utility: process.qualityOfService = .utility
+        default: process.qualityOfService = .userInitiated
+        }
+        let stdinPipe: Pipe? = stdinData != nil ? Pipe() : nil
+        process.standardInput = stdinPipe ?? FileHandle.nullDevice
 
         let stdoutPipe = Pipe()
         process.standardOutput = stdoutPipe
@@ -113,6 +126,8 @@ public enum BoundedSubprocessRunner {
         do {
             try process.run()
         } catch {
+            try? stdinPipe?.fileHandleForReading.close()
+            try? stdinPipe?.fileHandleForWriting.close()
             try? stdoutPipe.fileHandleForReading.close()
             try? stdoutPipe.fileHandleForWriting.close()
             if let stderrPipe {
@@ -123,9 +138,18 @@ public enum BoundedSubprocessRunner {
         }
 
         // Close parent copies of write ends so EOF arrives immediately when the child exits.
+        try? stdinPipe?.fileHandleForReading.close()
         try? stdoutPipe.fileHandleForWriting.close()
         if let stderrPipe {
             try? stderrPipe.fileHandleForWriting.close()
+        }
+
+        let activeDrainQueue = (qos == .utility || qos == .background) ? utilityDrainQueue : drainQueue
+        if let stdinPipe, let stdinData {
+            activeDrainQueue.async {
+                defer { try? stdinPipe.fileHandleForWriting.close() }
+                try? stdinPipe.fileHandleForWriting.write(contentsOf: stdinData)
+            }
         }
 
         let stdoutBox = OSAllocatedUnfairLock(initialState: (data: Data(), truncated: false))
@@ -133,14 +157,14 @@ public enum BoundedSubprocessRunner {
         let drainGroup = DispatchGroup()
 
         drainGroup.enter()
-        drainQueue.async {
+        activeDrainQueue.async {
             defer { drainGroup.leave() }
             drain(handle: stdoutPipe.fileHandleForReading, into: stdoutBox, maxBytes: maxOutputBytes)
         }
 
         if let stderrPipe {
             drainGroup.enter()
-            drainQueue.async {
+            activeDrainQueue.async {
                 defer { drainGroup.leave() }
                 drain(handle: stderrPipe.fileHandleForReading, into: stderrBox, maxBytes: maxOutputBytes)
             }
@@ -176,21 +200,25 @@ public enum BoundedSubprocessRunner {
         }
 
         // Wait boundedly for readers to finish draining buffered pipe bytes after child exit.
-        if drainGroup.wait(timeout: .now() + .seconds(2)) == .timedOut {
+        // Fail closed (`timedOut: true`) if draining ever times out so callers never treat empty/partial
+        // stdout as a valid zero-item result (e.g. `git ls-files` under heavy CPU load).
+        var drainTimedOut = false
+        if drainGroup.wait(timeout: .now() + .seconds(10)) == .timedOut {
+            drainTimedOut = true
             try? stdoutPipe.fileHandleForReading.close()
             if let stderrPipe {
                 try? stderrPipe.fileHandleForReading.close()
             }
-            _ = drainGroup.wait(timeout: .now() + .milliseconds(200))
+            _ = drainGroup.wait(timeout: .now() + .milliseconds(500))
         }
 
         let outState = stdoutBox.withLock { $0 }
         let errState = stderrBox.withLock { $0 }
         return BoundedSubprocessResult(
-            exitStatus: process.terminationStatus,
+            exitStatus: drainTimedOut ? -1 : process.terminationStatus,
             stdout: outState.data,
             stderr: errState.data,
-            timedOut: false,
+            timedOut: drainTimedOut,
             stdoutTruncated: outState.truncated,
             stderrTruncated: errState.truncated
         )
@@ -204,7 +232,7 @@ public enum BoundedSubprocessRunner {
     ) {
         defer { try? handle.close() }
         while true {
-            let chunk = (try? handle.read(upToCount: 8192)) ?? Data()
+            let chunk = (try? handle.read(upToCount: 65536)) ?? Data()
             if chunk.isEmpty { break }
             box.withLock { state in
                 if let maxBytes {

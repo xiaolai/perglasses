@@ -371,6 +371,27 @@ struct CLIAndMCPRegressionTests {
         #expect(resJSON["scope_empty"] as? Bool != true)
         #expect(resJSON["error_code"] as? String == "stale")
     }
+
+    @Test("index-service accepts --defer-code-sync and defaults linger to 300 in help")
+    func indexServiceDeferCodeSyncFlagParses() throws {
+        let outcome = try CLIParser.parse(["index-service", "--defer-initial-sync", "--defer-code-sync", "--code-root", "/tmp", "/tmp"][...])
+        switch outcome {
+        case .run(let cmd, let args):
+            #expect(cmd == "index-service")
+            #expect(args.flags.contains("--defer-initial-sync"))
+            #expect(args.flags.contains("--defer-code-sync"))
+        default:
+            Issue.record("Expected .run for index-service --defer-code-sync, got \(outcome)")
+        }
+        let help = try CLIParser.parse(["index-service", "--help"][...])
+        switch help {
+        case .showHelp(let text):
+            #expect(text.contains("--defer-code-sync"))
+            #expect(text.contains("default 300"))
+        default:
+            Issue.record("Expected .showHelp for index-service --help")
+        }
+    }
 }
 
 private final class BundleAnchor {}
