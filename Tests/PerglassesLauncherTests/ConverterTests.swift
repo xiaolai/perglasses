@@ -364,14 +364,24 @@ import Testing
             "days between \(dottedI) and 2027-01-01",
             "days between 2026-01-01 and \(dottedI)",
             "days between \(sharpS) and \(ligature)",
+            "3pm İstanbul to UTC+",
+            "time in utc+",
+            "time in gmt-",
+            "3pm beijing to utc+:",
+            "3pm beijing to utc+5:",
+            "3pm beijing to utc+5:30:1",
         ]
         for query in crashCandidates {
             #expect(Converter.evaluate(query) == nil, "Expected nil without crashing for: \(query)")
         }
 
-        // Case-insensitive connectors still resolve valid conversions cleanly
+        // Valid UTC offsets still resolve cleanly
         let fixedNow = Self.makeUTCDate(year: 2026, month: 12, day: 13, hour: 12)
         let utcTZ = TimeZone(secondsFromGMT: 0)!
+        let utcOffset = Converter.evaluate("3pm beijing to utc+5:30", now: fixedNow, localTimeZone: utcTZ)
+        #expect(utcOffset?.category == .timezone)
+
+        // Case-insensitive connectors still resolve valid conversions cleanly
         let upperConnector = Converter.evaluate("100 KM TO MI")
         #expect(upperConnector?.category == .unit)
         #expect(abs((Double(upperConnector?.rawValue ?? "") ?? 0) - 62.1371) < 0.01)

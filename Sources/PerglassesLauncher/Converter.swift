@@ -1130,11 +1130,17 @@ public nonisolated enum Converter {
 
         // UTC+N / UTC-N / GMT+N offsets
         if key.hasPrefix("utc+") || key.hasPrefix("utc-") || key.hasPrefix("gmt+") || key.hasPrefix("gmt-") {
-            let sign = key.contains("-") ? -1 : 1
+            let sign = key.hasPrefix("utc-") || key.hasPrefix("gmt-") ? -1 : 1
             let offsetPart = String(key.dropFirst(4))
-            let pieces = offsetPart.split(separator: ":").map(String.init)
-            if let h = Int(pieces[0]), (0...14).contains(h) {
-                let m = pieces.count > 1 ? (Int(pieces[1]) ?? 0) : 0
+            let pieces = offsetPart.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            if !pieces.isEmpty, pieces.count <= 2, let h = Int(pieces[0]), (0...14).contains(h) {
+                let m: Int
+                if pieces.count == 2 {
+                    guard let parsedMin = Int(pieces[1]), (0...59).contains(parsedMin) else { return nil }
+                    m = parsedMin
+                } else {
+                    m = 0
+                }
                 if (0...59).contains(m), let tz = TimeZone(secondsFromGMT: sign * (h * 3600 + m * 60)) {
                     let label = formatUTCOffset(sign * (h * 3600 + m * 60))
                     return ZoneSpec(displayName: label, timeZone: tz, explicitAbbrev: label)
