@@ -280,7 +280,7 @@ import Testing
         #expect(try store.file(at: ignored.path) == nil)
 
         // Update keep.ts and touch ignored, vendored, and submodule files; only keep.ts should re-queue.
-        try "export const a = 2;\n".write(to: keep, atomically: false, encoding: .utf8)
+        try "export const a = 22;\n".write(to: keep, atomically: false, encoding: .utf8)
         let summary = try indexer.syncPaths([keep.path, ignored.path, vendored.path, sub.path], roots: [repoRoot])
         #expect(summary.changed == 1)
         #expect(summary.added == 0)
@@ -298,7 +298,7 @@ import Testing
         let symRoot = folder.appendingPathComponent("repo-link")
         try FileManager.default.createSymbolicLink(at: symRoot, withDestinationURL: repoRoot)
         let symKeep = symRoot.appendingPathComponent("src/keep.ts")
-        try "export const a = 3;\n".write(to: keep, atomically: false, encoding: .utf8)
+        try "export const a = 333;\n".write(to: keep, atomically: false, encoding: .utf8)
         let symChange = try indexer.syncPaths([symKeep.path], roots: [symRoot])
         #expect(symChange.changed == 1)
         #expect(symChange.added == 0)
@@ -354,7 +354,7 @@ import Testing
         let nestedIndexer = try Indexer(store: store, options: nestedOptions, makeEmbedder: { FakeEmbedder() })
         _ = try nestedIndexer.sync([outerRoot, innerRoot])
         #expect(try store.file(at: courseFile.path) != nil)
-        try "print(2)\n".write(to: courseFile, atomically: false, encoding: .utf8)
+        try "print('updated')\n".write(to: courseFile, atomically: false, encoding: .utf8)
         let nestedUpdate = try nestedIndexer.syncPaths([courseFile.path], roots: [outerRoot, innerRoot])
         #expect(nestedUpdate.removed == 0)
         #expect(nestedUpdate.changed == 1)
